@@ -191,3 +191,54 @@ def test_backup_ui_warns_historical_rows_are_metadata_only():
     assert "Historical entries on this page are metadata records" in template
     assert "Backup Unavailable" in template
     assert "Restore unavailable" in template
+
+
+def _load_test_app(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "test")
+    monkeypatch.setenv("FLASK_SECRET_KEY", "test-only-secret-that-is-never-used-in-production")
+    import app as app_module
+    app_module.app.config.update(TESTING=True)
+    return app_module
+
+
+def test_healthz_does_not_require_database(monkeypatch):
+    app_module = _load_test_app(monkeypatch)
+    def fail_if_called():
+        raise AssertionError("liveness probe must not touch the database")
+    monkeypatch.setattr(app_module, "get_db_connection", fail_if_called)
+    response = app_module.app.test_client().get("/healthz")
+    assert response.status_code == 200
+    assert response.get_json() == {"status": "ok"}
+    assert response.headers["Cache-Control"] == "no-store"
+
+
+def test_readyz_checks_database_and_closes_connection(monkeypatch):
+    from unittest.mock import Mock
+    app_module = _load_test_app(monkeypatch)
+    cursor = Mock()
+    connection = Mock()
+    connection.cursor.return_value = cursor
+    monkeypatch.setattr(app_module, "get_db_connection", Mock(return_value=connection))
+    response = app_module.app.test_client().get("/readyz")
+    assert response.status_code == 200
+    assert response.get_json() == {"status": "ready", "database": "available"}
+    cursor.execute.assert_called_once_with("SELECT 1")
+    cursor.close.assert_called_once()
+    connection.close.assert_called_once()
+
+
+def test_readyz_returns_generic_unavailable_response(monkeypatch):
+    app_module = _load_test_app(monkeypatch)
+    def fail_connection():
+        raise RuntimeError("sensitive database detail")
+    monkeypatch.setattr(app_module, "get_db_connection", fail_connection)
+    response = app_module.app.test_client().get("/readyz")
+    assert response.status_code == 503
+    assert response.get_json() == {"status": "not_ready"}
+    assert "sensitive database detail" not in response.get_data(as_text=True)
+
+
+def test_vercel_bundle_keeps_runtime_templates():
+    config = json.loads((ROOT / "vercel.json").read_text(encoding="utf-8"))
+    assert config["functions"]["app.py"]["includeFiles"] == "templates/**"
+    assert "static/**" in config["functions"]["app.py"]["excludeFiles"]
