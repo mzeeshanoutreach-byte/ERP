@@ -1,0 +1,109 @@
+# Vercel deployment guide
+
+## Deployment model
+
+This is a server-rendered Flask application. Root-level `app.py` exports a Flask instance named `app`, and `requirements.txt` declares Flask. Vercel's native Python runtime supports Flask WSGI applications, so deploy the app directly from `app.py`; do not add an `api/index.py` wrapper or replace Flask with FastAPI only for hosting.
+
+The repository includes `vercel.json` (Python function configuration), `.python-version` (Python 3.12), `app.py` (Flask app with `/healthz` and `/readyz` probes), `db.py` (production MySQL configuration and verified TLS), and `public/static/` (static assets served by Vercel at `/static/`). Docker and Compose remain for local or container hosting; Vercel uses its native Python runtime, not the Dockerfile/Gunicorn command.
+
+## Required external services
+
+### Persistent MySQL 8 database
+
+Vercel does not run the MySQL service from `compose.yaml`. Provision a managed MySQL 8-compatible database separately. Import `database/schema.sql` into a new empty database, then create the first administrator from a trusted workstation or secure administration environment:
+
+```bash
+python -m pip install -r requirements-dev.txt
+python -m utils.rbac_setup
+python -m scripts.bootstrap_admin
+```
+
+The bootstrap script prompts for the administrator's name, email and password and does not create a shared default password. Run it with the database connection variables intended for the deployment.
+
+Use separate database identities for schema administration/migrations and normal runtime access. Review application query requirements before tightening privileges; unfinished modules and inconsistent permission checks remain.
+
+### Persistent files and backups
+
+Do not store database backups, user uploads, generated reports or other durable data on the Vercel function filesystem. Function instances can be replaced and their local files are not shared. Use managed database backups/PITR and external object storage for durable files.
+
+The backup screen is metadata-only. The create and restore API actions return HTTP 501 because the previous implementation only wrote metadata and did not create or restore a database snapshot. Implement and test an external backup integration before enabling those actions.
+
+### Database connections
+
+The app creates and closes direct MySQL connections for individual operations; it does not maintain an application-level pool. Vercel can handle concurrent requests across multiple function instances. Prefer a database provider with a serverless connection proxy/pool where available, set database quotas for expected concurrency and place the Vercel Function Region near the database. Confirm that network policy allows connections from the deployed runtime. Production connections require TLS with certificate and hostname verification.
+
+## Create the Vercel project
+
+1. Import `mzeeshanoutreach-byte/ERP` from GitHub in Vercel.
+2. Set Root Directory to the repository root (`.`).
+3. Let Vercel detect the Flask/Python framework. Do not set a custom Build Command or Output Directory.
+4. Set `main` as the Production Branch. Use feature branches and Preview deployments for verification.
+5. Select a Function Region near the managed MySQL database.
+6. Add the environment variables below before exposing the deployment.
+7. Deploy and test `/healthz`, `/readyz` and `/login`.
+
+**First-deployment warning:** Vercel sends the first deployment of a new project to Production. Configure and review the production database target, secrets and domains before triggering that first deployment. Later deployments from non-production branches are Preview deployments by default.
+
+## Required environment variables
+
+Add these in Project Settings → Environment Variables. Mark credentials and the Flask signing key as Secret. Apply production values only to Production; use a separate database and signing key for Preview.
+
+| Variable | Production value / purpose |
+|---|---|
+| `APP_ENV` | `production` |
+| `FLASK_SECRET_KEY` | Unique random secret; generate with `python -c "import secrets; print(secrets.token_urlsafe(48))"` |
+| `SESSION_COOKIE_SECURE` | `true` |
+| `SESSION_LIFETIME_HOURS` | `8` or approved policy |
+| `DB_HOST` | Hosted MySQL hostname; required |
+| `DB_PORT` | Hosted MySQL port, usually `3306` |
+| `DB_NAME` | Hosted application database |
+| `DB_USER` | Restricted application database username |
+| `DB_PASSWORD` | Secret for the application DB user |
+| `DB_CONNECT_TIMEOUT` | `10` |
+| `DB_SSL_ENABLED` | `true` |
+| `DB_SSL_VERIFY_CERT` | `true` |
+| `DB_SSL_VERIFY_IDENTITY` | `true` |
+| `DB_SSL_CA` | Optional CA bundle path only when required and included in the function bundle |
+| `MAX_CONTENT_LENGTH` | `16777216` (16 MiB request limit) |
+
+Optional SMTP password-reset settings: `MAIL_SERVER`, `MAIL_PORT` (normally `587`), `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_DEFAULT_SENDER`. The reset mail helper uses SMTP STARTTLS. Admin-created invitation/setup links are not automatically emailed; that delivery flow remains incomplete.
+
+Do not add `MYSQL_ROOT_PASSWORD`, `MYSQL_PASSWORD` or other Compose bootstrap variables to Vercel. They belong to the local Docker MySQL service, not the hosted runtime. Vercel applies environment variable changes to new deployments, not deployments already running; redeploy after changing a variable.
+
+## Local development with Vercel variables
+
+Install the Vercel CLI, link this project and pull Development variables:
+
+```bash
+vercel link
+vercel env pull .env.local
+vercel dev
+```
+
+The app loads `.env.local` before `.env`. Keep both files out of Git. Docker setup remains:
+
+```bash
+cp .env.example .env
+docker compose up --build -d
+docker compose exec web python -m scripts.bootstrap_admin
+```
+
+## Post-deployment smoke checks
+
+- `GET /healthz` returns `200 {"status":"ok"}` without opening a database connection.
+- `GET /readyz` returns `200 {"status":"ready","database":"available"}` only when MySQL accepts a connection and `SELECT 1` succeeds; otherwise it returns a generic `503`.
+- `GET /login` renders and the stylesheet loads from `/static/css/styles.css`.
+- Test login/logout, password reset, one-time setup links and key workflows with non-production accounts and data.
+- Inspect Vercel runtime logs for TLS, connection limits, template/static-file and runtime errors. Never log environment variables or credentials.
+
+## Production readiness warning
+
+A successful Vercel deployment does not make this ERP safe for business use. Open blockers remain in `SECURITY_REVIEW.md`:
+
+1. Project-level authorization is not consistently enforced on every operations page/API and admin data action.
+2. CSRF protection and login/password-reset rate limiting are not implemented across all browser/AJAX mutations.
+3. Module/action permissions are not consistently enforced.
+4. Backup/restore is disabled pending a real external provider integration.
+5. Core Project 1 workflows (weighted hierarchical WBS/progress, full P6 exchange, procurement lifecycle, certified billing/profitability, Power BI and actual document import/export) remain partial or missing.
+
+Deploy a private Preview for technical verification first. Do not put operational users or real business records on a public Production deployment until the security blockers have been fixed and tested.

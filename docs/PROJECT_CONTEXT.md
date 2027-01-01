@@ -53,3 +53,12 @@ There is no normalized `projects` table in the supplied schema. Project-like rec
 ## Imported archive provenance
 
 The uploaded nested source ZIP contained a separate `.git` repository whose remote pointed at `neondiary331-beep/erp-system`, not this target repository. That copied Git metadata was intentionally discarded. Only the source files needed for this project are being placed into `mzeeshanoutreach-byte/ERP`.
+
+
+## Deployment target: Vercel
+
+The repository exports the Flask application as `app` from root-level `app.py`. Vercel's Python runtime can run this WSGI app directly; `wsgi.py` remains the Gunicorn entry point for Docker/container hosting. Vercel configuration is held in root-level `vercel.json`. Browser assets are copied to `public/static/` so Vercel can serve them under `/static/` while Flask templates continue using `url_for('static', ...)`.
+
+A Vercel deployment requires an external persistent MySQL 8-compatible database, shared `FLASK_SECRET_KEY`, HTTPS cookies and verified database TLS. Use separate database credentials and records for Preview and Production. Function-local files are not durable storage. The application currently uses direct per-operation MySQL connections, so production scale should use a provider-supported connection proxy/pool and sensible DB connection limits. See [VERCEL_DEPLOYMENT.md](VERCEL_DEPLOYMENT.md).
+
+The current backup create/restore endpoints are deliberately disabled (HTTP 501); the former UI actions only wrote backup metadata and did not create or restore a database snapshot. Use managed database backups until a real external backup integration is delivered.

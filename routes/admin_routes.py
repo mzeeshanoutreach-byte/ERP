@@ -3534,130 +3534,22 @@ def backup_restore():
 @admin_required
 @permission_required("users.manage")
 def create_backup_api():
-    data = request.get_json(silent=True) or {}
-    backup_type = (data.get("backup_type") or "Full Database").strip()
-    storage_target = (data.get("storage_target") or "Local Disk").strip()
-    notes = (data.get("notes") or "Manual snapshot created").strip()
-
-    if backup_type not in {"Full Database", "Schema Only", "Incremental"}:
-        backup_type = "Full Database"
-    if storage_target not in {"Local Disk", "S3 Vault", "NAS"}:
-        storage_target = "Local Disk"
-
-    from datetime import datetime
-    now_dt = datetime.now()
-    stamp = now_dt.strftime("%Y%m%d_%H%M%S")
-    backup_code = f"BAK-{now_dt.strftime('%Y%m%d')}-{now_dt.strftime('%H%M%S')}"
-    file_name = f"integrated_erp_{stamp}.sql"
-    created_by = (session.get("username") or session.get("full_name") or "admin").strip()
-
-    conn = None
-    cursor = None
-    try:
-        conn = get_db_connection()
-        cursor = conn.cursor(dictionary=True)
-
-        # Approximate size from existing tables in current schema
-        cursor.execute(
-            """
-            SELECT COALESCE(SUM(data_length + index_length), 0) / 1048576 AS size_mb
-            FROM information_schema.tables
-            WHERE table_schema = DATABASE()
-            """
-        )
-        size_row = cursor.fetchone() or {}
-        size_mb = max(0.25, round(float(size_row.get("size_mb") or 1.5), 2))
-
-        cursor.execute(
-            """
-            INSERT INTO backup_restore_logs
-                (backup_code, backup_type, file_name, file_size_mb, storage_target, status, notes, created_by, created_at)
-            VALUES (%s, %s, %s, %s, %s, 'Successful', %s, %s, %s)
-            """,
-            (backup_code, backup_type, file_name, size_mb, storage_target, notes, created_by, now_dt.strftime("%Y-%m-%d %H:%M:%S")),
-        )
-        rec_id = cursor.lastrowid
-        conn.commit()
-        try:
-            log_audit_event(
-                action="CREATE_BACKUP",
-                module_name="Backup & Restore",
-                target_record=str(rec_id),
-                details=f"Created {backup_code} ({file_name}, {size_mb} MB)",
-            )
-        except Exception:
-            pass
-        return jsonify({"ok": True, "id": rec_id, "backup_code": backup_code})
-    except Exception as exc:
-        if conn:
-            try:
-                conn.rollback()
-            except Exception:
-                pass
-        return jsonify({"ok": False, "error": str(exc)}), 500
-    finally:
-        if cursor:
-            cursor.close()
-        if conn and conn.is_connected():
-            conn.close()
-
+    """Do not misrepresent a metadata record as an actual database backup."""
+    return jsonify({
+        "ok": False,
+        "error": "Backup creation is disabled until an external backup provider is configured.",
+    }), 501
 
 @admin_bp.route("/api/backup-restore/restore", methods=["POST"])
 @login_required
 @admin_required
 @permission_required("users.manage")
 def restore_backup_api():
-    data = request.get_json(silent=True) or {}
-    rec_id = data.get("id")
-    confirm_text = (data.get("confirm_text") or "").strip().upper()
-    if confirm_text != "RESTORE":
-        return jsonify({"ok": False, "error": "Please type RESTORE to confirm database recovery."}), 400
-
-    conn = None
-    cursor = None
-    try:
-        conn = get_db_connection()
-        cursor = conn.cursor(dictionary=True)
-        if rec_id:
-            cursor.execute("SELECT id, backup_code, file_name FROM backup_restore_logs WHERE id=%s", (int(rec_id),))
-        else:
-            cursor.execute("SELECT id, backup_code, file_name FROM backup_restore_logs ORDER BY created_at DESC, id DESC LIMIT 1")
-        target = cursor.fetchone()
-        if not target:
-            return jsonify({"ok": False, "error": "No backup record available to restore."}), 404
-
-        cursor.execute(
-            """
-            UPDATE backup_restore_logs
-            SET status = 'Restored', restored_at = NOW()
-            WHERE id = %s
-            """,
-            (target["id"],),
-        )
-        conn.commit()
-        try:
-            log_audit_event(
-                action="RESTORE_BACKUP",
-                module_name="Backup & Restore",
-                target_record=str(target["id"]),
-                details=f"Restored backup {target['backup_code']} ({target['file_name']})",
-            )
-        except Exception:
-            pass
-        return jsonify({"ok": True, "backup_code": target["backup_code"]})
-    except Exception as exc:
-        if conn:
-            try:
-                conn.rollback()
-            except Exception:
-                pass
-        return jsonify({"ok": False, "error": str(exc)}), 500
-    finally:
-        if cursor:
-            cursor.close()
-        if conn and conn.is_connected():
-            conn.close()
-
+    """Do not misrepresent a status change as a database restore."""
+    return jsonify({
+        "ok": False,
+        "error": "Backup restore is disabled until a tested external backup provider is configured.",
+    }), 501
 
 @admin_bp.route("/api/backup-restore/<int:rec_id>", methods=["DELETE"])
 @login_required

@@ -10,6 +10,7 @@ A Flask + MySQL foundation for Project 1: an ERP for a contractor executing civi
 - [Database schema and setup](docs/DATABASE.md)
 - [Security review and deployment gates](docs/SECURITY_REVIEW.md)
 - [Development roadmap](docs/ROADMAP.md)
+- [Vercel deployment guide](docs/VERCEL_DEPLOYMENT.md)
 
 ## Stack
 
@@ -87,7 +88,11 @@ GitHub Actions runs these checks on pushes and pull requests. Full application t
 
 ## Deployment
 
-The Docker image runs Gunicorn through `wsgi.py`. In production, set `APP_ENV=production`, use a strong `FLASK_SECRET_KEY`, HTTPS, `SESSION_COOKIE_SECURE=true`, unique DB credentials and a restricted application database user. Never enable Flask debug mode in production.
+**Target hosting: Vercel.** The root-level `app.py` exports the Flask WSGI application, which Vercel's native Python runtime supports. The deployment config is in `vercel.json`. A hosted persistent MySQL 8-compatible database is required; Vercel's function filesystem is not durable storage.
+
+Follow [Vercel deployment and environment setup](docs/VERCEL_DEPLOYMENT.md) before connecting the Git repository or creating the first deployment. Configure Production and Preview variables separately, and never point Preview deployments at production data.
+
+Static assets are copied to `public/static/` and served at `/static/`; Flask templates continue using `url_for('static', ...)`. Docker Compose remains available for local development and compatible container hosts. Never enable Flask debug mode in production.
 
 ## Important status warning
 

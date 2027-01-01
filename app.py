@@ -7,10 +7,13 @@ from dotenv import load_dotenv
 from flask import Flask, jsonify, redirect, render_template, request, url_for
 from jinja2 import TemplateNotFound
 
+from db import get_db_connection
+
 from routes.admin_routes import admin_bp
 from routes.auth_routes import auth_bp
 from routes.operational_overview_routes import ops_overview_bp
 
+load_dotenv(".env.local")
 load_dotenv()
 
 
@@ -57,6 +60,39 @@ def handle_forbidden(err):
         return render_template("operations/no_access.html", message=message), 403
     except TemplateNotFound:
         return message, 403
+
+
+@app.get("/healthz")
+def healthz():
+    """Platform liveness probe; deliberately does not depend on MySQL."""
+    response = jsonify({"status": "ok"})
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.get("/readyz")
+def readyz():
+    """Readiness probe that checks the configured MySQL connection."""
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("SELECT 1")
+        cursor.fetchone()
+        response = jsonify({"status": "ready", "database": "available"})
+        response.headers["Cache-Control"] = "no-store"
+        return response, 200
+    except Exception:
+        app.logger.exception("Database readiness check failed.")
+        response = jsonify({"status": "not_ready"})
+        response.headers["Cache-Control"] = "no-store"
+        return response, 503
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
 
 
 @app.route("/")

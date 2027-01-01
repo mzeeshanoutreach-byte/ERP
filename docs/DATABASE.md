@@ -38,3 +38,14 @@ Configure `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD` and `DB_NAME` in `.env`
 - The schema does not yet model full RFQ/quotation/PO/goods-receipt/payment states, certification/retention billing, P6 baselines/relationships, or weighted progress phases.
 
 Before new modules depend on these models, introduce versioned migrations that define canonical project IDs and explicit FK relationships. Do not modify the baseline schema casually after other installations have been created.
+
+
+## Hosted MySQL for Vercel
+
+Vercel does not host the MySQL service from `compose.yaml`. Provision a managed MySQL 8-compatible database separately and configure `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD` as Vercel environment variables. Use a dedicated application user with only the permissions required by the application; use a separate migration/bootstrap identity for schema changes and initial administrator creation.
+
+Production connections require TLS with certificate and hostname verification. Set `DB_SSL_ENABLED=true`, `DB_SSL_VERIFY_CERT=true` and `DB_SSL_VERIFY_IDENTITY=true`. Set `DB_SSL_CA` only when the provider requires a CA bundle file that is included in the function bundle. Never disable certificate verification to work around a certificate or hostname error.
+
+The application currently opens and closes a direct MySQL connection for each database operation; it does not maintain an application-level pool. Vercel can run multiple function instances concurrently. For production traffic, use a database provider with a serverless connection proxy/pool where available, place the Vercel function region near the database, and set connection quotas based on expected instance concurrency. Do not assume one Vercel instance or one database connection.
+
+Use a separate database for Preview deployments. Do not allow preview code to mutate production records.

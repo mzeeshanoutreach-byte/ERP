@@ -35,9 +35,18 @@
 7. Add rate limits and abuse monitoring to login and password-reset requests. Test lockout expiry, token expiry, token single-use and delivery failures; implement SMTP delivery and avoid exposing raw setup links in broad admin flash messages before production.
 8. Add upload size/type/content checks before implementing project document uploads.
 9. Set `SESSION_COOKIE_SECURE=true` behind HTTPS, terminate TLS correctly, use a dedicated low-privilege database account and rotate credentials.
-10. Verify backup/restore behavior against disposable databases and ensure backups are encrypted, access-controlled and stored outside the web root.
+10. Use the managed database provider's backup/PITR facility until a real encrypted object-storage backup integration is built. The previous backup UI created metadata only; create/restore actions are now disabled with HTTP 501 so they cannot report a metadata row as a successful database backup or restore.
 11. Add dependency scanning, secret scanning, security regression tests and a documented incident/credential-rotation process.
 
 ## Verification limitation
 
 This is a source-level review, not a penetration test. The execution environment had no Flask or MySQL Connector packages and outbound package installation was unavailable. Python syntax, Jinja syntax and static regression tests pass, but login, permissions, database transactions, backups, database collation/driver behavior and production headers require a provisioned MySQL 8 environment and full integration tests. The project-scope defect above is known and intentionally remains visible as a blocking item rather than being represented as fully resolved.
+
+
+## Vercel deployment assessment
+
+The Flask WSGI application is compatible with Vercel's native Python runtime, and the repository now includes a Vercel function configuration, production database TLS checks, liveness/readiness endpoints and public static asset mapping. This establishes deployment wiring only; it does **not** close the security release blockers above.
+
+Vercel function files are not persistent storage. The application must use a hosted MySQL database for operational state and an external object-storage/managed-database backup service for files and backups. Do not enable local-disk backup/restore or rely on files written by a function. The backup create/restore endpoints return HTTP 501 until an actual backup provider integration is implemented and tested.
+
+Before allowing real business users onto a public deployment, complete project-level authorization across all operations/admin routes, implement CSRF protection and authentication rate limits, and run database-backed authorization, transaction and workflow tests. Use isolated Preview credentials and data. The current app has no verified P6, Power BI, end-to-end billing/procurement or full engineering WBS workflows.

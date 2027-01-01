@@ -1,4 +1,5 @@
 import ast
+import json
 import re
 from pathlib import Path
 
@@ -152,3 +153,33 @@ def test_project_scope_limitations_are_explicitly_documented():
     security = (ROOT / "docs" / "SECURITY_REVIEW.md").read_text(encoding="utf-8")
     assert "Release blocker — project-level authorization is incomplete" in security
     assert "record IDs" in security
+
+
+
+def test_vercel_deployment_config_targets_the_flask_app():
+    config = json.loads((ROOT / "vercel.json").read_text(encoding="utf-8"))
+    assert "app.py" in config["functions"]
+    assert config["functions"]["app.py"]["maxDuration"] == 60
+    assert (ROOT / ".python-version").read_text(encoding="utf-8").strip() == "3.12"
+    app_source = (ROOT / "app.py").read_text(encoding="utf-8")
+    assert "app = Flask(__name__)" in app_source
+    assert '@app.get("/healthz")' in app_source
+    assert '@app.get("/readyz")' in app_source
+
+
+def test_production_database_connection_requires_tls_and_explicit_host():
+    db_source = (ROOT / "db.py").read_text(encoding="utf-8")
+    assert 'required = ("DB_HOST", "DB_USER", "DB_PASSWORD", "DB_NAME")' in db_source
+    assert '"DB_SSL_ENABLED"' in db_source
+    assert '"DB_SSL_VERIFY_CERT"' in db_source
+    assert '"DB_SSL_VERIFY_IDENTITY"' in db_source
+
+
+def test_backup_create_and_restore_are_not_reported_as_successful():
+    admin = (ROOT / "routes" / "admin_routes.py").read_text(encoding="utf-8")
+    assert "Backup creation is disabled until an external backup provider is configured." in admin
+    assert "Backup restore is disabled until a tested external backup provider is configured." in admin
+
+
+def test_vercel_static_asset_is_available_under_flask_static_url():
+    assert (ROOT / "public" / "static" / "css" / "styles.css").is_file()
