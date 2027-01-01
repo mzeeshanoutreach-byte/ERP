@@ -85,6 +85,92 @@ jobs:
           cursor.close()
           connection.close()
           PY
+      - name: Verify upgrade migrations against a pre-migration schema
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import mysql.connector
+
+          connection = mysql.connector.connect(
+              host=os.environ["DB_HOST"],
+              port=int(os.environ["DB_PORT"]),
+              user=os.environ["DB_USER"],
+              password=os.environ["DB_PASSWORD"],
+              database=os.environ["DB_NAME"],
+              connection_timeout=10,
+          )
+          cursor = connection.cursor(dictionary=True)
+          try:
+              # Simulate an existing installation immediately before migrations
+              # 0003 and 0004, while retaining all other production baseline tables.
+              cursor.execute("ALTER TABLE users DROP COLUMN session_version")
+              cursor.execute("DROP TABLE ops_inventory_movements")
+              cursor.execute(
+                  """
+                  INSERT INTO ops_inventory_items
+                      (sku_code, project_code, item_name, stock_qty, reorder_level, warehouse_loc)
+                  VALUES ('CI-MIGRATION-OPENING', 'CI-MIGRATION-PROJECT',
+                          'Migration opening balance fixture', 42.50, 0, 'CI')
+                  """
+              )
+              item_id = cursor.lastrowid
+              connection.commit()
+
+              migrations = (
+                  Path("database/migrations/0003_inventory_movement_ledger.sql"),
+                  Path("database/migrations/0004_session_version_revocation.sql"),
+              )
+              for migration in migrations:
+                  sql = "\n".join(
+                      line for line in migration.read_text(encoding="utf-8").splitlines()
+                      if not line.lstrip().startswith("--")
+                  )
+                  for statement in sql.split(";"):
+                      if statement.strip():
+                          cursor.execute(statement.strip())
+                  connection.commit()
+
+              # Running the additive migrations a second time must not duplicate
+              # opening stock or fail on an already-present session version.
+              for migration in migrations:
+                  sql = "\n".join(
+                      line for line in migration.read_text(encoding="utf-8").splitlines()
+                      if not line.lstrip().startswith("--")
+                  )
+                  for statement in sql.split(";"):
+                      if statement.strip():
+                          cursor.execute(statement.strip())
+                  connection.commit()
+
+              cursor.execute(
+                  """
+                  SELECT movement_type, quantity, quantity_before, quantity_after
+                  FROM ops_inventory_movements WHERE item_id = %s
+                  """,
+                  (item_id,),
+              )
+              opening = cursor.fetchone()
+              assert opening == {
+                  "movement_type": "Opening",
+                  "quantity": 42.50,
+                  "quantity_before": 0.00,
+                  "quantity_after": 42.50,
+              }, opening
+              cursor.execute(
+                  "SELECT COUNT(*) AS movement_count FROM ops_inventory_movements WHERE item_id = %s",
+                  (item_id,),
+              )
+              assert cursor.fetchone()["movement_count"] == 1
+              cursor.execute("SELECT session_version FROM users LIMIT 0")
+
+              cursor.execute("DELETE FROM ops_inventory_movements WHERE item_id = %s", (item_id,))
+              cursor.execute("DELETE FROM ops_inventory_items WHERE id = %s", (item_id,))
+              connection.commit()
+          finally:
+              cursor.close()
+              connection.close()
+          PY
       - name: Compile Python sources
         run: python -m compileall -q app.py db.py routes utils scripts tests
       - name: Run unit, template, CRUD, authorization and concurrency tests
