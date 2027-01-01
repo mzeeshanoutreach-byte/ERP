@@ -207,10 +207,10 @@
 
       <!-- === [HTML: KPI STRIP] === -->
       <section class="kpi-grid">
-        <div class="kpi-card"><div><small>Total Departments</small><strong id="kpiTotalDepts">{{ dept_stats.total_depts if dept_stats else 6 }}</strong><span class="kpi-sub">Active structure</span></div><div class="kpi-badge">DPT</div></div>
-        <div class="kpi-card"><div><small>Total Employees</small><strong id="kpiTotalEmp">{{ dept_stats.total_employees if dept_stats else 45 }}</strong><span class="kpi-sub">Across divisions</span></div><div class="kpi-badge">EMP</div></div>
-        <div class="kpi-card"><div><small>Departments with Projects</small><strong id="kpiWithProj">{{ dept_stats.with_projects if dept_stats else 5 }}</strong><span class="kpi-sub">Active allocation</span></div><div class="kpi-badge">PRJ</div></div>
-        <div class="kpi-card"><div><small>Active Departments</small><strong id="kpiActiveDepts">{{ dept_stats.active_depts if dept_stats else 6 }}</strong><span class="kpi-sub">100% operational</span></div><div class="kpi-badge">ACT</div></div>
+        <div class="kpi-card"><div><small>Total Departments</small><strong id="kpiTotalDepts">{{ dept_stats.total_depts if dept_stats else 0 }}</strong><span class="kpi-sub">Active structure</span></div><div class="kpi-badge">DPT</div></div>
+        <div class="kpi-card"><div><small>Total Employees</small><strong id="kpiTotalEmp">{{ dept_stats.total_employees if dept_stats else 0 }}</strong><span class="kpi-sub">Across divisions</span></div><div class="kpi-badge">EMP</div></div>
+        <div class="kpi-card"><div><small>Departments with Projects</small><strong id="kpiWithProj">{{ dept_stats.with_projects if dept_stats else 0 }}</strong><span class="kpi-sub">Active allocation</span></div><div class="kpi-badge">PRJ</div></div>
+        <div class="kpi-card"><div><small>Active Departments</small><strong id="kpiActiveDepts">{{ dept_stats.active_depts if dept_stats else 0 }}</strong><span class="kpi-sub">Currently active</span></div><div class="kpi-badge">ACT</div></div>
       </section>
 
       <!-- === [HTML: DIRECTORY + ADD FORM WORKSPACE] === -->

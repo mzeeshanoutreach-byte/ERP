@@ -223,7 +223,7 @@
           </select>
         </div>
       </div>
-      <div class="field"><label for="qDate">Log Date</label><input id="qDate" type="date" value="2026-12-27" /></div>
+      <div class="field"><label for="qDate">Log Date</label><input id="qDate" type="date" required /></div>
       <div class="field"><label for="qTitle">Title</label><input id="qTitle" placeholder="PPE Inspection - Sector A" /></div>
       <div class="field"><label for="qDetails">Details</label><textarea id="qDetails" rows="3" placeholder="Observations, corrective actions, notes..."></textarea></div>
       <div class="modal-actions">
@@ -238,7 +238,18 @@
   </datalist>
 
   <script>
-    function openModal(id) { document.getElementById(id).classList.add("open"); }
+    function openModal(id) {
+      if (id === "qsModal") {
+        const field = document.getElementById("qDate");
+        const today = new Date();
+        field.value = [
+          today.getFullYear(),
+          String(today.getMonth() + 1).padStart(2, "0"),
+          String(today.getDate()).padStart(2, "0")
+        ].join("-");
+      }
+      document.getElementById(id).classList.add("open");
+    }
     function closeModal(id) { document.getElementById(id).classList.remove("open"); }
     async function submitQs() {
       const payload = {

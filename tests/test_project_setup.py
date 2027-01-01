@@ -839,3 +839,15 @@ def test_session_version_revocation_is_checked_and_updated_for_security_events()
     assert "session_version = session_version + 1" in auth
     assert "session_version = session_version + 1" in admin
     assert "`session_version` int unsigned NOT NULL DEFAULT '0'" in schema
+
+
+
+def test_operational_templates_do_not_prefill_stale_demo_dates_or_kpi_counts():
+    contracts = (ROOT / "templates" / "operations" / "contracts.html").read_text(encoding="utf-8")
+    quality_safety = (ROOT / "templates" / "operations" / "quality_safety.html").read_text(encoding="utf-8")
+    departments = (ROOT / "templates" / "admin" / "departments.html").read_text(encoding="utf-8")
+    assert "value=\"2026-12-01\"" not in contracts
+    assert "value=\"2027-06-30\"" not in contracts
+    assert "value=\"2026-12-27\"" not in quality_safety
+    assert "100% operational" not in departments
+    assert "dept_stats.total_depts if dept_stats else 6" not in departments
