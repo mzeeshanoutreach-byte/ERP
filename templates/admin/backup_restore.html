@@ -257,12 +257,16 @@
         <div class="page-banner">
           <div>
             <h1>Backup &amp; Restore</h1>
-            <p>Manage database backup and recovery snapshots safely.</p>
+            <p>Backup and restore are unavailable until a verified external backup provider is connected.</p>
           </div>
           <div class="banner-actions">
             <span class="pill-db">{{ 'DB Connected' if db_connected else 'DB Unavailable' }}</span>
-            <button type="button" class="btn-primary-erp" onclick="openBackupModal()">+ Create Backup</button>
+            <button type="button" class="btn-primary-erp" disabled title="Connect a tested external backup provider first.">Backup Unavailable</button>
           </div>
+        </div>
+
+        <div role="status" style="margin:0 0 16px; padding:14px 16px; border:1px solid #f59e0b; border-radius:10px; background:#fffbeb; color:#92400e;">
+          <strong>Important:</strong> Historical entries on this page are metadata records, not verified database snapshots. Create/restore is disabled. Configure managed MySQL backups/PITR before relying on recovery.
         </div>
 
         {% with messages = get_flashed_messages(with_categories=true) %}
@@ -360,7 +364,7 @@
           </div>
 
          <div class="status-actions">
-            <button type="button" class="btn-outline-erp" onclick="openRestoreModal({{ latest_backup.id if latest_backup else 'null' }}, '{{ latest_backup.backup_code if latest_backup else 'Latest Snapshot' }}')">Restore Database</button>
+            <button type="button" class="btn-outline-erp" disabled title="Restore is disabled until an external backup provider is configured.">Restore Unavailable</button>
           </div>
         </div>
 
@@ -423,7 +427,7 @@
                     {% else %}
                       <span class="badge-st st-ok">Successful</span>
                     {% endif %}
-                    <button type="button" class="btn-sm" onclick="openRestoreModal({{ row.id }}, '{{ row.backup_code|e }}')">Restore</button>
+                    <button type="button" class="btn-sm" disabled title="Historical records are metadata only; restore is unavailable.">Restore unavailable</button>
                     <button type="button" class="btn-sm danger" onclick="deleteBackup({{ row.id }})">Delete</button>
                   </div>
                 </div>

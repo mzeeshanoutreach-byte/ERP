@@ -183,3 +183,11 @@ def test_backup_create_and_restore_are_not_reported_as_successful():
 
 def test_vercel_static_asset_is_available_under_flask_static_url():
     assert (ROOT / "public" / "static" / "css" / "styles.css").is_file()
+
+
+
+def test_backup_ui_warns_historical_rows_are_metadata_only():
+    template = (ROOT / "templates" / "admin" / "backup_restore.html").read_text(encoding="utf-8")
+    assert "Historical entries on this page are metadata records" in template
+    assert "Backup Unavailable" in template
+    assert "Restore unavailable" in template
