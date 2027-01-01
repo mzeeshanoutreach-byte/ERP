@@ -1,0 +1,3831 @@
+import hashlib
+import math
+import secrets
+from datetime import datetime, timedelta
+from functools import wraps
+
+from flask import (
+    Blueprint,
+    flash,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
+from werkzeug.security import generate_password_hash
+
+from db import get_db_connection
+from utils.audit_helpers import log_audit_event
+from utils.auth_helpers import get_company_settings, login_required, permission_required
+
+admin_bp = Blueprint("admin", __name__, url_prefix="/admin")
+
+ADMIN_ROLES = ("admin", "administrator", "super admin", "system administrator")
+ALLOWED_ROLES = (
+    "System Administrator",
+    "Managing Director",
+    "Project Manager",
+    "Planning Engineer",
+    "Site Engineer",
+    "Procurement Officer",
+    "Store Officer",
+    "Finance Officer",
+    "Accounts Officer",
+    "HR/Admin",
+    "Client/Consultant",
+)
+ALLOWED_STATUSES = {"Active", "Inactive", "Locked"}
+
+
+def admin_required(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        if "user_id" not in session:
+            if request.path.startswith("/api") or request.is_json:
+                return jsonify({"ok": False, "message": "Authentication required."}), 401
+            flash("Please log in to access this page.", "warning")
+            return redirect(url_for("auth.login"))
+
+        role = (session.get("role") or "").strip().lower().replace("_", " ")
+        if role not in ADMIN_ROLES and session.get("is_admin") is not True:
+            if request.path.startswith("/api") or request.is_json:
+                return jsonify({"ok": False, "message": "Administrator access required."}), 403
+            flash("Access denied: Administrator privileges required.", "danger")
+            return redirect(url_for("auth.dashboard"))
+
+        return fn(*args, **kwargs)
+
+    return wrapper
+
+
+def _table_exists(cursor, table_name):
+    cursor.execute(
+        """
+        SELECT 1
+        FROM information_schema.tables
+        WHERE table_schema = DATABASE() AND table_name = %s
+        LIMIT 1
+        """,
+        (table_name,),
+    )
+    return cursor.fetchone() is not None
+
+
+def _columns(cursor, table_name):
+    cursor.execute(
+        """
+        SELECT COLUMN_NAME AS column_name
+        FROM information_schema.columns
+        WHERE table_schema = DATABASE() AND table_name = %s
+        """,
+        (table_name,),
+    )
+    cols = set()
+    for r in cursor.fetchall() or []:
+        if isinstance(r, dict):
+            val = r.get("column_name") or r.get("COLUMN_NAME")
+        else:
+            val = r[0] if r else None
+        if val:
+            cols.add(str(val).lower())
+    return cols
+
+
+def _write_audit(cursor, actor_id, action, entity_id, details):
+    try:
+        cursor.execute(
+            """
+            INSERT INTO audit_logs (
+                actor_user_id, action, module_name, target_record, details, ip_address
+            )
+            VALUES (%s, %s, 'User Management', %s, %s, %s)
+            """,
+            (actor_id, action, str(entity_id or ""), details, request.remote_addr or ""),
+        )
+    except Exception:
+        pass
+
+
+def _issue_password_setup_token(cursor, target_user_id, actor_id, hours=24):
+    raw_token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    expires_at = datetime.now() + timedelta(hours=hours)
+    if _table_exists(cursor, "password_setup_tokens"):
+        cursor.execute(
+            """
+            UPDATE password_setup_tokens
+            SET used_at = NOW()
+            WHERE user_id = %s AND used_at IS NULL
+            """,
+            (target_user_id,),
+        )
+        cursor.execute(
+            """
+            INSERT INTO password_setup_tokens (user_id, token_hash, expires_at, created_by)
+            VALUES (%s, %s, %s, %s)
+            """,
+            (target_user_id, token_hash, expires_at, actor_id),
+        )
+    return raw_token, expires_at
+
+
+def _sync_project_assignments(cursor, target_user_id, project_ids):
+    if not _table_exists(cursor, "user_project_assignments"):
+        return
+    cursor.execute("DELETE FROM user_project_assignments WHERE user_id = %s", (target_user_id,))
+    clean_ids = sorted({int(pid) for pid in project_ids if str(pid).isdigit() and int(pid) > 0})
+    for pid in clean_ids:
+        cursor.execute(
+            """
+            INSERT INTO user_project_assignments (user_id, project_id)
+            VALUES (%s, %s)
+            """,
+            (target_user_id, pid),
+        )
+
+
+def _project_table(cursor):
+    # The current schema stores operational project records in this table. Keep
+    # a fallback for installations that may later add a normalized projects table.
+    if _table_exists(cursor, "ops_overview_projects"):
+        return "ops_overview_projects"
+    if _table_exists(cursor, "projects"):
+        return "projects"
+    return None
+
+
+def _load_projects(cursor):
+    table_name = _project_table(cursor)
+    if not table_name:
+        return []
+    p_cols = _columns(cursor, table_name)
+    name_col = "project_name" if "project_name" in p_cols else ("name" if "name" in p_cols else "id")
+    code_col = "project_code" if "project_code" in p_cols else None
+    select_sql = (
+        f"SELECT id, {code_col} AS code, {name_col} AS label FROM `{table_name}` ORDER BY {name_col} ASC"
+        if code_col
+        else f"SELECT id, '' AS code, {name_col} AS label FROM `{table_name}` ORDER BY {name_col} ASC"
+    )
+    cursor.execute(select_sql)
+    return cursor.fetchall()
+
+
+@admin_bp.route("/user-management", methods=["GET", "POST"])
+@login_required
+@admin_required
+def user_management():
+    conn = None
+    cursor = None
+    actor_id = session.get("user_id")
+
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        u_cols = _columns(cursor, "users")
+        has_emp_table = _table_exists(cursor, "employees")
+        has_upa_table = _table_exists(cursor, "user_project_assignments")
+        project_table = _project_table(cursor)
+        has_proj_table = project_table is not None
+
+        if request.method == "POST":
+            action_type = (request.form.get("action_type") or "create").strip()
+
+            if action_type in {"create", "update"}:
+                user_id = request.form.get("user_id", type=int)
+                full_name = " ".join((request.form.get("full_name") or "").strip().split())
+                email = (request.form.get("email") or "").strip().lower()
+                role = (request.form.get("role") or "").strip()
+                department = (request.form.get("department") or "").strip() or None
+                designation = (request.form.get("designation") or "").strip() or None
+                account_status = (request.form.get("account_status") or "Active").strip()
+                employee_id = request.form.get("employee_id", type=int) or None
+                project_ids = request.form.getlist("assigned_projects")
+                send_invite = request.form.get("send_invite") in {"1", "on", "true"}
+                password = (request.form.get("password") or "").strip()
+
+                if not full_name or not email or role not in ALLOWED_ROLES:
+                    flash("Full Name, valid Email, and Role are required.", "danger")
+                    return redirect(url_for("admin.user_management"))
+
+                if account_status not in ALLOWED_STATUSES:
+                    account_status = "Active"
+
+                if action_type == "create":
+                    cursor.execute("SELECT id FROM users WHERE LOWER(email) = %s", (email,))
+                    if cursor.fetchone():
+                        flash("A user account with this email already exists.", "danger")
+                        return redirect(url_for("admin.user_management"))
+
+                    if employee_id and "employee_id" in u_cols:
+                        cursor.execute("SELECT id FROM users WHERE employee_id = %s", (employee_id,))
+                        if cursor.fetchone():
+                            flash("Selected Employee ID is already linked to another account.", "danger")
+                            return redirect(url_for("admin.user_management"))
+
+                    if password and len(password) < 12:
+                        flash("Use at least 12 characters for an initial password, or leave it blank and send an invitation.", "danger")
+                        return redirect(url_for("admin.user_management"))
+
+                    raw_secret = password or secrets.token_urlsafe(24)
+                    pw_hash = generate_password_hash(raw_secret)
+                    is_active = 1 if account_status == "Active" else 0
+                    must_set = 1 if (send_invite or not password) else 0
+
+                    insert_cols = ["full_name", "email", "password_hash", "role", "is_active"]
+                    insert_vals = [full_name, email, pw_hash, role, is_active]
+
+                    if "employee_id" in u_cols:
+                        insert_cols.append("employee_id")
+                        insert_vals.append(employee_id)
+                    if "department" in u_cols:
+                        insert_cols.append("department")
+                        insert_vals.append(department)
+                    if "designation" in u_cols:
+                        insert_cols.append("designation")
+                        insert_vals.append(designation)
+                    if "account_status" in u_cols:
+                        insert_cols.append("account_status")
+                        insert_vals.append(account_status)
+                    if "must_set_password" in u_cols:
+                        insert_cols.append("must_set_password")
+                        insert_vals.append(must_set)
+
+                    placeholders = ", ".join(["%s"] * len(insert_cols))
+                    cursor.execute(
+                        f"INSERT INTO users ({', '.join(insert_cols)}) VALUES ({placeholders})",
+                        tuple(insert_vals),
+                    )
+                    new_id = cursor.lastrowid
+
+                    if employee_id and has_emp_table:
+                        cursor.execute(
+                            "UPDATE employees SET user_id = %s WHERE id = %s AND (user_id IS NULL OR user_id = %s)",
+                            (new_id, employee_id, new_id),
+                        )
+
+                    _sync_project_assignments(cursor, new_id, project_ids)
+
+                    invite_msg = ""
+                    if send_invite or not password:
+                        raw_token, exp = _issue_password_setup_token(cursor, new_id, actor_id)
+                        setup_url = url_for("auth.set_password_with_token", token=raw_token, _external=True)
+                        invite_msg = f" Password setup link (expires {exp:%Y-%m-%d %H:%M}): {setup_url}"
+
+                    _write_audit(
+                        cursor,
+                        actor_id,
+                        "CREATE_USER",
+                        new_id,
+                        f"Created account {email} ({role}, {account_status}, emp_id={employee_id})",
+                    )
+                    conn.commit()
+                    flash(f"User account created for {full_name}.{invite_msg}", "success")
+                    return redirect(url_for("admin.user_management"))
+
+                if not user_id:
+                    flash("Invalid user selected for update.", "danger")
+                    return redirect(url_for("admin.user_management"))
+
+                cursor.execute("SELECT id, email, role FROM users WHERE id = %s", (user_id,))
+                if not cursor.fetchone():
+                    flash("User not found.", "danger")
+                    return redirect(url_for("admin.user_management"))
+
+                cursor.execute(
+                    "SELECT id FROM users WHERE LOWER(email) = %s AND id != %s",
+                    (email, user_id),
+                )
+                if cursor.fetchone():
+                    flash("Email is already used by another user account.", "danger")
+                    return redirect(url_for("admin.user_management"))
+
+                if employee_id and "employee_id" in u_cols:
+                    cursor.execute(
+                        "SELECT id FROM users WHERE employee_id = %s AND id != %s",
+                        (employee_id, user_id),
+                    )
+                    if cursor.fetchone():
+                        flash("Employee ID is already linked to another account.", "danger")
+                        return redirect(url_for("admin.user_management"))
+
+                sets = ["full_name = %s", "email = %s", "role = %s", "is_active = %s"]
+                params = [full_name, email, role, 1 if account_status == "Active" else 0]
+                if "employee_id" in u_cols:
+                    sets.append("employee_id = %s")
+                    params.append(employee_id)
+                if "department" in u_cols:
+                    sets.append("department = %s")
+                    params.append(department)
+                if "designation" in u_cols:
+                    sets.append("designation = %s")
+                    params.append(designation)
+                if "account_status" in u_cols:
+                    sets.append("account_status = %s")
+                    params.append(account_status)
+                if account_status == "Active" and "failed_login_attempts" in u_cols:
+                    sets.append("failed_login_attempts = 0")
+                if account_status == "Active" and "locked_until" in u_cols:
+                    sets.append("locked_until = NULL")
+
+                params.append(user_id)
+                cursor.execute(f"UPDATE users SET {', '.join(sets)} WHERE id = %s", tuple(params))
+
+                if has_emp_table:
+                    cursor.execute("UPDATE employees SET user_id = NULL WHERE user_id = %s", (user_id,))
+                    if employee_id:
+                        cursor.execute("UPDATE employees SET user_id = %s WHERE id = %s", (user_id, employee_id))
+
+                _sync_project_assignments(cursor, user_id, project_ids)
+                _write_audit(
+                    cursor,
+                    actor_id,
+                    "UPDATE_USER",
+                    user_id,
+                    f"Updated account {email} ({role}, {account_status})",
+                )
+                conn.commit()
+                flash(f"Updated account for {full_name}.", "success")
+                return redirect(url_for("admin.user_management"))
+
+            if action_type in {"deactivate", "reactivate", "lock", "unlock", "reset_password"}:
+                user_id = request.form.get("user_id", type=int)
+                if not user_id:
+                    flash("Invalid user ID.", "danger")
+                    return redirect(url_for("admin.user_management"))
+
+                if action_type == "deactivate" and int(actor_id or 0) == user_id:
+                    flash("You cannot deactivate your own active Administrator account.", "warning")
+                    return redirect(url_for("admin.user_management"))
+
+                cursor.execute("SELECT id, email FROM users WHERE id = %s", (user_id,))
+                target = cursor.fetchone()
+                if not target:
+                    flash("User not found.", "danger")
+                    return redirect(url_for("admin.user_management"))
+
+                if action_type == "reset_password":
+                    raw_token, exp = _issue_password_setup_token(cursor, user_id, actor_id)
+                    if "must_set_password" in u_cols:
+                        cursor.execute("UPDATE users SET must_set_password = 1 WHERE id = %s", (user_id,))
+                    _write_audit(cursor, actor_id, "RESET_PASSWORD_INVITE", user_id, f"Issued reset link for {target['email']}")
+                    conn.commit()
+                    setup_url = url_for("auth.set_password_with_token", token=raw_token, _external=True)
+                    flash(f"Password reset link generated (expires {exp:%Y-%m-%d %H:%M}): {setup_url}", "success")
+                    return redirect(url_for("admin.user_management"))
+
+                status_map = {
+                    "deactivate": ("Inactive", 0, "DEACTIVATE_USER"),
+                    "reactivate": ("Active", 1, "REACTIVATE_USER"),
+                    "lock": ("Locked", 0, "LOCK_USER"),
+                    "unlock": ("Active", 1, "UNLOCK_USER"),
+                }
+                new_status, new_active, audit_action = status_map[action_type]
+                sets = ["is_active = %s"]
+                params = [new_active]
+                if "account_status" in u_cols:
+                    sets.append("account_status = %s")
+                    params.append(new_status)
+                if action_type in {"reactivate", "unlock"}:
+                    if "failed_login_attempts" in u_cols:
+                        sets.append("failed_login_attempts = 0")
+                    if "locked_until" in u_cols:
+                        sets.append("locked_until = NULL")
+                params.append(user_id)
+                cursor.execute(f"UPDATE users SET {', '.join(sets)} WHERE id = %s", tuple(params))
+                _write_audit(cursor, actor_id, audit_action, user_id, f"Account {target['email']} set to {new_status}")
+                conn.commit()
+                flash(f"Account status updated to {new_status}.", "success")
+                return redirect(url_for("admin.user_management"))
+
+        status_expr = (
+            "COALESCE(account_status, CASE WHEN is_active = 1 THEN 'Active' ELSE 'Inactive' END)"
+            if "account_status" in u_cols
+            else "CASE WHEN is_active = 1 THEN 'Active' ELSE 'Inactive' END"
+        )
+        cursor.execute(
+            f"""
+            SELECT
+                COUNT(*) AS total_users,
+                SUM(CASE WHEN {status_expr} = 'Active' THEN 1 ELSE 0 END) AS active_users,
+                SUM(CASE WHEN {status_expr} != 'Active' THEN 1 ELSE 0 END) AS inactive_users,
+                SUM(CASE WHEN {status_expr} = 'Locked' THEN 1 ELSE 0 END) AS locked_users,
+                COUNT(DISTINCT NULLIF(TRIM(role), '')) AS roles_count
+            FROM users
+            """
+        )
+        summary = cursor.fetchone() or {}
+
+        q = (request.args.get("q") or "").strip()
+        role_filter = (request.args.get("role") or "").strip()
+        dept_filter = (request.args.get("department") or "").strip()
+        status_filter = (request.args.get("status") or "").strip()
+        project_filter = (request.args.get("project") or "").strip()
+        page = max(request.args.get("page", 1, type=int) or 1, 1)
+        per_page = 10
+
+        emp_code_expr = "COALESCE(e.employee_code, CAST(u.employee_id AS CHAR))" if ("employee_id" in u_cols and has_emp_table) else ("CAST(u.employee_id AS CHAR)" if "employee_id" in u_cols else "NULL")
+        dept_expr = "COALESCE(NULLIF(TRIM(u.department), ''), e.department, 'Unassigned')" if ("department" in u_cols and has_emp_table) else ("COALESCE(NULLIF(TRIM(u.department), ''), 'Unassigned')" if "department" in u_cols else "'Unassigned'")
+        desig_expr = "COALESCE(u.designation, e.designation)" if ("designation" in u_cols and has_emp_table) else ("u.designation" if "designation" in u_cols else "NULL")
+        last_login_expr = "u.last_login_at" if "last_login_at" in u_cols else "NULL"
+        failed_expr = "COALESCE(u.failed_login_attempts, 0)" if "failed_login_attempts" in u_cols else "0"
+
+        join_sql = " FROM users u "
+        if has_emp_table and "employee_id" in u_cols:
+            join_sql += " LEFT JOIN employees e ON e.id = u.employee_id OR e.user_id = u.id "
+
+        proj_names_expr = "'All Projects'"
+        if has_upa_table and has_proj_table:
+            p_cols = _columns(cursor, project_table)
+            p_label = "p.project_name" if "project_name" in p_cols else ("p.name" if "name" in p_cols else "p.id")
+            join_sql += (
+                f" LEFT JOIN (SELECT upa.user_id, GROUP_CONCAT(DISTINCT {p_label} ORDER BY {p_label} SEPARATOR ', ') AS proj_names, "
+                f"GROUP_CONCAT(DISTINCT upa.project_id) AS proj_ids "
+                f"FROM user_project_assignments upa JOIN `{project_table}` p ON p.id = upa.project_id GROUP BY upa.user_id) up ON up.user_id = u.id "
+            )
+            proj_names_expr = "COALESCE(up.proj_names, 'Unassigned')"
+
+        where_sql = " WHERE 1=1 "
+        params = []
+        if q:
+            like = f"%{q}%"
+            where_sql += " AND (u.full_name LIKE %s OR u.email LIKE %s OR CAST(u.id AS CHAR) LIKE %s OR CONCAT('U', LPAD(u.id, 3, '0')) LIKE %s)"
+            params.extend([like, like, like, like])
+        if role_filter:
+            where_sql += " AND u.role = %s"
+            params.append(role_filter)
+        if dept_filter:
+            where_sql += f" AND {dept_expr} = %s"
+            params.append(dept_filter)
+        if status_filter in ALLOWED_STATUSES:
+            where_sql += f" AND {status_expr.replace('account_status', 'u.account_status').replace('is_active', 'u.is_active')} = %s"
+            params.append(status_filter)
+        if project_filter and has_upa_table:
+            where_sql += " AND FIND_IN_SET(%s, COALESCE(up.proj_ids, '')) > 0"
+            params.append(project_filter)
+
+        cursor.execute(f"SELECT COUNT(*) AS cnt {join_sql} {where_sql}", tuple(params))
+        total_filtered = int((cursor.fetchone() or {}).get("cnt") or 0)
+        total_pages = max(math.ceil(total_filtered / per_page), 1)
+        page = min(page, total_pages)
+        offset = (page - 1) * per_page
+
+        cursor.execute(
+            f"""
+            SELECT
+                u.id,
+                u.full_name,
+                u.email,
+                u.role,
+                u.is_active,
+                {emp_code_expr} AS employee_code,
+                {"u.employee_id" if "employee_id" in u_cols else "NULL"} AS employee_id,
+                {dept_expr} AS department,
+                {desig_expr} AS designation,
+                {status_expr.replace('account_status', 'u.account_status').replace('is_active', 'u.is_active')} AS account_status,
+                {proj_names_expr} AS assigned_projects,
+                {"COALESCE(up.proj_ids, '')" if has_upa_table and has_proj_table else "''"} AS assigned_project_ids,
+                {last_login_expr} AS last_login_at,
+                {failed_expr} AS failed_login_attempts
+            {join_sql}
+            {where_sql}
+            ORDER BY u.id DESC
+            LIMIT %s OFFSET %s
+            """,
+            tuple(params + [per_page, offset]),
+        )
+        users = cursor.fetchall()
+
+        employees = []
+        if has_emp_table:
+            cursor.execute("SELECT id, employee_code, full_name, department, designation FROM employees ORDER BY full_name ASC")
+            employees = cursor.fetchall()
+
+        projects = _load_projects(cursor)
+        departments = sorted(
+            {
+                d
+                for d in (
+                    [r["department"] for r in users if r.get("department")]
+                    + [e["department"] for e in employees if e.get("department")]
+                )
+                if d and d != "Unassigned"
+            }
+        )
+
+        security_events = []
+        if _table_exists(cursor, "audit_logs"):
+            cursor.execute(
+                """
+                SELECT id, action, details, actor_user_id AS user_id
+                FROM audit_logs
+                WHERE action IN (
+                    'LOGIN', 'LOGOUT', 'LOGIN_FAILED', 'ACCOUNT_LOCKED',
+                    'CREATE_USER', 'UPDATE_USER', 'UPDATE_USER_ROLE',
+                    'DEACTIVATE_USER', 'REACTIVATE_USER', 'LOCK_USER', 'UNLOCK_USER',
+                    'RESET_PASSWORD_INVITE', 'PASSWORD_SET'
+                )
+                ORDER BY id DESC
+                LIMIT 8
+                """
+            )
+            security_events = cursor.fetchall()
+
+        company = get_company_settings()
+        return render_template(
+            "admin/user_management.html",
+            company=company,
+            summary=summary,
+            users=users,
+            employees=employees,
+            projects=projects,
+            roles=ALLOWED_ROLES,
+            departments=departments,
+            security_events=security_events,
+            filters={
+                "q": q,
+                "role": role_filter,
+                "department": dept_filter,
+                "status": status_filter,
+                "project": project_filter,
+            },
+            pagination={
+                "page": page,
+                "per_page": per_page,
+                "total": total_filtered,
+                "total_pages": total_pages,
+            },
+        )
+    except Exception as exc:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        flash(f"Database error loading User Management: {exc}", "danger")
+        return redirect(url_for("auth.dashboard"))
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
+@admin_bp.route("/employees", methods=["GET", "POST"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def employees_management():
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        if request.method == "POST":
+            form_type = (request.form.get("form_type") or "").strip()
+
+            if form_type == "create_employee":
+                emp_code = (request.form.get("employee_code") or "").strip().upper()
+                full_name = " ".join((request.form.get("full_name") or "").strip().split())
+                email = (request.form.get("email") or "").strip().lower() or None
+                phone = (request.form.get("phone") or "").strip() or None
+                department = (request.form.get("department") or "General").strip()
+                designation = (request.form.get("designation") or "Staff").strip()
+                role_name = (request.form.get("role_name") or "").strip() or None
+                employment_type = (request.form.get("employment_type") or "Full-Time").strip()
+                status = (request.form.get("status") or "Active").strip()
+                hire_date = (request.form.get("hire_date") or "").strip() or None
+                reporting_manager = (request.form.get("reporting_manager") or "").strip() or None
+                user_id = request.form.get("user_id", type=int) or None
+
+                if not emp_code or not full_name:
+                    flash("Employee Code and Full Name are required.", "danger")
+                    return redirect(url_for("admin.employees_management"))
+
+                if status not in {"Active", "On Leave", "Inactive", "Terminated"}:
+                    status = "Active"
+
+                cursor.execute("SELECT id FROM employees WHERE employee_code = %s", (emp_code,))
+                if cursor.fetchone():
+                    flash(f"Employee Code '{emp_code}' already exists.", "danger")
+                    return redirect(url_for("admin.employees_management"))
+
+                if email:
+                    cursor.execute("SELECT id FROM employees WHERE LOWER(email) = %s", (email,))
+                    if cursor.fetchone():
+                        flash(f"Email '{email}' is already assigned to another employee.", "danger")
+                        return redirect(url_for("admin.employees_management"))
+
+                cursor.execute(
+                    """
+                    INSERT INTO employees (
+                        employee_code, full_name, email, phone, department,
+                        designation, role_name, employment_type, status,
+                        hire_date, reporting_manager, user_id
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        emp_code, full_name, email, phone, department,
+                        designation, role_name, employment_type, status,
+                        hire_date, reporting_manager, user_id,
+                    ),
+                )
+                conn.commit()
+                log_audit_event(
+                    action="CREATE_EMPLOYEE",
+                    module_name="Employees",
+                    target_record=emp_code,
+                    details=f"Added employee '{full_name}' ({department})",
+                )
+                flash(f"Employee '{full_name}' ({emp_code}) created.", "success")
+                return redirect(url_for("admin.employees_management"))
+
+            if form_type == "update_employee":
+                emp_id = request.form.get("emp_id", type=int)
+                full_name = " ".join((request.form.get("full_name") or "").strip().split())
+                email = (request.form.get("email") or "").strip().lower() or None
+                phone = (request.form.get("phone") or "").strip() or None
+                department = (request.form.get("department") or "General").strip()
+                designation = (request.form.get("designation") or "Staff").strip()
+                role_name = (request.form.get("role_name") or "").strip() or None
+                employment_type = (request.form.get("employment_type") or "Full-Time").strip()
+                status = (request.form.get("status") or "Active").strip()
+                hire_date = (request.form.get("hire_date") or "").strip() or None
+                reporting_manager = (request.form.get("reporting_manager") or "").strip() or None
+                user_id = request.form.get("user_id", type=int) or None
+
+                if not emp_id or not full_name:
+                    flash("Invalid employee record or missing name.", "danger")
+                    return redirect(url_for("admin.employees_management"))
+
+                if status not in {"Active", "On Leave", "Inactive", "Terminated"}:
+                    status = "Active"
+
+                if email:
+                    cursor.execute(
+                        "SELECT id FROM employees WHERE LOWER(email) = %s AND id != %s",
+                        (email, emp_id),
+                    )
+                    if cursor.fetchone():
+                        flash(f"Email '{email}' is already used by another employee.", "danger")
+                        return redirect(url_for("admin.employees_management"))
+
+                cursor.execute(
+                    """
+                    UPDATE employees
+                    SET full_name = %s, email = %s, phone = %s, department = %s,
+                        designation = %s, role_name = %s, employment_type = %s,
+                        status = %s, hire_date = %s, reporting_manager = %s, user_id = %s
+                    WHERE id = %s
+                    """,
+                    (
+                        full_name, email, phone, department, designation,
+                        role_name, employment_type, status, hire_date,
+                        reporting_manager, user_id, emp_id,
+                    ),
+                )
+                conn.commit()
+                log_audit_event(
+                    action="UPDATE_EMPLOYEE",
+                    module_name="Employees",
+                    target_record=str(emp_id),
+                    details=f"Updated employee '{full_name}' ({status})",
+                )
+                flash(f"Employee '{full_name}' updated.", "success")
+                return redirect(url_for("admin.employees_management"))
+
+            if form_type == "toggle_status":
+                emp_id = request.form.get("emp_id", type=int)
+                new_status = (request.form.get("status") or "Inactive").strip()
+                if emp_id and new_status in {"Active", "On Leave", "Inactive", "Terminated"}:
+                    cursor.execute("UPDATE employees SET status = %s WHERE id = %s", (new_status, emp_id))
+                    conn.commit()
+                    log_audit_event(
+                        action="EMPLOYEE_STATUS",
+                        module_name="Employees",
+                        target_record=str(emp_id),
+                        details=f"Changed status to '{new_status}'",
+                    )
+                    flash(f"Employee status updated to {new_status}.", "success")
+                return redirect(url_for("admin.employees_management"))
+
+            if form_type == "link_user":
+                emp_id = request.form.get("emp_id", type=int)
+                user_id = request.form.get("user_id", type=int) or None
+                if emp_id:
+                    cursor.execute("UPDATE employees SET user_id = %s WHERE id = %s", (user_id, emp_id))
+                    conn.commit()
+                    log_audit_event(
+                        action="LINK_EMPLOYEE_USER",
+                        module_name="Employees",
+                        target_record=str(emp_id),
+                        details=f"Linked user_id={user_id}",
+                    )
+                    flash("Login account link updated.", "success")
+                return redirect(url_for("admin.employees_management"))
+
+            if form_type == "unlink_user":
+                emp_id = request.form.get("emp_id", type=int)
+                if emp_id:
+                    cursor.execute("UPDATE employees SET user_id = NULL WHERE id = %s", (emp_id,))
+                    conn.commit()
+                    log_audit_event(
+                        action="UNLINK_EMPLOYEE_USER",
+                        module_name="Employees",
+                        target_record=str(emp_id),
+                        details="Unlinked login account",
+                    )
+                    flash("Login account unlinked.", "success")
+                return redirect(url_for("admin.employees_management"))
+
+        emp_code_q = (request.args.get("emp_code") or "").strip()
+        q = (request.args.get("q") or "").strip()
+        dept_filter = (request.args.get("department") or "").strip()
+        designation_filter = (request.args.get("designation") or "").strip()
+        role_filter = (request.args.get("role") or "").strip()
+        status_filter = (request.args.get("status") or "").strip()
+
+        sql = """
+            SELECT e.*, u.email AS linked_user_email, u.role AS linked_user_role
+            FROM employees e
+            LEFT JOIN users u ON u.id = e.user_id
+            WHERE 1=1
+        """
+        params = []
+
+        if emp_code_q:
+            sql += " AND e.employee_code LIKE %s"
+            params.append(f"%{emp_code_q}%")
+        if q:
+            sql += " AND (e.employee_code LIKE %s OR e.full_name LIKE %s OR e.email LIKE %s OR e.phone LIKE %s)"
+            like_q = f"%{q}%"
+            params.extend([like_q, like_q, like_q, like_q])
+        if dept_filter:
+            sql += " AND e.department = %s"
+            params.append(dept_filter)
+        if designation_filter:
+            sql += " AND e.designation = %s"
+            params.append(designation_filter)
+        if role_filter:
+            sql += " AND COALESCE(e.role_name, u.role) = %s"
+            params.append(role_filter)
+        if status_filter:
+            sql += " AND e.status = %s"
+            params.append(status_filter)
+
+        sql += " ORDER BY e.id DESC"
+        cursor.execute(sql, params)
+        employees = cursor.fetchall()
+
+        cursor.execute("SELECT role_name FROM roles ORDER BY role_name ASC")
+        roles = cursor.fetchall()
+
+        cursor.execute("SELECT id, full_name, email, role FROM users ORDER BY full_name ASC")
+        users = cursor.fetchall()
+
+        cursor.execute("SELECT DISTINCT department FROM employees WHERE department IS NOT NULL AND department != '' ORDER BY department ASC")
+        departments = [r["department"] for r in cursor.fetchall()]
+
+        cursor.execute("SELECT DISTINCT designation FROM employees WHERE designation IS NOT NULL AND designation != '' ORDER BY designation ASC")
+        designations = [r["designation"] for r in cursor.fetchall()]
+
+        cursor.execute(
+            """
+            SELECT
+                COUNT(*) AS total_emp,
+                SUM(CASE WHEN status = 'Active' THEN 1 ELSE 0 END) AS active_emp,
+                SUM(CASE WHEN status != 'Active' THEN 1 ELSE 0 END) AS inactive_emp,
+                SUM(CASE WHEN user_id IS NOT NULL THEN 1 ELSE 0 END) AS linked_emp
+            FROM employees
+            """
+        )
+        raw_stats = cursor.fetchone() or {}
+        stats = {
+            "total_emp": int(raw_stats.get("total_emp") or 0),
+            "active_emp": int(raw_stats.get("active_emp") or 0),
+            "inactive_emp": int(raw_stats.get("inactive_emp") or 0),
+            "linked_emp": int(raw_stats.get("linked_emp") or 0),
+        }
+
+        return render_template(
+            "admin/employees.html",
+            employees=employees,
+            roles=roles,
+            users=users,
+            departments=departments,
+            designations=designations,
+            stats=stats,
+            emp_code_q=emp_code_q,
+            q=q,
+            dept_filter=dept_filter,
+            designation_filter=designation_filter,
+            role_filter=role_filter,
+            status_filter=status_filter,
+        )
+    except Exception as exc:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        flash(f"Database error: {exc}", "danger")
+        return render_template(
+            "admin/employees.html",
+            employees=[],
+            roles=[],
+            users=[],
+            departments=[],
+            designations=[],
+            stats={"total_emp": 0, "active_emp": 0, "inactive_emp": 0, "linked_emp": 0},
+            emp_code_q="",
+            q="",
+            dept_filter="",
+            designation_filter="",
+            role_filter="",
+            status_filter="",
+        )
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
+@admin_bp.route("/roles", methods=["GET", "POST"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def roles_permissions():
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        if request.method == "POST":
+            role_name = (request.form.get("role_name") or request.form.get("name") or "").strip()
+            description = (request.form.get("description") or "").strip()
+            if not role_name:
+                flash("Role name is required.", "warning")
+                return redirect(url_for("admin.roles_permissions"))
+
+            cursor.execute("SELECT id FROM roles WHERE LOWER(role_name) = LOWER(%s)", (role_name,))
+            if cursor.fetchone():
+                flash(f"Role '{role_name}' already exists.", "warning")
+                return redirect(url_for("admin.roles_permissions", role_name=role_name))
+
+            cursor.execute(
+                "INSERT INTO roles (role_name, description) VALUES (%s, %s)",
+                (role_name, description or None),
+            )
+            conn.commit()
+            new_role_id = cursor.lastrowid
+            try:
+                log_audit_event(
+                    action="CREATE_ROLE",
+                    module_name="Roles & Permissions",
+                    target_record=role_name,
+                    details=f"Created role '{role_name}'",
+                )
+            except Exception:
+                pass
+            flash(f"Role '{role_name}' created successfully.", "success")
+            return redirect(url_for("admin.roles_permissions", role_id=new_role_id))
+
+        role_id_param = request.args.get("role_id", type=int)
+        role_name = (request.args.get("role_name") or "").strip()
+        search_q = (request.args.get("q") or "").strip()
+
+        if search_q:
+            cursor.execute(
+                "SELECT * FROM roles WHERE role_name LIKE %s OR description LIKE %s ORDER BY id ASC",
+                (f"%{search_q}%", f"%{search_q}%"),
+            )
+        else:
+            cursor.execute("SELECT * FROM roles ORDER BY id ASC")
+        roles = cursor.fetchall()
+
+        cursor.execute("SELECT COUNT(*) AS cnt FROM roles")
+        total_roles = int((cursor.fetchone() or {}).get("cnt") or 0)
+
+        cursor.execute("SELECT COUNT(*) AS cnt FROM users")
+        total_users = int((cursor.fetchone() or {}).get("cnt") or 0)
+
+        cursor.execute("SELECT COUNT(DISTINCT permission_id) AS cnt FROM role_permissions")
+        customized_permissions_count = int((cursor.fetchone() or {}).get("cnt") or 0)
+
+        cursor.execute("SELECT role, COUNT(*) AS cnt FROM users GROUP BY role")
+        role_user_counts = {
+            (r.get("role") or "").strip().lower(): int(r.get("cnt") or 0)
+            for r in cursor.fetchall()
+        }
+
+        selected_role = None
+        if role_id_param:
+            selected_role = next((r for r in roles if r.get("id") == role_id_param), None)
+        if not selected_role and role_name:
+            selected_role = next(
+                (r for r in roles if (r.get("role_name") or "").strip().lower() == role_name.lower()),
+                None,
+            )
+        if not selected_role and roles:
+            selected_role = roles[0]
+
+        permissions = []
+        selected_permission_ids = set()
+        selected_role_user_count = 0
+        if selected_role:
+            selected_role_user_count = role_user_counts.get(
+                (selected_role.get("role_name") or "").strip().lower(), 0
+            )
+            cursor.execute("SELECT * FROM permissions ORDER BY id ASC")
+            permissions = cursor.fetchall()
+
+            cursor.execute(
+                "SELECT permission_id FROM role_permissions WHERE role_id = %s",
+                (selected_role["id"],),
+            )
+            selected_permission_ids = {int(row["permission_id"]) for row in cursor.fetchall()}
+
+        recent_changes = []
+        try:
+            cursor.execute(
+                """
+                SELECT * FROM audit_logs
+                WHERE module_name IN ('Roles & Permissions', 'Roles', 'Permissions')
+                   OR action LIKE '%ROLE%'
+                   OR action LIKE '%PERMISSION%'
+                ORDER BY id DESC
+                LIMIT 8
+                """
+            )
+            recent_changes = cursor.fetchall()
+        except Exception:
+            recent_changes = []
+
+        return render_template(
+            "admin/roles.html",
+            roles=roles,
+            selected_role=selected_role,
+            search_q=search_q,
+            permissions=permissions,
+            selected_permission_ids=selected_permission_ids,
+            total_roles=total_roles,
+            total_users=total_users,
+            active_roles=total_roles,
+            customized_permissions_count=customized_permissions_count,
+            role_user_counts=role_user_counts,
+            selected_role_user_count=selected_role_user_count,
+            recent_changes=recent_changes,
+        )
+    except Exception as exc:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        flash(f"Database error: {exc}", "danger")
+        return render_template(
+            "admin/roles.html",
+            roles=[],
+            selected_role=None,
+            search_q="",
+            permissions=[],
+            selected_permission_ids=set(),
+            total_roles=0,
+            total_users=0,
+            active_roles=0,
+            customized_permissions_count=0,
+            role_user_counts={},
+            selected_role_user_count=0,
+            recent_changes=[],
+        )
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
+@admin_bp.route("/roles/create", methods=["POST"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def create_role():
+    role_name = (request.form.get("role_name") or request.form.get("name") or "").strip()
+    description = (request.form.get("description") or "").strip()
+
+    if not role_name:
+        flash("Role name is required.", "warning")
+        return redirect(url_for("admin.roles_permissions"))
+
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        cursor.execute("SELECT id FROM roles WHERE LOWER(role_name) = LOWER(%s)", (role_name,))
+        if cursor.fetchone():
+            flash(f"Role '{role_name}' already exists.", "warning")
+            return redirect(url_for("admin.roles_permissions", role_name=role_name))
+
+        cursor.execute(
+            "INSERT INTO roles (role_name, description) VALUES (%s, %s)",
+            (role_name, description or None),
+        )
+        conn.commit()
+        new_role_id = cursor.lastrowid
+        try:
+            log_audit_event(
+                action="CREATE_ROLE",
+                module_name="Roles & Permissions",
+                target_record=role_name,
+                details=f"Created role '{role_name}'",
+            )
+        except Exception:
+            pass
+        flash(f"Role '{role_name}' created successfully.", "success")
+        return redirect(url_for("admin.roles_permissions", role_id=new_role_id))
+    except Exception as exc:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        flash(f"Could not create role: {exc}", "danger")
+        return redirect(url_for("admin.roles_permissions"))
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
+@admin_bp.route("/roles/<int:role_id>/permissions", methods=["POST"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def update_role_permissions(role_id):
+    selected_ids = [
+        int(raw_id) for raw_id in request.form.getlist("permission_ids") if raw_id.isdigit()
+    ]
+
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        cursor.execute("SELECT role_name FROM roles WHERE id = %s", (role_id,))
+        role_row = cursor.fetchone()
+        role_label = (role_row or {}).get("role_name") or str(role_id)
+
+        cursor.execute("DELETE FROM role_permissions WHERE role_id = %s", (role_id,))
+        for perm_id in selected_ids:
+            cursor.execute(
+                "INSERT INTO role_permissions (role_id, permission_id) VALUES (%s, %s)",
+                (role_id, perm_id),
+            )
+        conn.commit()
+        try:
+            log_audit_event(
+                action="UPDATE_ROLE_PERMISSIONS",
+                module_name="Roles & Permissions",
+                target_record=role_label,
+                details=f"Updated {len(selected_ids)} permissions for '{role_label}'",
+            )
+        except Exception:
+            pass
+        flash(f"Permissions updated for '{role_label}'.", "success")
+    except Exception as exc:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        flash(f"Could not update permissions: {exc}", "danger")
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+    return redirect(url_for("admin.roles_permissions", role_id=role_id))
+
+
+@admin_bp.route("/departments", methods=["GET", "POST"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def departments_management():
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        if request.method == "POST":
+            form_type = (request.form.get("form_type") or "").strip()
+            dept_id = request.form.get("dept_id", type=int)
+            name = " ".join((request.form.get("department_name") or "").strip().split())
+            head = (request.form.get("department_head") or "").strip()
+            desc = (request.form.get("description") or "").strip() or None
+            status = "Active" if request.form.get("is_active") else "Inactive"
+
+            if form_type == "delete_department" and dept_id:
+                cursor.execute("DELETE FROM departments WHERE id = %s", (dept_id,))
+                conn.commit()
+                flash("Department deleted.", "success")
+                return redirect(url_for("admin.departments_management"))
+
+            if name and head:
+                if dept_id:
+                    cursor.execute(
+                        """
+                        UPDATE departments
+                        SET department_name=%s, department_head=%s, description=%s, status=%s
+                        WHERE id=%s
+                        """,
+                        (name, head, desc, status, dept_id),
+                    )
+                    flash(f"Department '{name}' updated.", "success")
+                else:
+                    cursor.execute(
+                        """
+                        INSERT INTO departments (department_name, department_head, description, status)
+                        VALUES (%s, %s, %s, %s)
+                        """,
+                        (name, head, desc, status),
+                    )
+                    flash(f"Department '{name}' created.", "success")
+                conn.commit()
+                return redirect(url_for("admin.departments_management"))
+
+        cursor.execute(
+            """
+            SELECT id, department_name AS name, department_head AS head,
+                   employees_count AS employees, projects_count AS projects,
+                   status, description
+            FROM departments
+            ORDER BY id DESC
+            """
+        )
+        departments_data = cursor.fetchall()
+
+        dept_stats = {
+            "total_depts": len(departments_data),
+            "total_employees": sum(int(d.get("employees") or 0) for d in departments_data),
+            "with_projects": sum(1 for d in departments_data if int(d.get("projects") or 0) > 0),
+            "active_depts": sum(1 for d in departments_data if d.get("status") == "Active"),
+        }
+        return render_template(
+            "admin/departments.html",
+            departments_data=departments_data,
+            dept_stats=dept_stats,
+        )
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
+@admin_bp.route("/clients-consultants", methods=["GET"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def clients_consultants():
+    conn = None
+    cursor = None
+    rows = []
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute(
+            """
+            SELECT id, name, type, contact, email, status, notes
+            FROM clients_consultants
+            ORDER BY id DESC
+            """
+        )
+        rows = cursor.fetchall()
+    except Exception as exc:
+        flash(f"Could not load clients & consultants: {exc}", "danger")
+        rows = []
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+    return render_template("admin/clients_consultants.html", clients_data=rows)
+
+
+@admin_bp.route("/api/clients-consultants", methods=["POST"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def save_client_consultant_api():
+    data = request.get_json(silent=True) or {}
+    rec_id = data.get("id")
+    name = " ".join((data.get("name") or "").strip().split())
+    rec_type = (data.get("type") or "Client").strip()
+    contact = (data.get("contact") or "").strip()
+    email = (data.get("email") or "").strip().lower()
+    status = (data.get("status") or "Active").strip()
+    notes = (data.get("notes") or "").strip() or None
+
+    if rec_type not in {"Client", "Consultant"}:
+        rec_type = "Client"
+    if status not in {"Active", "Inactive"}:
+        status = "Active"
+
+    if not name or not contact or not email:
+        return jsonify({"ok": False, "error": "Name, contact and email are required."}), 400
+
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+
+        if rec_id:
+            cursor.execute(
+                """
+                UPDATE clients_consultants
+                SET name=%s, type=%s, contact=%s, email=%s, status=%s, notes=%s
+                WHERE id=%s
+                """,
+                (name, rec_type, contact, email, status, notes, int(rec_id)),
+            )
+            action = "UPDATE_CLIENT_CONSULTANT"
+        else:
+            cursor.execute(
+                """
+                INSERT INTO clients_consultants (name, type, contact, email, status, notes)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                """,
+                (name, rec_type, contact, email, status, notes),
+            )
+            rec_id = cursor.lastrowid
+            action = "CREATE_CLIENT_CONSULTANT"
+
+        conn.commit()
+        try:
+            log_audit_event(
+                action=action,
+                module_name="Clients & Consultants",
+                target_record=str(rec_id),
+                details=f"Saved {rec_type} '{name}' ({status})",
+            )
+        except Exception:
+            pass
+        return jsonify({"ok": True, "id": rec_id})
+    except Exception as exc:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        return jsonify({"ok": False, "error": str(exc)}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
+@admin_bp.route("/api/clients-consultants/<int:rec_id>", methods=["DELETE"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def delete_client_consultant_api(rec_id):
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM clients_consultants WHERE id=%s", (rec_id,))
+        conn.commit()
+        try:
+            log_audit_event(
+                action="DELETE_CLIENT_CONSULTANT",
+                module_name="Clients & Consultants",
+                target_record=str(rec_id),
+                details=f"Deleted record id={rec_id}",
+            )
+        except Exception:
+            pass
+        return jsonify({"ok": True})
+    except Exception as exc:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        return jsonify({"ok": False, "error": str(exc)}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+@admin_bp.route("/contractors-suppliers", methods=["GET"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def contractors_suppliers():
+    q = (request.args.get("q") or "").strip()
+    rec_type = (request.args.get("type") or "").strip()
+    status = (request.args.get("status") or "").strip()
+
+    conn = None
+    cursor = None
+    rows = []
+    stats = {
+        "total_contractors": 0,
+        "total_suppliers": 0,
+        "active_partners": 0,
+    }
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        cursor.execute(
+            """
+            SELECT
+                SUM(CASE WHEN type = 'Contractor' THEN 1 ELSE 0 END) AS total_contractors,
+                SUM(CASE WHEN type = 'Supplier' THEN 1 ELSE 0 END) AS total_suppliers,
+                SUM(CASE WHEN status = 'Active' THEN 1 ELSE 0 END) AS active_partners
+            FROM contractors_suppliers
+            """
+        )
+        raw_stats = cursor.fetchone() or {}
+        stats = {
+            "total_contractors": int(raw_stats.get("total_contractors") or 0),
+            "total_suppliers": int(raw_stats.get("total_suppliers") or 0),
+            "active_partners": int(raw_stats.get("active_partners") or 0),
+        }
+
+        sql = """
+            SELECT id, name, type, contact, email, status, notes
+            FROM contractors_suppliers
+            WHERE 1=1
+        """
+        params = []
+        if q:
+            like = f"%{q}%"
+            sql += " AND (name LIKE %s OR contact LIKE %s OR email LIKE %s)"
+            params.extend([like, like, like])
+        if rec_type in {"Contractor", "Supplier"}:
+            sql += " AND type = %s"
+            params.append(rec_type)
+        if status in {"Active", "Inactive"}:
+            sql += " AND status = %s"
+            params.append(status)
+        sql += " ORDER BY id DESC"
+
+        cursor.execute(sql, tuple(params))
+        rows = cursor.fetchall()
+    except Exception as exc:
+        flash(f"Could not load contractors & suppliers: {exc}", "danger")
+        rows = []
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+    company = get_company_settings()
+    return render_template(
+        "admin/contractors_suppliers.html",
+        company=company,
+        partners_data=rows,
+        stats=stats,
+        filters={"q": q, "type": rec_type, "status": status},
+    )
+
+
+@admin_bp.route("/api/contractors-suppliers", methods=["POST"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def save_contractor_supplier_api():
+    data = request.get_json(silent=True) or {}
+    rec_id = data.get("id")
+    name = " ".join((data.get("name") or "").strip().split())
+    rec_type = (data.get("type") or "Contractor").strip()
+    contact = (data.get("contact") or "").strip()
+    email = (data.get("email") or "").strip().lower()
+    status = (data.get("status") or "Active").strip()
+    notes = (data.get("notes") or "").strip() or None
+
+    if rec_type not in {"Contractor", "Supplier"}:
+        rec_type = "Contractor"
+    if status not in {"Active", "Inactive"}:
+        status = "Active"
+    if not name or not contact or not email:
+        return jsonify({"ok": False, "error": "Name, contact and email are required."}), 400
+
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        if rec_id:
+            cursor.execute(
+                """
+                UPDATE contractors_suppliers
+                SET name=%s, type=%s, contact=%s, email=%s, status=%s, notes=%s
+                WHERE id=%s
+                """,
+                (name, rec_type, contact, email, status, notes, int(rec_id)),
+            )
+            action = "UPDATE_CONTRACTOR_SUPPLIER"
+        else:
+            cursor.execute(
+                """
+                INSERT INTO contractors_suppliers (name, type, contact, email, status, notes)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                """,
+                (name, rec_type, contact, email, status, notes),
+            )
+            rec_id = cursor.lastrowid
+            action = "CREATE_CONTRACTOR_SUPPLIER"
+        conn.commit()
+        try:
+            log_audit_event(
+                action=action,
+                module_name="Contractors & Suppliers",
+                target_record=str(rec_id),
+                details=f"Saved {rec_type} '{name}' ({status})",
+            )
+        except Exception:
+            pass
+        return jsonify({"ok": True, "id": rec_id})
+    except Exception as exc:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        return jsonify({"ok": False, "error": str(exc)}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
+@admin_bp.route("/api/contractors-suppliers/<int:rec_id>", methods=["DELETE"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def delete_contractor_supplier_api(rec_id):
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM contractors_suppliers WHERE id=%s", (rec_id,))
+        conn.commit()
+        try:
+            log_audit_event(
+                action="DELETE_CONTRACTOR_SUPPLIER",
+                module_name="Contractors & Suppliers",
+                target_record=str(rec_id),
+                details=f"Deleted partner id={rec_id}",
+            )
+        except Exception:
+            pass
+        return jsonify({"ok": True})
+    except Exception as exc:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        return jsonify({"ok": False, "error": str(exc)}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+@admin_bp.route("/projects-contracts", methods=["GET"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def projects_contracts():
+    q = (request.args.get("q") or "").strip()
+    status = (request.args.get("status") or "").strip()
+
+    conn = None
+    cursor = None
+    rows = []
+    stats = {
+        "total_projects": 0,
+        "active_projects": 0,
+        "completed_projects": 0,
+        "on_hold_projects": 0,
+    }
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        cursor.execute(
+            """
+            SELECT
+                COUNT(*) AS total_projects,
+                SUM(CASE WHEN status IN ('Active', 'In Progress') THEN 1 ELSE 0 END) AS active_projects,
+                SUM(CASE WHEN status = 'Completed' THEN 1 ELSE 0 END) AS completed_projects,
+                SUM(CASE WHEN status = 'On Hold' THEN 1 ELSE 0 END) AS on_hold_projects
+            FROM projects_contracts
+            """
+        )
+        raw_stats = cursor.fetchone() or {}
+        stats = {
+            "total_projects": int(raw_stats.get("total_projects") or 0),
+            "active_projects": int(raw_stats.get("active_projects") or 0),
+            "completed_projects": int(raw_stats.get("completed_projects") or 0),
+            "on_hold_projects": int(raw_stats.get("on_hold_projects") or 0),
+        }
+
+        sql = """
+            SELECT id, project_code, name, client_name, status, progress, contract_value, notes
+            FROM projects_contracts
+            WHERE 1=1
+        """
+        params = []
+        if q:
+            like = f"%{q}%"
+            sql += " AND (name LIKE %s OR project_code LIKE %s OR client_name LIKE %s)"
+            params.extend([like, like, like])
+        if status in {"In Progress", "Active", "Completed", "On Hold", "Planned"}:
+            sql += " AND status = %s"
+            params.append(status)
+        sql += " ORDER BY id DESC"
+
+        cursor.execute(sql, tuple(params))
+        rows = cursor.fetchall()
+    except Exception as exc:
+        flash(f"Could not load projects & contracts: {exc}", "danger")
+        rows = []
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+    company = get_company_settings()
+    return render_template(
+        "admin/projects_contracts.html",
+        company=company,
+        projects_data=rows,
+        stats=stats,
+        filters={"q": q, "status": status},
+    )
+
+
+@admin_bp.route("/api/projects-contracts", methods=["POST"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def save_project_contract_api():
+    data = request.get_json(silent=True) or {}
+    rec_id = data.get("id")
+    project_code = " ".join((data.get("project_code") or "").strip().split())
+    name = " ".join((data.get("name") or "").strip().split())
+    client_name = " ".join((data.get("client_name") or "").strip().split())
+    status = (data.get("status") or "In Progress").strip()
+    notes = (data.get("notes") or "").strip() or None
+
+    if status not in {"In Progress", "Active", "Completed", "On Hold", "Planned"}:
+        status = "In Progress"
+
+    try:
+        progress = int(data.get("progress") or 0)
+    except (TypeError, ValueError):
+        progress = 0
+    progress = max(0, min(100, progress))
+
+    try:
+        contract_value = float(data.get("contract_value") or 0)
+    except (TypeError, ValueError):
+        contract_value = 0.0
+
+    if not project_code or not name or not client_name:
+        return jsonify({"ok": False, "error": "Project ID, name, and client are required."}), 400
+
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        if rec_id:
+            cursor.execute(
+                """
+                UPDATE projects_contracts
+                SET project_code=%s, name=%s, client_name=%s, status=%s,
+                    progress=%s, contract_value=%s, notes=%s
+                WHERE id=%s
+                """,
+                (project_code, name, client_name, status, progress, contract_value, notes, int(rec_id)),
+            )
+            action = "UPDATE_PROJECT_CONTRACT"
+        else:
+            cursor.execute(
+                """
+                INSERT INTO projects_contracts
+                    (project_code, name, client_name, status, progress, contract_value, notes)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                """,
+                (project_code, name, client_name, status, progress, contract_value, notes),
+            )
+            rec_id = cursor.lastrowid
+            action = "CREATE_PROJECT_CONTRACT"
+        conn.commit()
+        try:
+            log_audit_event(
+                action=action,
+                module_name="Projects & Contracts",
+                target_record=str(rec_id),
+                details=f"Saved project '{project_code} - {name}' ({status}, {progress}%)",
+            )
+        except Exception:
+            pass
+        return jsonify({"ok": True, "id": rec_id})
+    except Exception as exc:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        if "Duplicate entry" in str(exc) or getattr(exc, "errno", None) == 1062:
+            return jsonify({"ok": False, "error": "Project ID already exists."}), 409
+        return jsonify({"ok": False, "error": str(exc)}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
+@admin_bp.route("/api/projects-contracts/<int:rec_id>", methods=["DELETE"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def delete_project_contract_api(rec_id):
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM projects_contracts WHERE id=%s", (rec_id,))
+        affected = cursor.rowcount
+        conn.commit()
+        if affected == 0:
+            return jsonify({"ok": False, "error": "Project not found."}), 404
+        try:
+            log_audit_event(
+                action="DELETE_PROJECT_CONTRACT",
+                module_name="Projects & Contracts",
+                target_record=str(rec_id),
+                details=f"Deleted project id={rec_id}",
+            )
+        except Exception:
+            pass
+        return jsonify({"ok": True})
+    except Exception as exc:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        return jsonify({"ok": False, "error": str(exc)}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+@admin_bp.route("/finance-management", methods=["GET"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def finance_management():
+    tab = (request.args.get("tab") or "overview").strip().lower()
+    if tab not in {"overview", "expenses", "revenue", "profitability"}:
+        tab = "overview"
+    q = (request.args.get("q") or "").strip()
+
+    conn = None
+    cursor = None
+    entries = []
+    stats = {
+        "total_revenue": 0.0,
+        "total_expenses": 0.0,
+        "profit": 0.0,
+        "growth_pct": 0.0,
+    }
+    chart_labels = ["Jan", "Feb", "Mar", "Apr", "May", "Jun"]
+    revenue_series = [0.0] * 6
+    expense_series = [0.0] * 6
+
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        cursor.execute(
+            """
+            SELECT
+                COALESCE(SUM(CASE WHEN entry_type = 'Revenue' THEN amount ELSE 0 END), 0) AS total_revenue,
+                COALESCE(SUM(CASE WHEN entry_type = 'Expense' THEN amount ELSE 0 END), 0) AS total_expenses
+            FROM finance_transactions
+            """
+        )
+        totals = cursor.fetchone() or {}
+        rev = float(totals.get("total_revenue") or 0)
+        exp = float(totals.get("total_expenses") or 0)
+        profit = rev - exp
+        growth_pct = round(((rev - exp) / rev) * 100, 1) if rev > 0 else 0.0
+        stats = {
+            "total_revenue": rev,
+            "total_expenses": exp,
+            "profit": profit,
+            "growth_pct": growth_pct,
+        }
+
+        sql = """
+            SELECT id, entry_date, month_label, entry_type, category, title, amount, status, notes
+            FROM finance_transactions
+            WHERE 1=1
+        """
+        params = []
+        if tab == "expenses":
+            sql += " AND entry_type = 'Expense'"
+        elif tab == "revenue":
+            sql += " AND entry_type = 'Revenue'"
+        if q:
+            like = f"%{q}%"
+            sql += " AND (title LIKE %s OR category LIKE %s)"
+            params.extend([like, like])
+        sql += " ORDER BY entry_date DESC, id DESC LIMIT 100"
+        cursor.execute(sql, tuple(params))
+        entries = cursor.fetchall() or []
+
+        cursor.execute(
+            """
+            SELECT month_label, entry_type, COALESCE(SUM(amount), 0) AS total_amt
+            FROM finance_transactions
+            GROUP BY month_label, entry_type
+            """
+        )
+        month_map = {}
+        for r in (cursor.fetchall() or []):
+            m = r.get("month_label")
+            t = r.get("entry_type")
+            month_map[(m, t)] = float(r.get("total_amt") or 0)
+
+        chart_labels = []
+        seen = []
+        for r in entries:
+            m = r.get("month_label")
+            if m and m not in seen:
+                seen.append(m)
+        for fallback_m in ["Jan", "Feb", "Mar", "Apr", "May", "Jun"]:
+            if fallback_m not in seen:
+                seen.append(fallback_m)
+        chart_labels = seen[:6]
+        revenue_series = [month_map.get((m, "Revenue"), 0.0) for m in chart_labels]
+        expense_series = [month_map.get((m, "Expense"), 0.0) for m in chart_labels]
+    except Exception as exc:
+        flash(f"Could not load finance records: {exc}", "danger")
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+    company = get_company_settings()
+    return render_template(
+        "admin/finance_management.html",
+        company=company,
+        stats=stats,
+        entries=entries,
+        active_tab=tab,
+        q=q,
+        chart_labels=chart_labels,
+        revenue_series=revenue_series,
+        expense_series=expense_series,
+    )
+
+
+@admin_bp.route("/api/finance-transactions", methods=["POST"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def save_finance_transaction_api():
+    data = request.get_json(silent=True) or {}
+    entry_date = (data.get("entry_date") or "").strip()
+    entry_type = (data.get("entry_type") or "Revenue").strip()
+    category = " ".join((data.get("category") or "General").strip().split())
+    title = " ".join((data.get("title") or "").strip().split())
+    status = (data.get("status") or "Cleared").strip()
+    notes = (data.get("notes") or "").strip() or None
+
+    if entry_type not in {"Revenue", "Expense"}:
+        entry_type = "Revenue"
+    if status not in {"Cleared", "Pending", "Draft"}:
+        status = "Cleared"
+    try:
+        amount = float(data.get("amount") or 0)
+    except (TypeError, ValueError):
+        amount = 0.0
+    if not entry_date or not title or amount <= 0:
+        return jsonify({"ok": False, "error": "Date, title, and positive amount are required."}), 400
+
+    month_label = entry_date[5:7] if len(entry_date) >= 7 else "Jan"
+    month_names = {
+        "01": "Jan", "02": "Feb", "03": "Mar", "04": "Apr", "05": "May", "06": "Jun",
+        "07": "Jul", "08": "Aug", "09": "Sep", "10": "Oct", "11": "Nov", "12": "Dec",
+    }
+    month_label = month_names.get(month_label, month_label)
+
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            INSERT INTO finance_transactions
+                (entry_date, month_label, entry_type, category, title, amount, status, notes)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (entry_date, month_label, entry_type, category, title, amount, status, notes),
+        )
+        new_id = cursor.lastrowid
+        conn.commit()
+        try:
+            log_audit_event(
+                action="CREATE_FINANCE_ENTRY",
+                module_name="Finance Management",
+                target_record=str(new_id),
+                details=f"Added {entry_type} '{title}' ({amount})",
+            )
+        except Exception:
+            pass
+        return jsonify({"ok": True, "id": new_id})
+    except Exception as exc:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        return jsonify({"ok": False, "error": str(exc)}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+@admin_bp.route("/invoices-billing", methods=["GET"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def invoices_billing():
+    q = (request.args.get("q") or "").strip()
+    status = (request.args.get("status") or "").strip()
+
+    conn = None
+    cursor = None
+    invoices_data = []
+    db_connected = False
+    stats = {
+        "total_invoices": "Unavailable",
+        "paid_invoices": "Unavailable",
+        "pending_invoices": "Unavailable",
+        "total_billed": "Unavailable",
+    }
+
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        db_connected = True
+
+        cursor.execute(
+            """
+            SELECT
+                COUNT(*) AS total_invoices,
+                SUM(CASE WHEN status = 'Paid' THEN 1 ELSE 0 END) AS paid_invoices,
+                SUM(CASE WHEN status = 'Pending' THEN 1 ELSE 0 END) AS pending_invoices,
+                COALESCE(SUM(amount), 0) AS total_billed
+            FROM invoices_billing
+            """
+        )
+        raw_stats = cursor.fetchone() or {}
+        stats = {
+            "total_invoices": int(raw_stats.get("total_invoices") or 0),
+            "paid_invoices": int(raw_stats.get("paid_invoices") or 0),
+            "pending_invoices": int(raw_stats.get("pending_invoices") or 0),
+            "total_billed": float(raw_stats.get("total_billed") or 0.0),
+        }
+
+        sql = """
+            SELECT id, invoice_no, client_name, project_code, issue_date, due_date, amount, status, notes
+            FROM invoices_billing
+            WHERE 1=1
+        """
+        params = []
+        if q:
+            like = f"%{q}%"
+            sql += " AND (invoice_no LIKE %s OR client_name LIKE %s OR project_code LIKE %s)"
+            params.extend([like, like, like])
+        if status in {"Paid", "Pending", "Overdue", "Draft"}:
+            sql += " AND status = %s"
+            params.append(status)
+        sql += " ORDER BY issue_date DESC, id DESC"
+
+        cursor.execute(sql, tuple(params))
+        invoices_data = cursor.fetchall() or []
+    except Exception as exc:
+        flash(f"Could not load invoices & billing: {exc}", "danger")
+        invoices_data = []
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+    company = get_company_settings()
+    return render_template(
+        "admin/invoices_billing.html",
+        company=company,
+        invoices_data=invoices_data,
+        stats=stats,
+        db_connected=db_connected,
+        filters={"q": q, "status": status},
+    )
+
+
+@admin_bp.route("/api/invoices-billing", methods=["POST"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def save_invoice_billing_api():
+    data = request.get_json(silent=True) or {}
+    rec_id = data.get("id")
+    invoice_no = " ".join((data.get("invoice_no") or "").strip().upper().split())
+    client_name = " ".join((data.get("client_name") or "").strip().split())
+    project_code = " ".join((data.get("project_code") or "").strip().upper().split()) or None
+    issue_date = (data.get("issue_date") or "").strip()
+    due_date = (data.get("due_date") or "").strip() or None
+    status = (data.get("status") or "Pending").strip()
+    notes = (data.get("notes") or "").strip() or None
+
+    if status not in {"Paid", "Pending", "Overdue", "Draft"}:
+        status = "Pending"
+    try:
+        amount = float(data.get("amount") or 0)
+    except (TypeError, ValueError):
+        amount = 0.0
+
+    if not invoice_no or not client_name or not issue_date or amount < 0:
+        return jsonify({"ok": False, "error": "Invoice No., Client, Date, and valid Amount are required."}), 400
+
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        if rec_id:
+            cursor.execute(
+                """
+                UPDATE invoices_billing
+                SET invoice_no=%s, client_name=%s, project_code=%s, issue_date=%s,
+                    due_date=%s, amount=%s, status=%s, notes=%s
+                WHERE id=%s
+                """,
+                (invoice_no, client_name, project_code, issue_date, due_date, amount, status, notes, int(rec_id)),
+            )
+            action = "UPDATE_INVOICE"
+        else:
+            cursor.execute(
+                """
+                INSERT INTO invoices_billing
+                    (invoice_no, client_name, project_code, issue_date, due_date, amount, status, notes)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (invoice_no, client_name, project_code, issue_date, due_date, amount, status, notes),
+            )
+            rec_id = cursor.lastrowid
+            action = "CREATE_INVOICE"
+        conn.commit()
+        try:
+            log_audit_event(
+                action=action,
+                module_name="Invoices & Billing",
+                target_record=str(rec_id),
+                details=f"Saved invoice {invoice_no} for {client_name} ({status}, {amount})",
+            )
+        except Exception:
+            pass
+        return jsonify({"ok": True, "id": rec_id})
+    except Exception as exc:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        if "Duplicate entry" in str(exc) or getattr(exc, "errno", None) == 1062:
+            return jsonify({"ok": False, "error": "Invoice No. already exists."}), 409
+        return jsonify({"ok": False, "error": str(exc)}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
+@admin_bp.route("/api/invoices-billing/<int:rec_id>", methods=["DELETE"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def delete_invoice_billing_api(rec_id):
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM invoices_billing WHERE id=%s", (rec_id,))
+        affected = cursor.rowcount
+        conn.commit()
+        if affected == 0:
+            return jsonify({"ok": False, "error": "Invoice not found."}), 404
+        try:
+            log_audit_event(
+                action="DELETE_INVOICE",
+                module_name="Invoices & Billing",
+                target_record=str(rec_id),
+                details=f"Deleted invoice id={rec_id}",
+            )
+        except Exception:
+            pass
+        return jsonify({"ok": True})
+    except Exception as exc:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        return jsonify({"ok": False, "error": str(exc)}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+@admin_bp.route("/accounts-management", methods=["GET"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def accounts_management():
+    q = (request.args.get("q") or "").strip()
+    acc_type = (request.args.get("type") or "").strip()
+    status = (request.args.get("status") or "").strip()
+
+    conn = None
+    cursor = None
+    accounts_data = []
+    db_connected = False
+    stats = {
+        "total_accounts": "Unavailable",
+        "receivable_total": "Unavailable",
+        "payable_total": "Unavailable",
+        "active_accounts": "Unavailable",
+    }
+
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        db_connected = True
+
+        cursor.execute(
+            """
+            SELECT
+                COUNT(*) AS total_accounts,
+                COALESCE(SUM(CASE WHEN account_type IN ('Bank', 'Cash', 'Receivable') THEN balance ELSE 0 END), 0) AS receivable_total,
+                COALESCE(SUM(CASE WHEN account_type = 'Payable' THEN balance ELSE 0 END), 0) AS payable_total,
+                SUM(CASE WHEN status = 'Active' THEN 1 ELSE 0 END) AS active_accounts
+            FROM accounts_management
+            """
+        )
+        raw_stats = cursor.fetchone() or {}
+        stats = {
+            "total_accounts": int(raw_stats.get("total_accounts") or 0),
+            "receivable_total": float(raw_stats.get("receivable_total") or 0.0),
+            "payable_total": float(raw_stats.get("payable_total") or 0.0),
+            "active_accounts": int(raw_stats.get("active_accounts") or 0),
+        }
+
+        sql = """
+            SELECT id, account_code, account_name, account_type, balance, status, notes
+            FROM accounts_management
+            WHERE 1=1
+        """
+        params = []
+        if q:
+            like = f"%{q}%"
+            sql += " AND (account_code LIKE %s OR account_name LIKE %s)"
+            params.extend([like, like])
+        if acc_type in {"Bank", "Cash", "Receivable", "Payable"}:
+            sql += " AND account_type = %s"
+            params.append(acc_type)
+        if status in {"Active", "Inactive"}:
+            sql += " AND status = %s"
+            params.append(status)
+        sql += " ORDER BY id DESC"
+
+        cursor.execute(sql, tuple(params))
+        accounts_data = cursor.fetchall() or []
+    except Exception as exc:
+        flash(f"Could not load accounts management: {exc}", "danger")
+        accounts_data = []
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+    company = get_company_settings()
+    return render_template(
+        "admin/accounts_management.html",
+        company=company,
+        accounts_data=accounts_data,
+        stats=stats,
+        db_connected=db_connected,
+        filters={"q": q, "type": acc_type, "status": status},
+    )
+
+
+@admin_bp.route("/api/accounts-management", methods=["POST"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def save_account_management_api():
+    data = request.get_json(silent=True) or {}
+    rec_id = data.get("id")
+    account_code = " ".join((data.get("account_code") or "").strip().upper().split())
+    account_name = " ".join((data.get("account_name") or "").strip().split())
+    account_type = (data.get("account_type") or "Bank").strip()
+    status = (data.get("status") or "Active").strip()
+    notes = (data.get("notes") or "").strip() or None
+
+    if account_type not in {"Bank", "Cash", "Receivable", "Payable"}:
+        account_type = "Bank"
+    if status not in {"Active", "Inactive"}:
+        status = "Active"
+    try:
+        balance = float(data.get("balance") or 0)
+    except (TypeError, ValueError):
+        balance = 0.0
+
+    if not account_code or not account_name:
+        return jsonify({"ok": False, "error": "Account code and account name are required."}), 400
+
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        if rec_id:
+            cursor.execute(
+                """
+                UPDATE accounts_management
+                SET account_code=%s, account_name=%s, account_type=%s,
+                    balance=%s, status=%s, notes=%s
+                WHERE id=%s
+                """,
+                (account_code, account_name, account_type, balance, status, notes, int(rec_id)),
+            )
+            action = "UPDATE_ACCOUNT"
+        else:
+            cursor.execute(
+                """
+                INSERT INTO accounts_management
+                    (account_code, account_name, account_type, balance, status, notes)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                """,
+                (account_code, account_name, account_type, balance, status, notes),
+            )
+            rec_id = cursor.lastrowid
+            action = "CREATE_ACCOUNT"
+        conn.commit()
+        try:
+            log_audit_event(
+                action=action,
+                module_name="Accounts Management",
+                target_record=str(rec_id),
+                details=f"Saved account {account_code} - {account_name} ({account_type}, {balance})",
+            )
+        except Exception:
+            pass
+        return jsonify({"ok": True, "id": rec_id})
+    except Exception as exc:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        if "Duplicate entry" in str(exc) or getattr(exc, "errno", None) == 1062:
+            return jsonify({"ok": False, "error": "Account code already exists."}), 409
+        return jsonify({"ok": False, "error": str(exc)}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
+@admin_bp.route("/api/accounts-management/<int:rec_id>", methods=["DELETE"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def delete_account_management_api(rec_id):
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM accounts_management WHERE id=%s", (rec_id,))
+        affected = cursor.rowcount
+        conn.commit()
+        if affected == 0:
+            return jsonify({"ok": False, "error": "Account not found."}), 404
+        try:
+            log_audit_event(
+                action="DELETE_ACCOUNT",
+                module_name="Accounts Management",
+                target_record=str(rec_id),
+                details=f"Deleted account id={rec_id}",
+            )
+        except Exception:
+            pass
+        return jsonify({"ok": True})
+    except Exception as exc:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        return jsonify({"ok": False, "error": str(exc)}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+@admin_bp.route("/procurement", methods=["GET"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def procurement_management():
+    q = (request.args.get("q") or "").strip()
+    status = (request.args.get("status") or "").strip()
+
+    conn = None
+    cursor = None
+    procurement_data = []
+    db_connected = False
+    stats = {
+        "total_requests": "Unavailable",
+        "open_requests": "Unavailable",
+        "purchase_orders": "Unavailable",
+        "total_cost": "Unavailable",
+    }
+
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        db_connected = True
+
+        cursor.execute(
+            """
+            SELECT
+                COUNT(*) AS total_requests,
+                SUM(CASE WHEN status = 'Pending' THEN 1 ELSE 0 END) AS open_requests,
+                SUM(CASE WHEN status IN ('Approved', 'Ordered') THEN 1 ELSE 0 END) AS purchase_orders,
+                COALESCE(SUM(estimated_cost), 0) AS total_cost
+            FROM procurement_requests
+            """
+        )
+        raw_stats = cursor.fetchone() or {}
+        stats = {
+            "total_requests": int(raw_stats.get("total_requests") or 0),
+            "open_requests": int(raw_stats.get("open_requests") or 0),
+            "purchase_orders": int(raw_stats.get("purchase_orders") or 0),
+            "total_cost": float(raw_stats.get("total_cost") or 0.0),
+        }
+
+        sql = """
+            SELECT id, request_no, item_name, quantity, unit, supplier_name, estimated_cost, status, notes
+            FROM procurement_requests
+            WHERE 1=1
+        """
+        params = []
+        if q:
+            like = f"%{q}%"
+            sql += " AND (request_no LIKE %s OR item_name LIKE %s OR supplier_name LIKE %s)"
+            params.extend([like, like, like])
+        if status in {"Pending", "Approved", "Ordered", "Rejected"}:
+            sql += " AND status = %s"
+            params.append(status)
+        sql += " ORDER BY id DESC"
+
+        cursor.execute(sql, tuple(params))
+        procurement_data = cursor.fetchall() or []
+    except Exception as exc:
+        flash(f"Could not load procurement requests: {exc}", "danger")
+        procurement_data = []
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+    company = get_company_settings()
+    return render_template(
+        "admin/procurement.html",
+        company=company,
+        procurement_data=procurement_data,
+        stats=stats,
+        db_connected=db_connected,
+        filters={"q": q, "status": status},
+    )
+
+
+@admin_bp.route("/api/procurement", methods=["POST"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def save_procurement_api():
+    data = request.get_json(silent=True) or {}
+    rec_id = data.get("id")
+    request_no = " ".join((data.get("request_no") or "").strip().upper().split())
+    item_name = " ".join((data.get("item_name") or "").strip().split())
+    unit = " ".join((data.get("unit") or "units").strip().split()) or "units"
+    supplier_name = " ".join((data.get("supplier_name") or "").strip().split()) or None
+    status = (data.get("status") or "Pending").strip()
+    notes = (data.get("notes") or "").strip() or None
+
+    if status not in {"Pending", "Approved", "Ordered", "Rejected"}:
+        status = "Pending"
+    try:
+        quantity = float(data.get("quantity") or 0)
+    except (TypeError, ValueError):
+        quantity = 0.0
+    try:
+        estimated_cost = float(data.get("estimated_cost") or 0)
+    except (TypeError, ValueError):
+        estimated_cost = 0.0
+
+    if not request_no or not item_name or quantity <= 0:
+        return jsonify({"ok": False, "error": "Request No., Item, and positive Quantity are required."}), 400
+
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        if rec_id:
+            cursor.execute(
+                """
+                UPDATE procurement_requests
+                SET request_no=%s, item_name=%s, quantity=%s, unit=%s,
+                    supplier_name=%s, estimated_cost=%s, status=%s, notes=%s
+                WHERE id=%s
+                """,
+                (request_no, item_name, quantity, unit, supplier_name, estimated_cost, status, notes, int(rec_id)),
+            )
+            action = "UPDATE_PROCUREMENT"
+        else:
+            cursor.execute(
+                """
+                INSERT INTO procurement_requests
+                    (request_no, item_name, quantity, unit, supplier_name, estimated_cost, status, notes)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (request_no, item_name, quantity, unit, supplier_name, estimated_cost, status, notes),
+            )
+            rec_id = cursor.lastrowid
+            action = "CREATE_PROCUREMENT"
+        conn.commit()
+        try:
+            log_audit_event(
+                action=action,
+                module_name="Procurement",
+                target_record=str(rec_id),
+                details=f"Saved request {request_no} - {item_name} ({quantity} {unit}, {status})",
+            )
+        except Exception:
+            pass
+        return jsonify({"ok": True, "id": rec_id})
+    except Exception as exc:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        if "Duplicate entry" in str(exc) or getattr(exc, "errno", None) == 1062:
+            return jsonify({"ok": False, "error": "Request No. already exists."}), 409
+        return jsonify({"ok": False, "error": str(exc)}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
+@admin_bp.route("/api/procurement/<int:rec_id>", methods=["DELETE"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def delete_procurement_api(rec_id):
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM procurement_requests WHERE id=%s", (rec_id,))
+        affected = cursor.rowcount
+        conn.commit()
+        if affected == 0:
+            return jsonify({"ok": False, "error": "Procurement request not found."}), 404
+        try:
+            log_audit_event(
+                action="DELETE_PROCUREMENT",
+                module_name="Procurement",
+                target_record=str(rec_id),
+                details=f"Deleted procurement request id={rec_id}",
+            )
+        except Exception:
+            pass
+        return jsonify({"ok": True})
+    except Exception as exc:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        return jsonify({"ok": False, "error": str(exc)}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+@admin_bp.route("/store-management", methods=["GET"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def store_management():
+    q = (request.args.get("q") or "").strip()
+    category = (request.args.get("category") or "").strip()
+    status = (request.args.get("status") or "").strip()
+
+    conn = None
+    cursor = None
+    store_data = []
+    categories = []
+    db_connected = False
+    stats = {
+        "total_items": "Unavailable",
+        "in_stock": "Unavailable",
+        "low_stock": "Unavailable",
+        "out_of_stock": "Unavailable",
+    }
+
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        db_connected = True
+
+        cursor.execute(
+            """
+            SELECT
+                COUNT(*) AS total_items,
+                SUM(CASE WHEN status = 'In Stock' THEN 1 ELSE 0 END) AS in_stock,
+                SUM(CASE WHEN status = 'Low Stock' THEN 1 ELSE 0 END) AS low_stock,
+                SUM(CASE WHEN status = 'Out of Stock' THEN 1 ELSE 0 END) AS out_of_stock
+            FROM store_inventory
+            """
+        )
+        raw_stats = cursor.fetchone() or {}
+        stats = {
+            "total_items": int(raw_stats.get("total_items") or 0),
+            "in_stock": int(raw_stats.get("in_stock") or 0),
+            "low_stock": int(raw_stats.get("low_stock") or 0),
+            "out_of_stock": int(raw_stats.get("out_of_stock") or 0),
+        }
+
+        cursor.execute("SELECT DISTINCT category FROM store_inventory ORDER BY category ASC")
+        categories = [r["category"] for r in (cursor.fetchall() or []) if r.get("category")]
+
+        sql = """
+            SELECT id, item_code, item_name, category, quantity, reorder_level,
+                   unit, warehouse_location, status, notes
+            FROM store_inventory
+            WHERE 1=1
+        """
+        params = []
+        if q:
+            like = f"%{q}%"
+            sql += " AND (item_code LIKE %s OR item_name LIKE %s OR warehouse_location LIKE %s)"
+            params.extend([like, like, like])
+        if category:
+            sql += " AND category = %s"
+            params.append(category)
+        if status in {"In Stock", "Low Stock", "Out of Stock"}:
+            sql += " AND status = %s"
+            params.append(status)
+        sql += " ORDER BY id DESC"
+
+        cursor.execute(sql, tuple(params))
+        store_data = cursor.fetchall() or []
+    except Exception as exc:
+        flash(f"Could not load store inventory: {exc}", "danger")
+        store_data = []
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+    company = get_company_settings()
+    return render_template(
+        "admin/store_management.html",
+        company=company,
+        store_data=store_data,
+        categories=categories,
+        stats=stats,
+        db_connected=db_connected,
+        filters={"q": q, "category": category, "status": status},
+    )
+
+
+@admin_bp.route("/api/store-management", methods=["POST"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def save_store_item_api():
+    data = request.get_json(silent=True) or {}
+    rec_id = data.get("id")
+    item_code = " ".join((data.get("item_code") or "").strip().upper().split())
+    item_name = " ".join((data.get("item_name") or "").strip().split())
+    category = " ".join((data.get("category") or "Material").strip().split()) or "Material"
+    unit = " ".join((data.get("unit") or "units").strip().split()) or "units"
+    warehouse_location = " ".join((data.get("warehouse_location") or "").strip().split()) or None
+    notes = (data.get("notes") or "").strip() or None
+
+    try:
+        quantity = float(data.get("quantity") or 0)
+    except (TypeError, ValueError):
+        quantity = 0.0
+    try:
+        reorder_level = float(data.get("reorder_level") or 50)
+    except (TypeError, ValueError):
+        reorder_level = 50.0
+
+    status = (data.get("status") or "").strip()
+    if status not in {"In Stock", "Low Stock", "Out of Stock"}:
+        if quantity <= 0:
+            status = "Out of Stock"
+        elif quantity <= reorder_level:
+            status = "Low Stock"
+        else:
+            status = "In Stock"
+
+    if not item_code or not item_name or quantity < 0:
+        return jsonify({"ok": False, "error": "Item code, item name, and valid quantity are required."}), 400
+
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        if rec_id:
+            cursor.execute(
+                """
+                UPDATE store_inventory
+                SET item_code=%s, item_name=%s, category=%s, quantity=%s,
+                    reorder_level=%s, unit=%s, warehouse_location=%s, status=%s, notes=%s
+                WHERE id=%s
+                """,
+                (item_code, item_name, category, quantity, reorder_level, unit, warehouse_location, status, notes, int(rec_id)),
+            )
+            action = "UPDATE_STORE_ITEM"
+        else:
+            cursor.execute(
+                """
+                INSERT INTO store_inventory
+                    (item_code, item_name, category, quantity, reorder_level, unit, warehouse_location, status, notes)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (item_code, item_name, category, quantity, reorder_level, unit, warehouse_location, status, notes),
+            )
+            rec_id = cursor.lastrowid
+            action = "CREATE_STORE_ITEM"
+        conn.commit()
+        try:
+            log_audit_event(
+                action=action,
+                module_name="Store Management",
+                target_record=str(rec_id),
+                details=f"Saved item {item_code} - {item_name} ({quantity} {unit}, {status})",
+            )
+        except Exception:
+            pass
+        return jsonify({"ok": True, "id": rec_id})
+    except Exception as exc:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        if "Duplicate entry" in str(exc) or getattr(exc, "errno", None) == 1062:
+            return jsonify({"ok": False, "error": "Item code already exists."}), 409
+        return jsonify({"ok": False, "error": str(exc)}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
+@admin_bp.route("/api/store-management/<int:rec_id>", methods=["DELETE"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def delete_store_item_api(rec_id):
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM store_inventory WHERE id=%s", (rec_id,))
+        affected = cursor.rowcount
+        conn.commit()
+        if affected == 0:
+            return jsonify({"ok": False, "error": "Item not found."}), 404
+        try:
+            log_audit_event(
+                action="DELETE_STORE_ITEM",
+                module_name="Store Management",
+                target_record=str(rec_id),
+                details=f"Deleted store item id={rec_id}",
+            )
+        except Exception:
+            pass
+        return jsonify({"ok": True})
+    except Exception as exc:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        return jsonify({"ok": False, "error": str(exc)}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+@admin_bp.route("/reports-analytics", methods=["GET"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def reports_analytics():
+    q = (request.args.get("q") or "").strip()
+    active_tab = (request.args.get("tab") or "Overview").strip()
+    if active_tab not in {"Overview", "Department", "Project", "Finance", "HR"}:
+        active_tab = "Overview"
+
+    conn = None
+    cursor = None
+    reports_data = []
+    db_connected = False
+    stats = {
+        "total_reports": "Unavailable",
+        "generated_today": "Unavailable",
+        "downloads_total": "Unavailable",
+        "last_report": "Unavailable",
+    }
+    project_status_counts = {"Planned": 0, "In Progress": 0, "Completed": 0, "On Hold": 0}
+    expense_breakdown = {"Materials": 45, "Labor": 35, "Others": 20}
+
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        db_connected = True
+
+        cursor.execute(
+            """
+            SELECT
+                COUNT(*) AS total_reports,
+                SUM(CASE WHEN generated_date = CURDATE() THEN 1 ELSE 0 END) AS generated_today,
+                COALESCE(SUM(downloads_count), 0) AS downloads_total,
+                MAX(generated_date) AS last_report
+            FROM reports_analytics
+            """
+        )
+        raw_stats = cursor.fetchone() or {}
+        last_dt = raw_stats.get("last_report")
+        stats = {
+            "total_reports": int(raw_stats.get("total_reports") or 0),
+            "generated_today": int(raw_stats.get("generated_today") or 0),
+            "downloads_total": int(raw_stats.get("downloads_total") or 0),
+            "last_report": str(last_dt) if last_dt else "None",
+        }
+
+        try:
+            cursor.execute(
+                """
+                SELECT status, COUNT(*) AS cnt
+                FROM projects_contracts
+                GROUP BY status
+                """
+            )
+            for r in (cursor.fetchall() or []):
+                st = (r.get("status") or "").strip()
+                if st in project_status_counts:
+                    project_status_counts[st] = int(r.get("cnt") or 0)
+        except Exception:
+            project_status_counts = {"Planned": 3, "In Progress": 6, "Completed": 5, "On Hold": 2}
+
+        try:
+            cursor.execute(
+                """
+                SELECT
+                    COALESCE(SUM(CASE WHEN LOWER(category) LIKE '%mat%' OR LOWER(category) LIKE '%steel%' OR LOWER(category) LIKE '%cement%' THEN amount ELSE 0 END), 0) AS mat_amt,
+                    COALESCE(SUM(CASE WHEN LOWER(category) LIKE '%lab%' OR LOWER(category) LIKE '%hr%' OR LOWER(category) LIKE '%pay%' THEN amount ELSE 0 END), 0) AS lab_amt,
+                    COALESCE(SUM(CASE WHEN LOWER(category) NOT LIKE '%mat%' AND LOWER(category) NOT LIKE '%lab%' AND LOWER(category) NOT LIKE '%hr%' AND LOWER(category) NOT LIKE '%pay%' THEN amount ELSE 0 END), 0) AS oth_amt
+                FROM finance_transactions
+                WHERE entry_type = 'Expense'
+                """
+            )
+            exp_row = cursor.fetchone() or {}
+            m_amt = float(exp_row.get("mat_amt") or 0)
+            l_amt = float(exp_row.get("lab_amt") or 0)
+            o_amt = float(exp_row.get("oth_amt") or 0)
+            total_exp = m_amt + l_amt + o_amt
+            if total_exp > 0:
+                expense_breakdown = {
+                    "Materials": round((m_amt / total_exp) * 100),
+                    "Labor": round((l_amt / total_exp) * 100),
+                    "Others": max(0, 100 - round((m_amt / total_exp) * 100) - round((l_amt / total_exp) * 100)),
+                }
+        except Exception:
+            pass
+
+        sql = """
+            SELECT id, report_code, report_title, category, downloads_count,
+                   generated_date, status, summary_notes
+            FROM reports_analytics
+            WHERE 1=1
+        """
+        params = []
+        if active_tab != "Overview":
+            sql += " AND category = %s"
+            params.append(active_tab)
+        if q:
+            like = f"%{q}%"
+            sql += " AND (report_code LIKE %s OR report_title LIKE %s OR summary_notes LIKE %s)"
+            params.extend([like, like, like])
+        sql += " ORDER BY generated_date DESC, id DESC"
+
+        cursor.execute(sql, tuple(params))
+        reports_data = cursor.fetchall() or []
+    except Exception as exc:
+        flash(f"Could not load reports & analytics: {exc}", "danger")
+        reports_data = []
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+    company = get_company_settings()
+    return render_template(
+        "admin/reports_analytics.html",
+        company=company,
+        reports_data=reports_data,
+        stats=stats,
+        active_tab=active_tab,
+        project_status_counts=project_status_counts,
+        expense_breakdown=expense_breakdown,
+        db_connected=db_connected,
+        q=q,
+    )
+
+
+@admin_bp.route("/api/reports-analytics", methods=["POST"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def save_report_analytics_api():
+    data = request.get_json(silent=True) or {}
+    rec_id = data.get("id")
+    report_code = " ".join((data.get("report_code") or "").strip().upper().split())
+    report_title = " ".join((data.get("report_title") or "").strip().split())
+    category = (data.get("category") or "Overview").strip()
+    generated_date = (data.get("generated_date") or "").strip()
+    status = (data.get("status") or "Ready").strip()
+    summary_notes = (data.get("summary_notes") or "").strip() or None
+
+    if category not in {"Overview", "Department", "Project", "Finance", "HR"}:
+        category = "Overview"
+    if status not in {"Ready", "Scheduled", "Draft"}:
+        status = "Ready"
+    try:
+        downloads_count = max(0, int(data.get("downloads_count") or 0))
+    except (TypeError, ValueError):
+        downloads_count = 0
+
+    if not report_code or not report_title or not generated_date:
+        return jsonify({"ok": False, "error": "Report code, title, and date are required."}), 400
+
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        if rec_id:
+            cursor.execute(
+                """
+                UPDATE reports_analytics
+                SET report_code=%s, report_title=%s, category=%s, downloads_count=%s,
+                    generated_date=%s, status=%s, summary_notes=%s
+                WHERE id=%s
+                """,
+                (report_code, report_title, category, downloads_count, generated_date, status, summary_notes, int(rec_id)),
+            )
+            action = "UPDATE_REPORT"
+        else:
+            cursor.execute(
+                """
+                INSERT INTO reports_analytics
+                    (report_code, report_title, category, downloads_count, generated_date, status, summary_notes)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                """,
+                (report_code, report_title, category, downloads_count, generated_date, status, summary_notes),
+            )
+            rec_id = cursor.lastrowid
+            action = "CREATE_REPORT"
+        conn.commit()
+        try:
+            log_audit_event(
+                action=action,
+                module_name="Reports & Analytics",
+                target_record=str(rec_id),
+                details=f"Saved report {report_code} - {report_title} ({category}, {status})",
+            )
+        except Exception:
+            pass
+        return jsonify({"ok": True, "id": rec_id})
+    except Exception as exc:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        if "Duplicate entry" in str(exc) or getattr(exc, "errno", None) == 1062:
+            return jsonify({"ok": False, "error": "Report code already exists."}), 409
+        return jsonify({"ok": False, "error": str(exc)}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
+@admin_bp.route("/api/reports-analytics/<int:rec_id>/download", methods=["POST"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def track_report_download_api(rec_id):
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            "UPDATE reports_analytics SET downloads_count = downloads_count + 1 WHERE id=%s",
+            (rec_id,),
+        )
+        affected = cursor.rowcount
+        conn.commit()
+        if affected == 0:
+            return jsonify({"ok": False, "error": "Report not found."}), 404
+        return jsonify({"ok": True})
+    except Exception as exc:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        return jsonify({"ok": False, "error": str(exc)}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
+@admin_bp.route("/api/reports-analytics/<int:rec_id>", methods=["DELETE"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def delete_report_analytics_api(rec_id):
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM reports_analytics WHERE id=%s", (rec_id,))
+        affected = cursor.rowcount
+        conn.commit()
+        if affected == 0:
+            return jsonify({"ok": False, "error": "Report not found."}), 404
+        try:
+            log_audit_event(
+                action="DELETE_REPORT",
+                module_name="Reports & Analytics",
+                target_record=str(rec_id),
+                details=f"Deleted report id={rec_id}",
+            )
+        except Exception:
+            pass
+        return jsonify({"ok": True})
+    except Exception as exc:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        return jsonify({"ok": False, "error": str(exc)}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+@admin_bp.route("/audit-logs", methods=["GET"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def audit_logs():
+    q = (request.args.get("q") or "").strip()
+    module_filter = (request.args.get("module") or "").strip()
+    action_filter = (request.args.get("action") or "").strip()
+    date_from = (request.args.get("date_from") or "").strip()
+    date_to = (request.args.get("date_to") or "").strip()
+
+    conn = None
+    cursor = None
+    logs_data = []
+    modules_list = []
+    actions_list = []
+    db_connected = False
+    stats = {
+        "total_logs": "Unavailable",
+        "today_logs": "Unavailable",
+        "creates_count": "Unavailable",
+        "updates_count": "Unavailable",
+    }
+
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        db_connected = True
+
+        cursor.execute(
+            """
+            SELECT
+                COUNT(*) AS total_logs,
+                SUM(CASE WHEN DATE(created_at) = CURDATE() THEN 1 ELSE 0 END) AS today_logs,
+                SUM(CASE WHEN LOWER(action) LIKE '%create%' OR LOWER(action) LIKE '%add%' OR LOWER(action) LIKE '%insert%' THEN 1 ELSE 0 END) AS creates_count,
+                SUM(CASE WHEN LOWER(action) LIKE '%update%' OR LOWER(action) LIKE '%edit%' OR LOWER(action) LIKE '%delete%' THEN 1 ELSE 0 END) AS updates_count
+            FROM audit_logs
+            """
+        )
+        raw_stats = cursor.fetchone() or {}
+        stats = {
+            "total_logs": int(raw_stats.get("total_logs") or 0),
+            "today_logs": int(raw_stats.get("today_logs") or 0),
+            "creates_count": int(raw_stats.get("creates_count") or 0),
+            "updates_count": int(raw_stats.get("updates_count") or 0),
+        }
+
+        cursor.execute("SELECT DISTINCT module_name FROM audit_logs WHERE module_name IS NOT NULL AND module_name <> '' ORDER BY module_name ASC")
+        modules_list = [r["module_name"] for r in (cursor.fetchall() or [])]
+
+        cursor.execute("SELECT DISTINCT action FROM audit_logs WHERE action IS NOT NULL AND action <> '' ORDER BY action ASC")
+        actions_list = [r["action"] for r in (cursor.fetchall() or [])]
+
+        sql = """
+            SELECT
+                al.id,
+                COALESCE(u.email, CONCAT('User #', al.actor_user_id), 'System') AS username,
+                al.module_name,
+                al.action,
+                al.target_record,
+                al.details AS description,
+                al.ip_address,
+                al.created_at
+            FROM audit_logs AS al
+            LEFT JOIN users AS u ON u.id = al.actor_user_id
+            WHERE 1=1
+        """
+        params = []
+        if module_filter:
+            sql += " AND al.module_name = %s"
+            params.append(module_filter)
+        if action_filter:
+            sql += " AND al.action = %s"
+            params.append(action_filter)
+        if date_from:
+            sql += " AND DATE(al.created_at) >= %s"
+            params.append(date_from)
+        if date_to:
+            sql += " AND DATE(al.created_at) <= %s"
+            params.append(date_to)
+        if q:
+            like = f"%{q}%"
+            sql += " AND (u.email LIKE %s OR CAST(al.actor_user_id AS CHAR) LIKE %s OR al.module_name LIKE %s OR al.action LIKE %s OR al.details LIKE %s OR al.target_record LIKE %s)"
+            params.extend([like, like, like, like, like, like])
+        sql += " ORDER BY al.created_at DESC, al.id DESC LIMIT 300"
+
+        cursor.execute(sql, tuple(params))
+        logs_data = cursor.fetchall() or []
+    except Exception as exc:
+        flash(f"Could not load audit logs: {exc}", "danger")
+        logs_data = []
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+    company = get_company_settings()
+    return render_template(
+        "admin/audit_logs.html",
+        company=company,
+        logs_data=logs_data,
+        modules_list=modules_list,
+        actions_list=actions_list,
+        stats=stats,
+        db_connected=db_connected,
+        filters={
+            "q": q,
+            "module": module_filter,
+            "action": action_filter,
+            "date_from": date_from,
+            "date_to": date_to,
+        },
+    )
+
+
+@admin_bp.route("/api/audit-logs", methods=["POST"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def create_audit_log_api():
+    data = request.get_json(silent=True) or {}
+    module_name = " ".join((data.get("module_name") or "System").strip().split())
+    action = " ".join((data.get("action") or "Create").strip().split())
+    target_record = " ".join((data.get("target_record") or "").strip().split()) or None
+    description = (data.get("description") or "").strip()
+
+    if not module_name or not action or not description:
+        return jsonify({"ok": False, "error": "Module, action, and description are required."}), 400
+
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        ip_addr = request.remote_addr or ""
+        actor_id = session.get("user_id")
+        cursor.execute(
+            """
+            INSERT INTO audit_logs (actor_user_id, action, module_name, target_record, details, ip_address)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            """,
+            (actor_id, action, module_name, target_record, description, ip_addr),
+        )
+        rec_id = cursor.lastrowid
+        conn.commit()
+        return jsonify({"ok": True, "id": rec_id})
+    except Exception as exc:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        return jsonify({"ok": False, "error": str(exc)}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
+@admin_bp.route("/api/audit-logs/<int:rec_id>", methods=["DELETE"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def delete_audit_log_api(rec_id):
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM audit_logs WHERE id=%s", (rec_id,))
+        affected = cursor.rowcount
+        conn.commit()
+        if affected == 0:
+            return jsonify({"ok": False, "error": "Audit log not found."}), 404
+        return jsonify({"ok": True})
+    except Exception as exc:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        return jsonify({"ok": False, "error": str(exc)}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+@admin_bp.route("/security-access", methods=["GET"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def security_access():
+    q = (request.args.get("q") or "").strip()
+    event_type = (request.args.get("event_type") or "").strip()
+    status = (request.args.get("status") or "").strip()
+
+    conn = None
+    cursor = None
+    events_data = []
+    db_connected = False
+    stats = {
+        "active_sessions": "Unavailable",
+        "failed_logins": "Unavailable",
+        "suspicious_activity": "Unavailable",
+        "blocked_ips": "Unavailable",
+    }
+
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        db_connected = True
+
+        cursor.execute(
+            """
+            SELECT
+                SUM(CASE WHEN event_type = 'Active Session' AND status <> 'Resolved' THEN 1 ELSE 0 END) AS active_sessions,
+                SUM(CASE WHEN event_type = 'Failed Login' AND status IN ('Open', 'Monitoring') THEN 1 ELSE 0 END) AS failed_logins,
+                SUM(CASE WHEN event_type = 'Suspicious Activity' AND status IN ('Open', 'Monitoring') THEN 1 ELSE 0 END) AS suspicious_activity,
+                COUNT(DISTINCT CASE WHEN event_type = 'Blocked IP' OR status = 'Blocked' THEN ip_address END) AS blocked_ips
+            FROM security_monitoring_events
+            """
+        )
+        raw_stats = cursor.fetchone() or {}
+        stats = {
+            "active_sessions": int(raw_stats.get("active_sessions") or 0),
+            "failed_logins": int(raw_stats.get("failed_logins") or 0),
+            "suspicious_activity": int(raw_stats.get("suspicious_activity") or 0),
+            "blocked_ips": int(raw_stats.get("blocked_ips") or 0),
+        }
+
+        sql = """
+            SELECT id, event_code, event_type, username, ip_address,
+                   description, severity, status, event_time
+            FROM security_monitoring_events
+            WHERE 1=1
+        """
+        params = []
+        if event_type in {"Active Session", "Failed Login", "Suspicious Activity", "Blocked IP"}:
+            sql += " AND event_type = %s"
+            params.append(event_type)
+        if status in {"Open", "Monitoring", "Blocked", "Resolved"}:
+            sql += " AND status = %s"
+            params.append(status)
+        if q:
+            like = f"%{q}%"
+            sql += " AND (event_code LIKE %s OR username LIKE %s OR ip_address LIKE %s OR description LIKE %s)"
+            params.extend([like, like, like, like])
+        sql += " ORDER BY event_time DESC, id DESC LIMIT 200"
+
+        cursor.execute(sql, tuple(params))
+        events_data = cursor.fetchall() or []
+    except Exception as exc:
+        flash(f"Could not load security & access monitoring: {exc}", "danger")
+        events_data = []
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+    company = get_company_settings()
+    return render_template(
+        "admin/security_access.html",
+        company=company,
+        events_data=events_data,
+        stats=stats,
+        db_connected=db_connected,
+        filters={"q": q, "event_type": event_type, "status": status},
+    )
+
+
+@admin_bp.route("/api/security-access", methods=["POST"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def save_security_event_api():
+    data = request.get_json(silent=True) or {}
+    rec_id = data.get("id")
+    event_code = " ".join((data.get("event_code") or "").strip().upper().split())
+    event_type = (data.get("event_type") or "Failed Login").strip()
+    username = (data.get("username") or "system").strip() or "system"
+    ip_address = (data.get("ip_address") or "").strip()
+    description = (data.get("description") or "").strip()
+    severity = (data.get("severity") or "Medium").strip()
+    status = (data.get("status") or "Open").strip()
+    event_time = (data.get("event_time") or "").strip().replace("T", " ")
+
+    if event_type not in {"Active Session", "Failed Login", "Suspicious Activity", "Blocked IP"}:
+        event_type = "Failed Login"
+    if severity not in {"Low", "Medium", "High", "Critical"}:
+        severity = "Medium"
+    if status not in {"Open", "Monitoring", "Blocked", "Resolved"}:
+        status = "Open"
+    if not event_code or not ip_address or not description:
+        return jsonify({"ok": False, "error": "Event code, IP address, and description are required."}), 400
+
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        if rec_id:
+            if event_time:
+                cursor.execute(
+                    """
+                    UPDATE security_monitoring_events
+                    SET event_code=%s, event_type=%s, username=%s, ip_address=%s,
+                        description=%s, severity=%s, status=%s, event_time=%s
+                    WHERE id=%s
+                    """,
+                    (event_code, event_type, username, ip_address, description, severity, status, event_time, int(rec_id)),
+                )
+            else:
+                cursor.execute(
+                    """
+                    UPDATE security_monitoring_events
+                    SET event_code=%s, event_type=%s, username=%s, ip_address=%s,
+                        description=%s, severity=%s, status=%s
+                    WHERE id=%s
+                    """,
+                    (event_code, event_type, username, ip_address, description, severity, status, int(rec_id)),
+                )
+            action = "UPDATE_SECURITY_EVENT"
+        else:
+            if event_time:
+                cursor.execute(
+                    """
+                    INSERT INTO security_monitoring_events
+                        (event_code, event_type, username, ip_address, description, severity, status, event_time)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (event_code, event_type, username, ip_address, description, severity, status, event_time),
+                )
+            else:
+                cursor.execute(
+                    """
+                    INSERT INTO security_monitoring_events
+                        (event_code, event_type, username, ip_address, description, severity, status)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (event_code, event_type, username, ip_address, description, severity, status),
+                )
+            rec_id = cursor.lastrowid
+            action = "CREATE_SECURITY_EVENT"
+        conn.commit()
+        try:
+            log_audit_event(
+                action=action,
+                module_name="Security & Access Monitoring",
+                target_record=str(rec_id),
+                details=f"{event_code} ({event_type}, {ip_address}, {status})",
+            )
+        except Exception:
+            pass
+        return jsonify({"ok": True, "id": rec_id})
+    except Exception as exc:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        if "Duplicate entry" in str(exc) or getattr(exc, "errno", None) == 1062:
+            return jsonify({"ok": False, "error": "Event code already exists."}), 409
+        return jsonify({"ok": False, "error": str(exc)}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
+@admin_bp.route("/api/security-access/<int:rec_id>/block", methods=["POST"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def block_security_ip_api(rec_id):
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            UPDATE security_monitoring_events
+            SET event_type = 'Blocked IP', status = 'Blocked'
+            WHERE id = %s
+            """,
+            (rec_id,),
+        )
+        affected = cursor.rowcount
+        conn.commit()
+        if affected == 0:
+            return jsonify({"ok": False, "error": "Security event not found."}), 404
+        try:
+            log_audit_event(
+                action="BLOCK_IP",
+                module_name="Security & Access Monitoring",
+                target_record=str(rec_id),
+                details=f"Blocked IP for security event id={rec_id}",
+            )
+        except Exception:
+            pass
+        return jsonify({"ok": True})
+    except Exception as exc:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        return jsonify({"ok": False, "error": str(exc)}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
+@admin_bp.route("/api/security-access/<int:rec_id>", methods=["DELETE"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def delete_security_event_api(rec_id):
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM security_monitoring_events WHERE id=%s", (rec_id,))
+        affected = cursor.rowcount
+        conn.commit()
+        if affected == 0:
+            return jsonify({"ok": False, "error": "Security event not found."}), 404
+        try:
+            log_audit_event(
+                action="DELETE_SECURITY_EVENT",
+                module_name="Security & Access Monitoring",
+                target_record=str(rec_id),
+                details=f"Deleted security event id={rec_id}",
+            )
+        except Exception:
+            pass
+        return jsonify({"ok": True})
+    except Exception as exc:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        return jsonify({"ok": False, "error": str(exc)}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+@admin_bp.route("/backup-restore", methods=["GET"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def backup_restore():
+    q = (request.args.get("q") or "").strip()
+    status = (request.args.get("status") or "").strip()
+
+    conn = None
+    cursor = None
+    backups_data = []
+    latest_backup = None
+    db_connected = False
+    stats = {
+        "total_backups": "Unavailable",
+        "successful_count": "Unavailable",
+        "restored_count": "Unavailable",
+        "total_size_mb": "Unavailable",
+    }
+
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        db_connected = True
+
+        cursor.execute(
+            """
+            SELECT
+                COUNT(*) AS total_backups,
+                SUM(CASE WHEN status = 'Successful' THEN 1 ELSE 0 END) AS successful_count,
+                SUM(CASE WHEN status = 'Restored' THEN 1 ELSE 0 END) AS restored_count,
+                COALESCE(SUM(file_size_mb), 0) AS total_size_mb
+            FROM backup_restore_logs
+            """
+        )
+        raw_stats = cursor.fetchone() or {}
+        stats = {
+            "total_backups": int(raw_stats.get("total_backups") or 0),
+            "successful_count": int(raw_stats.get("successful_count") or 0),
+            "restored_count": int(raw_stats.get("restored_count") or 0),
+            "total_size_mb": round(float(raw_stats.get("total_size_mb") or 0), 2),
+        }
+
+        cursor.execute(
+            """
+            SELECT id, backup_code, backup_type, file_name, file_size_mb,
+                   storage_target, status, notes, created_by, created_at, restored_at
+            FROM backup_restore_logs
+            ORDER BY created_at DESC, id DESC
+            LIMIT 1
+            """
+        )
+        latest_backup = cursor.fetchone()
+
+        sql = """
+            SELECT id, backup_code, backup_type, file_name, file_size_mb,
+                   storage_target, status, notes, created_by, created_at, restored_at
+            FROM backup_restore_logs
+            WHERE 1=1
+        """
+        params = []
+        if status in {"Successful", "Restored", "Failed", "In Progress"}:
+            sql += " AND status = %s"
+            params.append(status)
+        if q:
+            like = f"%{q}%"
+            sql += " AND (backup_code LIKE %s OR file_name LIKE %s OR storage_target LIKE %s OR notes LIKE %s)"
+            params.extend([like, like, like, like])
+        sql += " ORDER BY created_at DESC, id DESC LIMIT 100"
+
+        cursor.execute(sql, tuple(params))
+        backups_data = cursor.fetchall() or []
+    except Exception as exc:
+        flash(f"Could not load backup & restore history: {exc}", "danger")
+        backups_data = []
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+    company = get_company_settings()
+    return render_template(
+        "admin/backup_restore.html",
+        company=company,
+        latest_backup=latest_backup,
+        backups_data=backups_data,
+        stats=stats,
+        db_connected=db_connected,
+        filters={"q": q, "status": status},
+    )
+
+
+@admin_bp.route("/api/backup-restore/create", methods=["POST"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def create_backup_api():
+    data = request.get_json(silent=True) or {}
+    backup_type = (data.get("backup_type") or "Full Database").strip()
+    storage_target = (data.get("storage_target") or "Local Disk").strip()
+    notes = (data.get("notes") or "Manual snapshot created").strip()
+
+    if backup_type not in {"Full Database", "Schema Only", "Incremental"}:
+        backup_type = "Full Database"
+    if storage_target not in {"Local Disk", "S3 Vault", "NAS"}:
+        storage_target = "Local Disk"
+
+    from datetime import datetime
+    now_dt = datetime.now()
+    stamp = now_dt.strftime("%Y%m%d_%H%M%S")
+    backup_code = f"BAK-{now_dt.strftime('%Y%m%d')}-{now_dt.strftime('%H%M%S')}"
+    file_name = f"integrated_erp_{stamp}.sql"
+    created_by = (session.get("username") or session.get("full_name") or "admin").strip()
+
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        # Approximate size from existing tables in current schema
+        cursor.execute(
+            """
+            SELECT COALESCE(SUM(data_length + index_length), 0) / 1048576 AS size_mb
+            FROM information_schema.tables
+            WHERE table_schema = DATABASE()
+            """
+        )
+        size_row = cursor.fetchone() or {}
+        size_mb = max(0.25, round(float(size_row.get("size_mb") or 1.5), 2))
+
+        cursor.execute(
+            """
+            INSERT INTO backup_restore_logs
+                (backup_code, backup_type, file_name, file_size_mb, storage_target, status, notes, created_by, created_at)
+            VALUES (%s, %s, %s, %s, %s, 'Successful', %s, %s, %s)
+            """,
+            (backup_code, backup_type, file_name, size_mb, storage_target, notes, created_by, now_dt.strftime("%Y-%m-%d %H:%M:%S")),
+        )
+        rec_id = cursor.lastrowid
+        conn.commit()
+        try:
+            log_audit_event(
+                action="CREATE_BACKUP",
+                module_name="Backup & Restore",
+                target_record=str(rec_id),
+                details=f"Created {backup_code} ({file_name}, {size_mb} MB)",
+            )
+        except Exception:
+            pass
+        return jsonify({"ok": True, "id": rec_id, "backup_code": backup_code})
+    except Exception as exc:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        return jsonify({"ok": False, "error": str(exc)}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
+@admin_bp.route("/api/backup-restore/restore", methods=["POST"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def restore_backup_api():
+    data = request.get_json(silent=True) or {}
+    rec_id = data.get("id")
+    confirm_text = (data.get("confirm_text") or "").strip().upper()
+    if confirm_text != "RESTORE":
+        return jsonify({"ok": False, "error": "Please type RESTORE to confirm database recovery."}), 400
+
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        if rec_id:
+            cursor.execute("SELECT id, backup_code, file_name FROM backup_restore_logs WHERE id=%s", (int(rec_id),))
+        else:
+            cursor.execute("SELECT id, backup_code, file_name FROM backup_restore_logs ORDER BY created_at DESC, id DESC LIMIT 1")
+        target = cursor.fetchone()
+        if not target:
+            return jsonify({"ok": False, "error": "No backup record available to restore."}), 404
+
+        cursor.execute(
+            """
+            UPDATE backup_restore_logs
+            SET status = 'Restored', restored_at = NOW()
+            WHERE id = %s
+            """,
+            (target["id"],),
+        )
+        conn.commit()
+        try:
+            log_audit_event(
+                action="RESTORE_BACKUP",
+                module_name="Backup & Restore",
+                target_record=str(target["id"]),
+                details=f"Restored backup {target['backup_code']} ({target['file_name']})",
+            )
+        except Exception:
+            pass
+        return jsonify({"ok": True, "backup_code": target["backup_code"]})
+    except Exception as exc:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        return jsonify({"ok": False, "error": str(exc)}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
+@admin_bp.route("/api/backup-restore/<int:rec_id>", methods=["DELETE"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def delete_backup_api(rec_id):
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM backup_restore_logs WHERE id=%s", (rec_id,))
+        affected = cursor.rowcount
+        conn.commit()
+        if affected == 0:
+            return jsonify({"ok": False, "error": "Backup record not found."}), 404
+        try:
+            log_audit_event(
+                action="DELETE_BACKUP",
+                module_name="Backup & Restore",
+                target_record=str(rec_id),
+                details=f"Deleted backup record id={rec_id}",
+            )
+        except Exception:
+            pass
+        return jsonify({"ok": True})
+    except Exception as exc:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        return jsonify({"ok": False, "error": str(exc)}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+@admin_bp.route("/system-settings", methods=["GET"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def system_settings():
+    active_tab = (request.args.get("tab") or "General").strip()
+    if active_tab not in {"General", "Security", "Notifications", "Integrations", "Appearance"}:
+        active_tab = "General"
+
+    conn = None
+    cursor = None
+    db_connected = False
+    settings_by_cat = {
+        "General": {},
+        "Security": {},
+        "Notifications": {},
+        "Integrations": {},
+        "Appearance": {},
+    }
+    stats = {
+        "total_keys": "Unavailable",
+        "categories_count": "Unavailable",
+        "last_updated": "Unavailable",
+        "active_tab_count": "Unavailable",
+    }
+
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        db_connected = True
+
+        cursor.execute(
+            """
+            SELECT setting_key, category, setting_label, setting_value, updated_at
+            FROM system_settings
+            ORDER BY id ASC
+            """
+        )
+        rows = cursor.fetchall() or []
+        latest_ts = None
+        for r in rows:
+            cat = r.get("category") if r.get("category") in settings_by_cat else "General"
+            settings_by_cat[cat][r["setting_key"]] = r.get("setting_value") or ""
+            if r.get("updated_at") and (latest_ts is None or r["updated_at"] > latest_ts):
+                latest_ts = r["updated_at"]
+
+        stats = {
+            "total_keys": len(rows),
+            "categories_count": 5,
+            "last_updated": str(latest_ts)[:16] if latest_ts else "Never",
+            "active_tab_count": len(settings_by_cat.get(active_tab, {})),
+        }
+    except Exception as exc:
+        flash(f"Could not load system settings: {exc}", "danger")
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+    company = get_company_settings()
+    return render_template(
+        "admin/system_settings.html",
+        company=company,
+        active_tab=active_tab,
+        settings_by_cat=settings_by_cat,
+        stats=stats,
+        db_connected=db_connected,
+    )
+
+
+@admin_bp.route("/api/system-settings", methods=["POST"])
+@login_required
+@admin_required
+@permission_required("users.manage")
+def save_system_settings_api():
+    data = request.get_json(silent=True) or {}
+    category = (data.get("category") or "General").strip()
+    items = data.get("settings") or {}
+
+    if category not in {"General", "Security", "Notifications", "Integrations", "Appearance"}:
+        return jsonify({"ok": False, "error": "Invalid settings category."}), 400
+    if not isinstance(items, dict) or not items:
+        return jsonify({"ok": False, "error": "No settings provided."}), 400
+
+    updated_by = (session.get("username") or session.get("full_name") or "admin").strip()
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        saved_count = 0
+        for key, val in items.items():
+            clean_key = " ".join(str(key or "").strip().split())
+            if not clean_key:
+                continue
+            clean_val = str(val if val is not None else "").strip()
+            label = clean_key.replace("_", " ").title()
+            cursor.execute(
+                """
+                INSERT INTO system_settings (setting_key, category, setting_label, setting_value, updated_by)
+                VALUES (%s, %s, %s, %s, %s)
+                ON DUPLICATE KEY UPDATE
+                    category = VALUES(category),
+                    setting_value = VALUES(setting_value),
+                    updated_by = VALUES(updated_by)
+                """,
+                (clean_key, category, label, clean_val, updated_by),
+            )
+            saved_count += 1
+        conn.commit()
+        try:
+            log_audit_event(
+                action="UPDATE_SYSTEM_SETTINGS",
+                module_name="System Settings",
+                target_record=category,
+                details=f"Saved {saved_count} setting(s) in {category}",
+            )
+        except Exception:
+            pass
+        return jsonify({"ok": True, "saved": saved_count})
+    except Exception as exc:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        return jsonify({"ok": False, "error": str(exc)}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()

@@ -1,0 +1,580 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Contracts &amp; VOs — {{ company.name if company and company.name else 'Operations ERP' }}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --navy: #0b2239;
+      --teal-active: #0f6b63;
+      --teal: #0f766e;
+      --teal-light: #f0fdfa;
+      --bg-page: #f3f6f8;
+      --surface: #ffffff;
+      --border: #dbe4e8;
+      --text-main: #0f172a;
+      --text-muted: #475569;
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Poppins", sans-serif;
+      background: var(--bg-page);
+      color: var(--text-main);
+      font-variant-numeric: tabular-nums;
+      display: flex;
+      min-height: 100vh;
+    }
+
+    /* Sidebar (required for partials/_ops_sidebar.html) */
+    .sidebar {
+      width: 264px;
+      flex-shrink: 0;
+      background: var(--navy);
+      color: #cbd5e1;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 18px 14px;
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow-y: auto;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 8px 16px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+      margin-bottom: 14px;
+    }
+    .brand-badge {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background: var(--teal-active);
+      color: #fff;
+      font-weight: 700;
+      font-size: 13px;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+    .brand strong { display: block; color: #fff; font-size: 14px; }
+    .brand small { display: block; color: #94a3b8; font-size: 11px; }
+    .nav-group {
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #94a3b8;
+      padding: 12px 10px 6px;
+      font-weight: 600;
+    }
+    .nav-list { list-style: none; display: flex; flex-direction: column; gap: 3px; }
+    .nav-link {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 11px;
+      border-radius: 8px;
+      color: #cbd5e1;
+      text-decoration: none;
+      font-size: 12.5px;
+      font-weight: 500;
+    }
+    .nav-link:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
+    .nav-link.active { background: var(--teal-active); color: #fff; font-weight: 600; }
+    .nav-ico {
+      width: 17px;
+      height: 17px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.8;
+      flex-shrink: 0;
+    }
+    .sidebar-foot {
+      border-top: 1px solid rgba(255, 255, 255, 0.1);
+      padding-top: 12px;
+      font-size: 11.5px;
+      color: #94a3b8;
+    }
+
+    .main-shell {
+      flex: 1;
+      min-width: 0;
+      padding: 22px 26px 36px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .hero {
+      background: linear-gradient(90deg, #032629 0%, #0a7a6c 100%);
+      color: #fff;
+      border-radius: 14px;
+      border: 1px solid var(--teal);
+      padding: 20px 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .hero h1 { font-size: 22px; font-weight: 700; }
+    .hero p { font-size: 12.5px; color: rgba(255,255,255,0.92); margin-top: 3px; }
+    .hero-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+    .btn {
+      border: none;
+      cursor: pointer;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 8px 13px;
+      border-radius: 8px;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .btn-teal { background: var(--teal-active); color: #fff; }
+    .btn-light { background: #fff; color: var(--navy); border: 1px solid var(--border); }
+    .btn-sm { padding: 5px 9px; font-size: 11px; border-radius: 6px; }
+    .btn-approve { background: #0f766e; color: #fff; }
+    .btn-reject { background: #fee2e2; color: #991b1b; }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+      gap: 12px;
+    }
+    .kpi-card {
+      background: var(--surface);
+      border: 1.5px solid var(--teal);
+      border-radius: 14px;
+      padding: 14px 16px;
+    }
+    .kpi-label { font-size: 11.5px; color: var(--text-muted); font-weight: 600; }
+    .kpi-val { font-size: 20px; font-weight: 700; color: var(--navy); margin-top: 6px; }
+
+    .filter-bar {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 16px;
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      align-items: end;
+    }
+    .field { display: flex; flex-direction: column; gap: 4px; }
+    .field label { font-size: 11px; color: var(--text-muted); font-weight: 600; }
+    .field input, .field select, .field textarea {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-family: inherit;
+      font-size: 12px;
+      background: #fff;
+      color: var(--text-main);
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1.5px solid var(--teal);
+      border-radius: 14px;
+      padding: 16px 18px;
+    }
+    .panel-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .panel-title { font-size: 14.5px; font-weight: 700; color: var(--navy); }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { padding: 9px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+    th { color: var(--text-muted); font-weight: 600; background: #f8fafc; }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .badge-active, .badge-approved { background: #dcfce7; color: #166534; }
+    .badge-pending, .badge-hold { background: #fef3c7; color: #92400e; }
+    .badge-rejected, .badge-terminated { background: #fee2e2; color: #991b1b; }
+    .badge-completed { background: #e0f2fe; color: #075985; }
+
+    .flash-list { display: flex; flex-direction: column; gap: 8px; }
+    .flash-item {
+      background: #fff;
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--teal);
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-size: 12.5px;
+    }
+
+    .modal-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.55);
+      align-items: center;
+      justify-content: center;
+      z-index: 60;
+      padding: 14px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-card {
+      background: #fff;
+      border-radius: 14px;
+      padding: 20px;
+      width: min(500px, 96vw);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      border: 1.5px solid var(--teal);
+    }
+    .modal-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+
+    @media (max-width: 820px) {
+      body { flex-direction: column; }
+      .sidebar { width: 100%; height: auto; position: static; }
+      .modal-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  {% include "partials/_ops_sidebar.html" %}
+
+  <main class="main-shell">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        <div class="flash-list">
+          {% for cat, msg in messages %}
+            <div class="flash-item"><strong>{{ cat|capitalize }}:</strong> {{ msg }}</div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endwith %}
+
+    <section class="hero">
+      <div>
+        <h1>Contracts &amp; Variation Orders</h1>
+        <p>
+          DB: <strong>{{ 'Connected' if db_connected else 'Unavailable' }}</strong> ·
+          Unread Alerts: <strong>{{ unread_alerts_count }}</strong>
+        </p>
+      </div>
+      <div class="hero-actions">
+        <button type="button" class="btn btn-light" onclick="openModal('contractModal')">+ New Contract</button>
+        <button type="button" class="btn btn-light" onclick="openModal('voModal')">+ New VO</button>
+        <a class="btn btn-light" href="{{ url_for('ops_overview.operational_overview') }}">← Overview</a>
+      </div>
+    </section>
+
+    <section class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">Contracts</div>
+        <div class="kpi-val">{{ contract_summary.count }}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Base Contract Value</div>
+        <div class="kpi-val">PKR {{ "{:,.0f}".format(contract_summary.base_value) }}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Approved VOs</div>
+        <div class="kpi-val">PKR {{ "{:,.0f}".format(contract_summary.approved_vo) }}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Revised Value</div>
+        <div class="kpi-val">PKR {{ "{:,.0f}".format(contract_summary.revised_value) }}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Pending VOs</div>
+        <div class="kpi-val">{{ contract_summary.pending_vos }}</div>
+      </div>
+    </section>
+
+    <form method="get" action="{{ url_for('ops_overview.ops_contracts_page') }}" class="filter-bar">
+      <div class="field">
+        <label for="projectFilter">Filter by Project</label>
+        <select id="projectFilter" name="project">
+          <option value="ALL" {% if selected_project == 'ALL' %}selected{% endif %}>All Projects</option>
+          {% for p in projects %}
+            <option value="{{ p.project_code }}" {% if selected_project == p.project_code %}selected{% endif %}>
+              {{ p.project_code }} — {{ p.project_name }}
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+      <button type="submit" class="btn btn-teal">Apply Filter</button>
+      {% if selected_project != 'ALL' %}
+        <a href="{{ url_for('ops_overview.ops_contracts_page') }}" class="btn btn-light">Reset</a>
+      {% endif %}
+    </form>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2 class="panel-title">Contracts Register</h2>
+        <span style="font-size:12px;color:var(--text-muted);">{{ contracts|length }} records</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Contract No</th>
+              <th>Project</th>
+              <th>Contractor</th>
+              <th>Scope</th>
+              <th>Value (PKR)</th>
+              <th>Period</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% if contracts %}
+              {% for c in contracts %}
+                {% set st = (c.status or 'Active')|lower %}
+                <tr>
+                  <td><strong>{{ c.contract_no }}</strong></td>
+                  <td>{{ c.project_code }}</td>
+                  <td>{{ c.contractor_name }}</td>
+                  <td>{{ c.scope_title }}</td>
+                  <td>{{ "{:,.0f}".format(c.contract_value|float) }}</td>
+                  <td>{{ c.start_date }} → {{ c.end_date }}</td>
+                  <td>
+                    <span class="badge {% if st == 'active' %}badge-active{% elif st == 'completed' %}badge-completed{% elif st == 'on hold' %}badge-hold{% else %}badge-terminated{% endif %}">
+                      {{ c.status }}
+                    </span>
+                  </td>
+                </tr>
+              {% endfor %}
+            {% else %}
+              <tr><td colspan="7">No contracts found for this selection.</td></tr>
+            {% endif %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2 class="panel-title">Variation Orders (VOs)</h2>
+        <span style="font-size:12px;color:var(--text-muted);">{{ vos|length }} records</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>VO No</th>
+              <th>Contract</th>
+              <th>Project</th>
+              <th>Title</th>
+              <th>Cost Impact (PKR)</th>
+              <th>Time Impact</th>
+              <th>Status</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% if vos %}
+              {% for v in vos %}
+                {% set vst = (v.status or 'Pending')|lower %}
+                <tr>
+                  <td><strong>{{ v.vo_no }}</strong></td>
+                  <td>{{ v.contract_no }}</td>
+                  <td>{{ v.project_code }}</td>
+                  <td>
+                    <div>{{ v.title }}</div>
+                    {% if v.reason %}<small style="color:var(--text-muted);">{{ v.reason }}</small>{% endif %}
+                  </td>
+                  <td>{{ "{:+,.0f}".format(v.amount_impact|float) }}</td>
+                  <td>{{ "{:+d} days".format(v.days_impact|int) }}</td>
+                  <td>
+                    <span class="badge {% if vst == 'approved' %}badge-approved{% elif vst == 'rejected' %}badge-rejected{% else %}badge-pending{% endif %}">
+                      {{ v.status }}
+                    </span>
+                  </td>
+                  <td>
+                    <div style="display:flex;gap:6px;">
+                      <button type="button" class="btn btn-sm btn-approve" onclick="setVoStatus({{ v.id }}, 'Approved')">Approve</button>
+                      <button type="button" class="btn btn-sm btn-reject" onclick="setVoStatus({{ v.id }}, 'Rejected')">Reject</button>
+                    </div>
+                  </td>
+                </tr>
+              {% endfor %}
+            {% else %}
+              <tr><td colspan="8">No variation orders found.</td></tr>
+            {% endif %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <!-- Create Contract Modal -->
+  <div id="contractModal" class="modal-backdrop">
+    <div class="modal-card">
+      <h3 style="font-size:15px;color:var(--navy);">New Contract</h3>
+      <div class="modal-grid">
+        <div class="field">
+          <label for="cNo">Contract No</label>
+          <input id="cNo" placeholder="CNT-2026-003" />
+        </div>
+        <div class="field">
+          <label for="cProject">Project Code</label>
+          <input id="cProject" placeholder="PRJ-CIV-01" list="projectCodesList" />
+        </div>
+        <div class="field">
+          <label for="cContractor">Contractor Name</label>
+          <input id="cContractor" placeholder="BuildTech Civil Works" />
+        </div>
+        <div class="field">
+          <label for="cValue">Contract Value (PKR)</label>
+          <input id="cValue" type="number" step="0.01" placeholder="12500000" />
+        </div>
+        <div class="field">
+          <label for="cStart">Start Date</label>
+          <input id="cStart" type="date" value="2026-12-01" />
+        </div>
+        <div class="field">
+          <label for="cEnd">End Date</label>
+          <input id="cEnd" type="date" value="2027-06-30" />
+        </div>
+      </div>
+      <div class="field">
+        <label for="cScope">Scope Title</label>
+        <input id="cScope" placeholder="Boundary Wall &amp; Drainage" />
+      </div>
+      <div class="field">
+        <label for="cStatus">Status</label>
+        <select id="cStatus">
+          <option value="Active">Active</option>
+          <option value="On Hold">On Hold</option>
+          <option value="Completed">Completed</option>
+          <option value="Terminated">Terminated</option>
+        </select>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-light" onclick="closeModal('contractModal')">Cancel</button>
+        <button type="button" class="btn btn-teal" onclick="submitContract()">Save Contract</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Create VO Modal -->
+  <div id="voModal" class="modal-backdrop">
+    <div class="modal-card">
+      <h3 style="font-size:15px;color:var(--navy);">New Variation Order</h3>
+      <div class="modal-grid">
+        <div class="field">
+          <label for="voNo">VO No</label>
+          <input id="voNo" placeholder="VO-2026-003" />
+        </div>
+        <div class="field">
+          <label for="voContractId">Contract</label>
+          <select id="voContractId">
+            {% for c in contracts %}
+              <option value="{{ c.id }}">{{ c.contract_no }} ({{ c.project_code }})</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label for="voAmount">Cost Impact (PKR)</label>
+          <input id="voAmount" type="number" step="0.01" placeholder="500000" />
+        </div>
+        <div class="field">
+          <label for="voDays">Days Impact</label>
+          <input id="voDays" type="number" value="0" />
+        </div>
+      </div>
+      <div class="field">
+        <label for="voTitle">Title</label>
+        <input id="voTitle" placeholder="Additional dewatering pump" />
+      </div>
+      <div class="field">
+        <label for="voReason">Reason</label>
+        <textarea id="voReason" rows="2" placeholder="Site condition justification..."></textarea>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-light" onclick="closeModal('voModal')">Cancel</button>
+        <button type="button" class="btn btn-teal" onclick="submitVo()">Submit VO</button>
+      </div>
+    </div>
+  </div>
+
+  <datalist id="projectCodesList">
+    {% for p in projects %}
+      <option value="{{ p.project_code }}">{{ p.project_name }}</option>
+    {% endfor %}
+  </datalist>
+
+  <script>
+    function openModal(id) { document.getElementById(id).classList.add("open"); }
+    function closeModal(id) { document.getElementById(id).classList.remove("open"); }
+
+    async function submitContract() {
+      const payload = {
+        contract_no: document.getElementById("cNo").value,
+        project_code: document.getElementById("cProject").value,
+        contractor_name: document.getElementById("cContractor").value,
+        contract_value: document.getElementById("cValue").value,
+        start_date: document.getElementById("cStart").value,
+        end_date: document.getElementById("cEnd").value,
+        scope_title: document.getElementById("cScope").value,
+        status: document.getElementById("cStatus").value
+      };
+      const res = await fetch("{{ url_for('ops_overview.ops_contracts_create_api') }}", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (data.ok) location.reload();
+      else alert(data.error || "Could not save contract.");
+    }
+
+    async function submitVo() {
+      const payload = {
+        vo_no: document.getElementById("voNo").value,
+        contract_id: document.getElementById("voContractId").value,
+        amount_impact: document.getElementById("voAmount").value,
+        days_impact: document.getElementById("voDays").value,
+        title: document.getElementById("voTitle").value,
+        reason: document.getElementById("voReason").value
+      };
+      const res = await fetch("{{ url_for('ops_overview.ops_vo_create_api') }}", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (data.ok) location.reload();
+      else alert(data.error || "Could not create VO.");
+    }
+
+    async function setVoStatus(voId, status) {
+      const res = await fetch(`/operations/api/vos/${voId}/status`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status })
+      });
+      const data = await res.json();
+      if (data.ok) location.reload();
+      else alert(data.error || "Could not update VO status.");
+    }
+  </script>
+</body>
+</html>

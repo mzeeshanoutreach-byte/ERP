@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>My Profile - {{ company.company_name if company and company.company_name else 'Integrated ERP' }}</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 0; background: #f4f6f9; color: #1f2937; }
+    .topbar { background: #1e293b; color: #fff; padding: 14px 24px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .topbar a { color: #e2e8f0; text-decoration: none; margin-left: 14px; font-size: 14px; }
+    .topbar a:hover { color: #fff; }
+    .container { max-width: 720px; margin: 28px auto; padding: 0 16px; }
+    .card { background: #fff; border-radius: 10px; padding: 24px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
+    .flash { background: #eef2ff; border-left: 4px solid #4f46e5; padding: 12px 16px; margin-bottom: 16px; border-radius: 6px; }
+    .field { margin-bottom: 14px; }
+    label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+    input, textarea { width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px; box-sizing: border-box; }
+    button { background: #2563eb; color: #fff; border: none; padding: 10px 18px; border-radius: 6px; font-weight: 600; cursor: pointer; }
+    button:hover { background: #1d4ed8; }
+    .muted { color: #64748b; font-size: 13px; }
+    .badge { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+    .badge-done { background: #dcfce7; color: #166534; }
+    .badge-pending { background: #fef3c7; color: #92400e; }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div><strong>{{ company.company_name if company and company.company_name else 'Integrated ERP' }}</strong> — My Profile</div>
+    <div>
+      <a href="{{ url_for('auth.dashboard') }}">Dashboard</a>
+      <a href="{{ url_for('auth.logout') }}">Log Out</a>
+    </div>
+  </div>
+
+  <div class="container">
+    {% with messages = get_flashed_messages() %}
+      {% if messages %}
+        {% for msg in messages %}
+          <div class="flash">{{ msg }}</div>
+        {% endfor %}
+      {% endif %}
+    {% endwith %}
+
+    <div class="card">
+      <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+        <h2 style="margin: 0;">Complete Your Profile</h2>
+        {% if user.profile_completed_at %}
+          <span class="badge badge-done">Completed</span>
+        {% else %}
+          <span class="badge badge-pending">Pending</span>
+        {% endif %}
+      </div>
+
+      <p class="muted" style="margin-top: 8px;">
+        Email: <strong>{{ user.email }}</strong> &middot; Role: <strong>{{ user.role }}</strong>
+      </p>
+
+      <form method="POST" action="{{ url_for('auth.profile') }}">
+        <div class="field">
+          <label for="full_name">Full Name</label>
+          <input id="full_name" type="text" name="full_name" value="{{ user.full_name or '' }}" required />
+        </div>
+        <div class="field">
+          <label for="phone">Phone Number</label>
+          <input id="phone" type="text" name="phone" value="{{ user.phone or '' }}" placeholder="03xx-xxxxxxx" required />
+        </div>
+        <div class="field">
+          <label for="emergency_contact">Emergency Contact</label>
+          <input id="emergency_contact" type="text" name="emergency_contact" value="{{ user.emergency_contact or '' }}" placeholder="Name & Phone" required />
+        </div>
+        <div class="field">
+          <label for="address">Address</label>
+          <textarea id="address" name="address" rows="3" placeholder="Current address">{{ user.address or '' }}</textarea>
+        </div>
+        <button type="submit">Save &amp; Complete Profile</button>
+      </form>
+    </div>
+  </div>
+</body>
+</html>

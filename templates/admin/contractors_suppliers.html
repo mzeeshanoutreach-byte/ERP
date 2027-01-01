@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Contractors &amp; Suppliers | {{ company.company_name if company and company.company_name else 'Integrated ERP' }}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      font-family: 'Poppins', sans-serif !important;
+      font-size: 13px;
+      background: #f4f7f9;
+      color: #0f172a;
+    }
+
+    /* Shell */
+    .erp-shell { display: flex; min-height: 100vh; width: 100%; }
+
+    /* Sidebar box: width, dark navy theme, top-aligned layout */
+    .sidebar {
+      width: 256px;
+      min-width: 256px;
+      flex-shrink: 0;
+      background: #0b2239;
+      color: #dbe6f0;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-start !important;
+      padding: 14px 12px !important;
+      gap: 4px;
+      font-family: 'Poppins', sans-serif !important;
+    }
+    .sidebar > div:first-child { display: flex; flex-direction: column; }
+    .sidebar .brand {
+      display: flex; align-items: center; gap: 10px;
+      padding: 2px 6px 12px;
+      border-bottom: 1px solid rgba(255,255,255,0.08);
+      margin-bottom: 6px;
+    }
+    .sidebar .brand-badge {
+      background: #0f766e; color: #fff; font-weight: 700;
+      font-size: 12px; padding: 6px 9px; border-radius: 7px; letter-spacing: 0.4px;
+    }
+    .sidebar .brand strong { display: block; font-size: 14px; color: #fff; font-weight: 600; line-height: 1.2; }
+    .sidebar .brand small { display: block; font-size: 10.5px; color: #9fb3c8; line-height: 1.25; }
+    .sidebar .nav-group {
+      font-size: 10px; font-weight: 600; letter-spacing: 0.08em;
+      text-transform: uppercase; color: #7f97ad;
+      padding: 10px 10px 4px !important; margin: 0 !important;
+    }
+    .sidebar .nav-list { list-style: none !important; margin: 0 !important; padding: 0 !important; }
+    .sidebar .nav-list li { list-style: none !important; margin: 1px 0 !important; }
+    .sidebar .nav-link {
+      display: flex; align-items: center; gap: 10px;
+      padding: 7px 11px !important; border-radius: 8px;
+      color: #cbd5e1; text-decoration: none;
+      font-size: 12.5px !important; font-weight: 500; line-height: 1.25 !important;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+    .sidebar .nav-link:hover { background: rgba(255,255,255,0.08); color: #fff; }
+    .sidebar .nav-link.active { background: #0f6b63; color: #fff; font-weight: 600; }
+
+    /* Lock SVG icon size */
+    .sidebar svg, .sidebar .nav-ico, svg.nav-ico {
+      width: 17px !important; height: 17px !important;
+      min-width: 17px !important; max-width: 17px !important;
+      min-height: 17px !important; max-height: 17px !important;
+      flex-shrink: 0 !important; fill: none; stroke: currentColor;
+      stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; display: inline-block;
+    }
+    .sidebar-foot {
+      margin-top: auto; border-top: 1px solid rgba(255,255,255,0.08);
+      padding: 10px 10px 2px; font-size: 11.5px; color: #9fb3c8;
+    }
+
+    /* Main + Topbar */
+    .erp-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+    .topbar {
+      height: 64px; background: #ffffff; border-bottom: 1px solid #e2e8f0;
+      padding: 0 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    }
+    .topbar-left { display: flex; align-items: center; gap: 12px; flex: 1; }
+    .topbar-search {
+      width: 100%; max-width: 340px; padding: 9px 14px;
+      border: 1px solid #cbd5e1; border-radius: 10px;
+      font-size: 13px; font-family: 'Poppins', sans-serif; background: #ffffff;
+    }
+    .topbar-right { display: flex; align-items: center; gap: 12px; font-size: 12px; }
+    .pill-online {
+      background: #dcfce7; color: #0f766e; font-weight: 600;
+      padding: 6px 12px; border-radius: 999px; white-space: nowrap;
+    }
+    .admin-chip {
+      display: flex; align-items: center; gap: 8px;
+      background: #f8fafc; border: 1px solid #e2e8f0;
+      padding: 4px 10px 4px 5px; border-radius: 999px;
+      font-weight: 600; color: #0f172a; white-space: nowrap;
+    }
+    .admin-avatar {
+      width: 28px; height: 28px; border-radius: 999px;
+      background: #0b2239; color: #fff; font-size: 11px;
+      display: flex; align-items: center; justify-content: center;
+    }
+
+    .page-body { padding: 20px 24px 28px; }
+
+    /* Banner & Directory Header: teal gradient */
+    .page-banner {
+      display: flex; justify-content: space-between; align-items: center; gap: 16px;
+      background: linear-gradient(90deg, #032629 0%, #0a7a6c 100%);
+      border: 1px solid #0f766e; border-radius: 14px;
+      color: #fff; padding: 20px 24px; margin-bottom: 18px;
+    }
+    .page-banner h1 { font-size: 23px; font-weight: 700; line-height: 1.2; margin: 0; }
+    .page-banner p { font-size: 13px; font-weight: 400; line-height: 1.4; margin: 4px 0 0; opacity: 0.92; }
+
+    /* KPI cards: teal boundary */
+    .kpi-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-bottom: 18px; }
+    .kpi-card {
+      background: #fff; border-radius: 14px; padding: 18px 20px;
+      border: 1.5px solid #0f766e; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+    }
+    .kpi-label { font-size: 12.5px; color: #475569; margin-bottom: 6px; font-weight: 500; }
+    .kpi-value { font-size: 26px; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; color: #0f172a; }
+
+    /* Panel + Toolbar */
+    .panel-card {
+      background: #fff; border-radius: 14px; overflow: hidden;
+      border: 1.5px solid #0f766e; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+    }
+    .panel-head {
+      background: linear-gradient(90deg, #032629 0%, #0a7a6c 100%);
+      color: #fff; padding: 14px 20px;
+      display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    }
+    .panel-head h2 { font-size: 15.5px; font-weight: 600; margin: 0; }
+    .panel-body { padding: 18px 20px; }
+
+    .toolbar { display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+    .filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; flex: 1; }
+    .filters input, .filters select {
+      height: 38px;
+      padding: 0 12px; border: 1px solid #cbd5e1; border-radius: 8px;
+      font-size: 13px; font-family: 'Poppins', sans-serif; background: #fff; min-width: 150px;
+    }
+    .filters input { flex: 1; min-width: 210px; }
+
+    .btn-primary-erp, .btn-banner, .btn-filter, .btn-reset {
+      height: 38px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      white-space: nowrap;
+      background: #0f9d8a; color: #fff; border: none; border-radius: 8px;
+      padding: 0 16px; font-size: 13px; font-weight: 600; line-height: 1.2;
+      cursor: pointer; font-family: 'Poppins', sans-serif; text-decoration: none;
+    }
+    .btn-primary-erp:hover, .btn-banner:hover, .btn-filter:hover { background: #0c8575; }
+    .btn-reset { background: #fff; color: #0f172a; border: 1px solid #cbd5e1; padding: 0 14px; }
+
+    /* Table */
+    .table-wrap { overflow-x: auto; }
+    table.erp-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    table.erp-table th {
+      background: #0b2239; color: #fff; text-align: left;
+      padding: 12px 14px; font-size: 12.5px; font-weight: 600; white-space: nowrap;
+    }
+    table.erp-table td {
+      padding: 12px 14px; border-bottom: 1px solid #eef2f6;
+      vertical-align: middle; font-size: 13px; font-weight: 400;
+    }
+    .badge-type-c { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 600; background: #dbeafe; color: #1d4ed8; }
+    .badge-type-s { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 600; background: #f3e8ff; color: #7e22ce; }
+    .badge-active { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 600; background: #dcfce7; color: #166534; }
+    .badge-inactive { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 600; background: #f1f5f9; color: #475569; }
+    .action-btns { display: flex; gap: 8px; }
+    .btn-sm {
+      border: 1px solid #cbd5e1; background: #fff; border-radius: 6px;
+      padding: 5px 10px; font-size: 12px; font-weight: 500;
+      font-family: 'Poppins', sans-serif; cursor: pointer;
+    }
+    .btn-sm.danger { border-color: #fecaca; color: #b91c1c; background: #fef2f2; }
+    .flash-box {
+      padding: 12px 16px; border-radius: 8px; margin-bottom: 14px;
+      background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; font-size: 13px;
+    }
+
+    /* Modal */
+    .modal-backdrop-erp {
+      position: fixed; inset: 0; background: rgba(15, 23, 42, 0.55);
+      display: none; align-items: center; justify-content: center; z-index: 9999;
+    }
+    .modal-backdrop-erp.open { display: flex; }
+    .modal-card-erp {
+      width: 100%; max-width: 480px; background: #fff; border-radius: 12px;
+      padding: 22px; box-shadow: 0 20px 45px rgba(0, 0, 0, 0.25);
+    }
+    .form-group { margin-bottom: 12px; }
+    .form-group label { display: block; font-size: 12.5px; font-weight: 600; margin-bottom: 4px; }
+    .form-group input, .form-group select, .form-group textarea {
+      width: 100%; padding: 9px 12px; border: 1px solid #cbd5e1;
+      border-radius: 8px; font-size: 13px; font-family: 'Poppins', sans-serif;
+    }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+
+    @media (max-width: 900px) {
+      .erp-shell { flex-direction: column; }
+      .sidebar { width: 100%; min-width: 0; }
+      .kpi-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="erp-shell">
+    {% set active_nav = 'contractors_suppliers' %}
+    {% include 'partials/_sidebar.html' %}
+
+    <div class="erp-main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="btn-sm" onclick="document.getElementById('sidebar')?.classList.toggle('open')">&#9776;</button>
+          <input type="text" class="topbar-search" id="quickSearch" placeholder="Search anything..." />
+        </div>
+        <div class="topbar-right">
+          <span class="pill-online">System Online</span>
+          <span id="topbarDate" style="color:#475569; font-weight:500; white-space:nowrap;"></span>
+          <div class="admin-chip">
+            <span class="admin-avatar">ER</span>
+            <span>ERP Admin</span>
+          </div>
+        </div>
+      </header>
+
+      <main class="page-body">
+        <div class="page-banner">
+          <div>
+            <h1>Contractors &amp; Suppliers</h1>
+            <p>Manage contractors and suppliers across active ERP contracts.</p>
+          </div>
+          <button type="button" class="btn-banner" onclick="openPartnerModal()">+ Add Contractor</button>
+        </div>
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+          {% if messages %}
+            {% for category, message in messages %}
+              <div class="flash-box">{{ message }}</div>
+            {% endfor %}
+          {% endif %}
+        {% endwith %}
+
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">Total Contractors</div>
+            <div class="kpi-value">{{ stats.total_contractors }}</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Total Suppliers</div>
+            <div class="kpi-value">{{ stats.total_suppliers }}</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Active Partners</div>
+            <div class="kpi-value">{{ stats.active_partners }}</div>
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-head">
+            <h2>Contractors &amp; Suppliers Directory</h2>
+            <button type="button" class="btn-banner" onclick="openPartnerModal()">+ Add Contractor</button>
+          </div>
+          <div class="panel-body">
+            <form method="GET" action="{{ url_for('admin.contractors_suppliers') }}" class="toolbar">
+              <div class="filters">
+                <input type="text" name="q" id="filterQ" value="{{ filters.q }}" placeholder="Search by name, email or contact..." />
+                <select name="type" onchange="this.form.submit()">
+                  <option value="">All Type</option>
+                  <option value="Contractor" {% if filters.type == 'Contractor' %}selected{% endif %}>Contractor</option>
+                  <option value="Supplier" {% if filters.type == 'Supplier' %}selected{% endif %}>Supplier</option>
+                </select>
+                <select name="status" onchange="this.form.submit()">
+                  <option value="">All Status</option>
+                  <option value="Active" {% if filters.status == 'Active' %}selected{% endif %}>Active</option>
+                  <option value="Inactive" {% if filters.status == 'Inactive' %}selected{% endif %}>Inactive</option>
+                </select>
+                <button type="submit" class="btn-filter">Filter</button>
+                <a href="{{ url_for('admin.contractors_suppliers') }}" class="btn-reset">Reset</a>
+                <button type="button" class="btn-primary-erp" onclick="openPartnerModal()">+ Add Contractor</button>
+              </div>
+            </form>
+
+            <div class="table-wrap">
+              <table class="erp-table">
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>Type</th>
+                    <th>Contact</th>
+                    <th>Email</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for row in partners_data %}
+                    <tr>
+                      <td><strong>{{ row.name }}</strong></td>
+                      <td>
+                        {% if row.type == 'Supplier' %}
+                          <span class="badge-type-s">Supplier</span>
+                        {% else %}
+                          <span class="badge-type-c">Contractor</span>
+                        {% endif %}
+                      </td>
+                      <td>{{ row.contact }}</td>
+                      <td>{{ row.email }}</td>
+                      <td>
+                        {% if row.status == 'Active' %}
+                          <span class="badge-active">Active</span>
+                        {% else %}
+                          <span class="badge-inactive">Inactive</span>
+                        {% endif %}
+                      </td>
+                      <td>
+                        <div class="action-btns">
+                          <button type="button" class="btn-sm"
+                            data-id="{{ row.id }}"
+                            data-name="{{ row.name|e }}"
+                            data-type="{{ row.type }}"
+                            data-contact="{{ row.contact|e }}"
+                            data-email="{{ row.email|e }}"
+                            data-status="{{ row.status }}"
+                            data-notes="{{ (row.notes or '')|e }}"
+                            onclick="openPartnerModal(this)">Edit</button>
+                          <button type="button" class="btn-sm danger" onclick="deletePartner({{ row.id }})">Delete</button>
+                        </div>
+                      </td>
+                    </tr>
+                  {% else %}
+                    <tr>
+                      <td colspan="6" style="text-align:center; color:#64748b; padding:24px;">
+                        No contractors or suppliers found.
+                      </td>
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+  <div class="modal-backdrop-erp" id="partnerModal">
+    <div class="modal-card-erp">
+      <h3 id="partnerModalTitle" style="margin-top:0;">Add Partner</h3>
+      <form id="partnerForm" onsubmit="submitPartnerForm(event)">
+        <input type="hidden" id="partnerId" />
+        <div class="form-group">
+          <label for="partnerName">Name</label>
+          <input type="text" id="partnerName" required />
+        </div>
+        <div class="form-group">
+          <label for="partnerType">Type</label>
+          <select id="partnerType">
+            <option value="Contractor">Contractor</option>
+            <option value="Supplier">Supplier</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="partnerContact">Contact</label>
+          <input type="text" id="partnerContact" required />
+        </div>
+        <div class="form-group">
+          <label for="partnerEmail">Email</label>
+          <input type="email" id="partnerEmail" required />
+        </div>
+        <div class="form-group">
+          <label for="partnerStatus">Status</label>
+          <select id="partnerStatus">
+            <option value="Active">Active</option>
+            <option value="Inactive">Inactive</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="partnerNotes">Notes</label>
+          <textarea id="partnerNotes" rows="2"></textarea>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn-sm" onclick="closePartnerModal()">Cancel</button>
+          <button type="submit" class="btn-primary-erp">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const el = document.getElementById("topbarDate");
+      if (!el) return;
+      el.textContent = new Date().toLocaleDateString("en-US", {
+        month: "short", day: "2-digit", year: "numeric"
+      });
+    })();
+
+    document.getElementById("quickSearch")?.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") {
+        const q = document.getElementById("filterQ");
+        if (q) { q.value = this.value; q.form.submit(); }
+      }
+    });
+
+    function openPartnerModal(btn = null) {
+      const modal = document.getElementById("partnerModal");
+      document.getElementById("partnerId").value = btn ? btn.dataset.id : "";
+      document.getElementById("partnerName").value = btn ? btn.dataset.name : "";
+      document.getElementById("partnerType").value = btn ? btn.dataset.type : "Contractor";
+      document.getElementById("partnerContact").value = btn ? btn.dataset.contact : "";
+      document.getElementById("partnerEmail").value = btn ? btn.dataset.email : "";
+      document.getElementById("partnerStatus").value = btn ? btn.dataset.status : "Active";
+      document.getElementById("partnerNotes").value = btn ? btn.dataset.notes : "";
+      document.getElementById("partnerModalTitle").textContent = btn ? "Edit Partner" : "Add Partner";
+      modal.classList.add("open");
+    }
+
+    function closePartnerModal() {
+      document.getElementById("partnerModal").classList.remove("open");
+    }
+
+    async function submitPartnerForm(e) {
+      e.preventDefault();
+      const payload = {
+        id: document.getElementById("partnerId").value || null,
+        name: document.getElementById("partnerName").value.trim(),
+        type: document.getElementById("partnerType").value,
+        contact: document.getElementById("partnerContact").value.trim(),
+        email: document.getElementById("partnerEmail").value.trim(),
+        status: document.getElementById("partnerStatus").value,
+        notes: document.getElementById("partnerNotes").value.trim()
+      };
+      const res = await fetch("{{ url_for('admin.save_contractor_supplier_api') }}", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        alert(data.error || "Could not save partner.");
+        return;
+      }
+      window.location.reload();
+    }
+
+    async function deletePartner(id) {
+      if (!confirm("Delete this partner record?")) return;
+      const res = await fetch(`/admin/api/contractors-suppliers/${id}`, { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        alert(data.error || "Could not delete partner.");
+        return;
+      }
+      window.location.reload();
+    }
+  </script>
+</body>
+</html>

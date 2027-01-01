@@ -1,0 +1,96 @@
+# Integrated ERP for Engineering & Construction
+
+A Flask + MySQL foundation for Project 1: an ERP for a contractor executing civil, mechanical and electrical works. The current repository contains the supplied semi-developed web application plus a clean setup baseline. It is **not yet a complete ERP**; see the traceability matrix for implemented, partial and missing requirements.
+
+## Project context
+
+- [Project 1 reference requirements](docs/PROJECT_1_REFERENCE.md)
+- [Architecture and data-model context](docs/PROJECT_CONTEXT.md)
+- [Requirements traceability / current status](docs/REQUIREMENTS_TRACEABILITY.md)
+- [Database schema and setup](docs/DATABASE.md)
+- [Security review and deployment gates](docs/SECURITY_REVIEW.md)
+- [Development roadmap](docs/ROADMAP.md)
+
+## Stack
+
+- Python 3.12+ (source syntax is compatible with the supported standard library features)
+- Flask 3.x and Jinja templates
+- MySQL 8.0+
+- `mysql-connector-python`, `python-dotenv`, Gunicorn
+
+## Fastest local setup with Docker Compose
+
+1. Copy the sample environment file and generate a new application secret:
+
+   ```bash
+   cp .env.example .env
+   python -c "import secrets; print(secrets.token_hex(32))"
+   ```
+
+2. Put the generated value into `FLASK_SECRET_KEY` in `.env`. Replace all sample database passwords with strong, unique values. Keep `.env` private; it is ignored by Git.
+
+3. Build and start the MySQL and web services:
+
+   ```bash
+   docker compose up --build -d
+   ```
+
+   The MySQL container imports `database/schema.sql` automatically when its data volume is first created. It does not re-import the schema into an existing volume.
+
+4. Seed RBAC and create the first System Administrator interactively:
+
+   ```bash
+   docker compose exec web python -m scripts.bootstrap_admin
+   ```
+
+   The script creates no shared/default password. Enter a unique administrator password of at least 12 characters when prompted.
+
+5. Open [http://localhost:8000](http://localhost:8000).
+
+To stop the stack, run `docker compose down`. To also delete the local database volume, use `docker compose down -v` only when you intentionally want to destroy that database.
+
+## Local Python setup (without Docker)
+
+1. Install MySQL 8, create an empty `integrated_erp` database and import the schema as described in [Database setup](docs/DATABASE.md).
+2. Create and activate a virtual environment, then install dependencies:
+
+   ```bash
+   python -m venv .venv
+   # Windows PowerShell: .venv\\Scripts\\Activate.ps1
+   # macOS/Linux: source .venv/bin/activate
+   pip install -r requirements-dev.txt
+   ```
+
+3. Copy `.env.example` to `.env`, set `FLASK_SECRET_KEY` and the `DB_*` connection values, and keep `SESSION_COOKIE_SECURE=false` only for local HTTP development.
+4. Initialize roles and the first administrator:
+
+   ```bash
+   python -m scripts.bootstrap_admin
+   ```
+
+5. Run the app:
+
+   ```bash
+   python app.py
+   ```
+
+   For local interactive debugging only, set `FLASK_DEBUG=true` in `.env`.
+
+## Tests and checks
+
+```bash
+python -m compileall -q app.py db.py routes utils scripts tests
+pytest -q
+```
+
+GitHub Actions runs these checks on pushes and pull requests. Full application tests require the dependencies and a disposable MySQL 8 database; do not use production data for development or test fixtures.
+
+## Deployment
+
+The Docker image runs Gunicorn through `wsgi.py`. In production, set `APP_ENV=production`, use a strong `FLASK_SECRET_KEY`, HTTPS, `SESSION_COOKIE_SECURE=true`, unique DB credentials and a restricted application database user. Never enable Flask debug mode in production.
+
+## Important status warning
+
+**Do not deploy with operational users yet.** Project scoping is applied to the operations dashboard, but other operations pages and mutation APIs still need record-level authorization checks. See [Security review](docs/SECURITY_REVIEW.md) for the release blocker.
+
+The initial code already contains administration and operational screens, but the core differentiators in the reference - hierarchical weighted WBS/progress, Primavera P6 exchange, Power BI integration, end-to-end procurement, certified billing/profitability and real Excel/CSV/PDF data transfer - still need implementation. The [traceability matrix](docs/REQUIREMENTS_TRACEABILITY.md) is the handoff point for development.

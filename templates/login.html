@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sign In | {{ company.company_name }}</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+        }
+
+        body {
+            min-height: 100vh;
+            background: #0f172a;
+            color: #f1f5f9;
+        }
+
+        .page-shell {
+            display: flex;
+            min-height: 100vh;
+            width: 100%;
+        }
+
+        .left-pane {
+            flex: 1.05;
+            background: linear-gradient(145deg, #1e293b 0%, #172554 60%, #1e1b4b 100%);
+            padding: 48px 52px;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            border-right: 1px solid rgba(255, 255, 255, 0.08);
+        }
+
+        .brand-row {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .brand-pill {
+            width: 44px;
+            height: 44px;
+            border-radius: 12px;
+            background: linear-gradient(135deg, #4f46e5, #06b6d4);
+            color: #ffffff;
+            font-weight: 800;
+            font-size: 14px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            letter-spacing: 0.7px;
+            box-shadow: 0 10px 24px rgba(79, 70, 229, 0.35);
+        }
+
+        .brand-name {
+            font-size: 20px;
+            font-weight: 700;
+            color: #ffffff;
+        }
+
+        .left-main {
+            max-width: 440px;
+        }
+
+        .pill-tag {
+            display: inline-block;
+            padding: 5px 12px;
+            border-radius: 999px;
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            color: #e0e7ff;
+            font-size: 12px;
+            font-weight: 600;
+            margin-bottom: 16px;
+        }
+
+        .left-main h1 {
+            font-size: 36px;
+            line-height: 1.2;
+            font-weight: 700;
+            color: #ffffff;
+            margin-bottom: 14px;
+        }
+
+        .left-main p {
+            font-size: 15px;
+            line-height: 1.65;
+            color: #cbd5e1;
+        }
+
+        .left-foot {
+            font-size: 13px;
+            color: #94a3b8;
+        }
+
+        .right-pane {
+            flex: 0.95;
+            background: #f8fafc;
+            color: #0f172a;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 36px 24px;
+        }
+
+        .auth-card {
+            width: 100%;
+            max-width: 410px;
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-radius: 20px;
+            padding: 36px 32px;
+            box-shadow: 0 20px 45px -15px rgba(15, 23, 42, 0.14);
+        }
+
+        .auth-card h2 {
+            font-size: 25px;
+            font-weight: 700;
+            color: #0f172a;
+            margin-bottom: 6px;
+        }
+
+        .auth-card .sub {
+            font-size: 14px;
+            color: #64748b;
+            margin-bottom: 22px;
+        }
+
+        .alert-error {
+            background: #fef2f2;
+            border: 1px solid #fecaca;
+            color: #b91c1c;
+            padding: 10px 14px;
+            border-radius: 10px;
+            font-size: 13px;
+            margin-bottom: 18px;
+        }
+
+        .group {
+            margin-bottom: 16px;
+        }
+
+        .group label {
+            display: block;
+            font-size: 13px;
+            font-weight: 600;
+            color: #334155;
+            margin-bottom: 6px;
+        }
+
+        .pw-box {
+            position: relative;
+        }
+
+        .group input[type="email"],
+        .group input[type="password"],
+        .group input[type="text"] {
+            width: 100%;
+            padding: 11px 14px;
+            border-radius: 10px;
+            border: 1px solid #cbd5e1;
+            background: #ffffff;
+            color: #0f172a;
+            font-size: 14px;
+            outline: none;
+            transition: border-color 0.2s ease, box-shadow 0.2s ease;
+        }
+
+        .group input:focus {
+            border-color: #4f46e5;
+            box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.14);
+        }
+
+        .pw-toggle {
+            position: absolute;
+            right: 12px;
+            top: 50%;
+            transform: translateY(-50%);
+            background: none;
+            border: none;
+            color: #64748b;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .pw-toggle:hover {
+            color: #4f46e5;
+        }
+
+        .row-between {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 20px;
+            font-size: 13px;
+        }
+
+        .check-wrap {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            color: #475569;
+            cursor: pointer;
+            user-select: none;
+        }
+
+        .check-wrap input {
+            accent-color: #4f46e5;
+            width: 15px;
+            height: 15px;
+            cursor: pointer;
+        }
+
+        .link-accent {
+            color: #4f46e5;
+            text-decoration: none;
+            font-weight: 600;
+        }
+
+        .link-accent:hover {
+            text-decoration: underline;
+        }
+
+        .submit-btn {
+            width: 100%;
+            padding: 12px;
+            border: none;
+            border-radius: 10px;
+            background: linear-gradient(135deg, #4f46e5, #2563eb);
+            color: #ffffff;
+            font-size: 15px;
+            font-weight: 600;
+            cursor: pointer;
+            box-shadow: 0 10px 20px -6px rgba(79, 70, 229, 0.45);
+            transition: transform 0.15s ease;
+        }
+
+        .submit-btn:hover {
+            transform: translateY(-1px);
+        }
+
+        .modal-overlay {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(15, 23, 42, 0.55);
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+            z-index: 50;
+        }
+
+        .modal-overlay.active {
+            display: flex;
+        }
+
+        .modal-panel {
+            width: 100%;
+            max-width: 410px;
+            background: #ffffff;
+            color: #0f172a;
+            border-radius: 18px;
+            padding: 26px 24px;
+            box-shadow: 0 24px 48px rgba(15, 23, 42, 0.25);
+        }
+
+        .modal-panel h3 {
+            font-size: 19px;
+            margin-bottom: 8px;
+        }
+
+        .modal-panel p {
+            font-size: 13.5px;
+            color: #64748b;
+            line-height: 1.5;
+            margin-bottom: 16px;
+        }
+
+        .mode-switch-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin-bottom: 14px;
+            font-size: 12.5px;
+        }
+
+        .modal-btns {
+            display: flex;
+            justify-content: flex-end;
+            gap: 10px;
+            margin-top: 14px;
+        }
+
+        .btn-sec {
+            padding: 9px 14px;
+            border-radius: 8px;
+            border: 1px solid #cbd5e1;
+            background: #ffffff;
+            color: #334155;
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .btn-pri {
+            padding: 9px 16px;
+            border-radius: 8px;
+            border: none;
+            background: #4f46e5;
+            color: #ffffff;
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .modal-msg {
+            margin-top: 12px;
+            font-size: 12.5px;
+            color: #047857;
+            font-weight: 500;
+            display: none;
+        }
+
+        @media (max-width: 860px) {
+            .left-pane {
+                display: none;
+            }
+            .right-pane {
+                flex: 1;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="page-shell">
+        <div class="left-pane">
+            <div class="brand-row">
+                <div class="brand-pill">{{ company.short_code }}</div>
+                <span class="brand-name">{{ company.company_name }}</span>
+            </div>
+
+            <div class="left-main">
+                <span class="pill-tag">Internal ERP</span>
+                <h1>{{ company.company_name }}</h1>
+                <p>{{ company.tagline }}</p>
+            </div>
+
+            <div class="left-foot">
+                Authorized Workspace Access
+            </div>
+        </div>
+
+        <div class="right-pane">
+            <div class="auth-card">
+                <h2>Welcome back</h2>
+                <p class="sub">Sign in to continue to {{ company.company_name }}</p>
+
+                {% with messages = get_flashed_messages() %}
+                    {% if messages %}
+                        {% for message in messages %}
+                            <div class="alert-error">{{ message }}</div>
+                        {% endfor %}
+                    {% endif %}
+                {% endwith %}
+
+                <form method="POST" action="{{ url_for('auth.login') }}">
+                    <div class="group">
+                        <label for="email">Email Address</label>
+                        <input type="email" id="email" name="email" placeholder="name@company.com" required autofocus>
+                    </div>
+
+                    <div class="group">
+                        <label for="password">Password</label>
+                        <div class="pw-box">
+                            <input type="password" id="password" name="password" placeholder="Enter your password" required>
+                            <button type="button" class="pw-toggle" onclick="togglePassword()">Show</button>
+                        </div>
+                    </div>
+
+                    <div class="row-between">
+                        <label class="check-wrap">
+                            <input type="checkbox" name="remember_me" id="remember_me">
+                            <span>Remember me</span>
+                        </label>
+                        <a href="#" class="link-accent" onclick="openForgotModal(event)">Forgot password?</a>
+                    </div>
+
+                    <button type="submit" class="submit-btn">Sign In</button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <div id="forgotModal" class="modal-overlay" onclick="closeOnBackdrop(event)">
+        <div class="modal-panel">
+            <h3>Request Password Reset</h3>
+            <p>Submit a request for administrator review. An administrator can issue a one-time password setup link after reviewing your request.</p>
+
+            <div class="group" style="margin-bottom: 12px;">
+                <label for="resetEmail">Email Address</label>
+                <input type="email" id="resetEmail" placeholder="name@company.com" required>
+            </div>
+            <div class="group" style="margin-bottom: 12px;">
+                <label for="resetReason">Reason (Optional)</label>
+                <input type="text" id="resetReason" maxlength="255" placeholder="Forgot password">
+            </div>
+            <div id="resetConfirmation" class="modal-msg"></div>
+            <div class="modal-btns">
+                <button type="button" class="btn-sec" onclick="closeForgotModal()">Close</button>
+                <button type="button" id="requestAdminBtn" class="btn-pri" onclick="requestAdminReset()">Submit Request</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        function togglePassword() {
+            const input = document.getElementById("password");
+            const btn = document.querySelector(".pw-toggle");
+            if (input.type === "password") {
+                input.type = "text";
+                btn.textContent = "Hide";
+            } else {
+                input.type = "password";
+                btn.textContent = "Show";
+            }
+        }
+
+        function openForgotModal(event) {
+            event.preventDefault();
+            const loginEmail = document.getElementById("email").value.trim();
+            document.getElementById("resetEmail").value = loginEmail;
+            document.getElementById("resetReason").value = "";
+            const msg = document.getElementById("resetConfirmation");
+            msg.style.display = "none";
+            msg.textContent = "";
+            document.getElementById("forgotModal").classList.add("active");
+        }
+
+        function closeForgotModal() {
+            document.getElementById("forgotModal").classList.remove("active");
+        }
+
+        function closeOnBackdrop(event) {
+            if (event.target.id === "forgotModal") closeForgotModal();
+        }
+
+        async function requestAdminReset() {
+            const email = document.getElementById("resetEmail").value.trim();
+            const reason = document.getElementById("resetReason").value.trim() || "Forgot password";
+            const msg = document.getElementById("resetConfirmation");
+            const btn = document.getElementById("requestAdminBtn");
+            msg.style.display = "block";
+            msg.style.color = "#b91c1c";
+
+            if (!email) {
+                msg.textContent = "Please enter your email address first.";
+                document.getElementById("resetEmail").focus();
+                return;
+            }
+
+            btn.disabled = true;
+            try {
+                const res = await fetch("/password-reset-requests", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ email, reason })
+                });
+                const data = await res.json();
+                if (res.ok && data.ok) {
+                    msg.style.color = "#047857";
+                    msg.textContent = data.message;
+                } else {
+                    msg.textContent = data.message || "Could not submit the request.";
+                }
+            } catch (_) {
+                msg.textContent = "Network error while submitting the request.";
+            } finally {
+                btn.disabled = false;
+            }
+        }
+    </script>
+</body>
+</html>

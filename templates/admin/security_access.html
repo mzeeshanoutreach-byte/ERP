@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Security &amp; Access Monitoring | {{ company.company_name if company and company.company_name else 'Integrated ERP' }}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0;
+      font-family: 'Poppins', sans-serif !important;
+      font-size: 13px; background: #f4f7f9; color: #0f172a;
+    }
+    .erp-shell { display: flex; min-height: 100vh; width: 100%; }
+
+    /* Sidebar */
+    .sidebar {
+      width: 256px; min-width: 256px; flex-shrink: 0;
+      background: #0b2239; color: #dbe6f0;
+      display: flex; flex-direction: column;
+      justify-content: flex-start !important;
+      padding: 14px 12px !important; gap: 4px;
+    }
+    .sidebar > div:first-child { display: flex; flex-direction: column; }
+    .sidebar .brand {
+      display: flex; align-items: center; gap: 10px;
+      padding: 2px 6px 12px; border-bottom: 1px solid rgba(255,255,255,0.08); margin-bottom: 6px;
+    }
+    .sidebar .brand-badge {
+      background: #0f766e; color: #fff; font-weight: 700;
+      font-size: 12px; padding: 6px 9px; border-radius: 7px; letter-spacing: 0.4px;
+    }
+    .sidebar .brand strong { display: block; font-size: 14px; color: #fff; font-weight: 600; line-height: 1.2; }
+    .sidebar .brand small { display: block; font-size: 10.5px; color: #9fb3c8; line-height: 1.25; }
+    .sidebar .nav-group {
+      font-size: 10px; font-weight: 600; letter-spacing: 0.08em;
+      text-transform: uppercase; color: #7f97ad; padding: 10px 10px 4px !important; margin: 0 !important;
+    }
+    .sidebar .nav-list { list-style: none !important; margin: 0 !important; padding: 0 !important; }
+    .sidebar .nav-list li { list-style: none !important; margin: 1px 0 !important; }
+    .sidebar .nav-link {
+      display: flex; align-items: center; gap: 10px; padding: 7px 11px !important;
+      border-radius: 8px; color: #cbd5e1; text-decoration: none;
+      font-size: 12.5px !important; font-weight: 500; line-height: 1.25 !important;
+    }
+    .sidebar .nav-link:hover { background: rgba(255,255,255,0.08); color: #fff; }
+    .sidebar .nav-link.active { background: #0f6b63; color: #fff; font-weight: 600; }
+    .sidebar svg, .sidebar .nav-ico, svg.nav-ico {
+      width: 17px !important; height: 17px !important; min-width: 17px !important; max-width: 17px !important;
+      flex-shrink: 0 !important; fill: none; stroke: currentColor; stroke-width: 1.8;
+    }
+    .sidebar-foot {
+      margin-top: auto; border-top: 1px solid rgba(255,255,255,0.08);
+      padding: 10px 10px 2px; font-size: 11.5px; color: #9fb3c8;
+    }
+
+    /* Main + Topbar */
+    .erp-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+    .topbar {
+      height: 64px; background: #ffffff; border-bottom: 1px solid #e2e8f0;
+      padding: 0 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    }
+    .topbar-left { display: flex; align-items: center; gap: 12px; flex: 1; }
+    .topbar-search {
+      width: 100%; max-width: 340px; padding: 9px 14px;
+      border: 1px solid #cbd5e1; border-radius: 10px;
+      font-size: 13px; font-family: 'Poppins', sans-serif; background: #ffffff;
+    }
+    .topbar-right { display: flex; align-items: center; gap: 12px; font-size: 12px; }
+    .pill-online {
+      background: #dcfce7; color: #0f766e; font-weight: 600;
+      padding: 6px 12px; border-radius: 999px; white-space: nowrap;
+    }
+    .bell-btn {
+      position: relative; width: 34px; height: 34px; border-radius: 999px;
+      border: 1px solid #e2e8f0; background: #f8fafc; color: #0f172a;
+      display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+    }
+    .bell-dot {
+      position: absolute; top: 5px; right: 6px; width: 7px; height: 7px;
+      border-radius: 999px; background: #ef4444;
+    }
+    .admin-chip {
+      display: flex; align-items: center; gap: 8px; background: #f8fafc;
+      border: 1px solid #e2e8f0; padding: 4px 10px 4px 5px; border-radius: 999px;
+      font-weight: 600; color: #0f172a; white-space: nowrap;
+    }
+    .admin-avatar {
+      width: 28px; height: 28px; border-radius: 999px; background: #0b2239;
+      color: #fff; font-size: 11px; display: flex; align-items: center; justify-content: center;
+    }
+
+    .page-body { padding: 20px 24px 28px; }
+
+    /* Hero Banner */
+    .page-banner {
+      display: flex; justify-content: space-between; align-items: center; gap: 16px;
+      background: linear-gradient(90deg, #032629 0%, #0a7a6c 100%);
+      border: 1px solid #0f766e; border-radius: 14px;
+      box-shadow: 0 8px 20px rgba(3, 38, 41, 0.14);
+      color: #fff; padding: 20px 24px; margin-bottom: 18px;
+    }
+    .page-banner h1 { font-size: 23px; font-weight: 700; line-height: 1.2; margin: 0; }
+    .page-banner p { font-size: 13px; font-weight: 400; line-height: 1.4; margin: 4px 0 0; color: rgba(255,255,255,0.92); }
+    .banner-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .pill-db {
+      padding: 7px 12px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.28); color: #fff;
+      white-space: nowrap;
+    }
+
+    /* KPI Cards */
+    .kpi-grid {
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-bottom: 18px;
+    }
+    .kpi-card {
+      background: #fff; border-radius: 14px; padding: 18px 20px;
+      border: 1.5px solid #0f766e; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+      display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    }
+    .kpi-left { display: flex; align-items: center; gap: 12px; }
+    .kpi-ico {
+      width: 40px; height: 40px; border-radius: 11px; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .kpi-ico-ses { background: #dcfce7; color: #15803d; }
+    .kpi-ico-fld { background: #fee2e2; color: #b91c1c; }
+    .kpi-ico-alt { background: #fef3c7; color: #b45309; }
+    .kpi-ico-blk { background: #dbeafe; color: #1d4ed8; }
+    .kpi-label { font-size: 12.5px; color: #475569; margin-bottom: 4px; font-weight: 500; }
+    .kpi-value { font-size: 24px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; color: #0f172a; }
+    .kpi-chip {
+      background: #e6f4f1; color: #0f766e; font-size: 11px; font-weight: 700;
+      padding: 4px 8px; border-radius: 8px; white-space: nowrap;
+    }
+
+    /* Content Grid (Shield + Events) */
+    .sec-grid { display: grid; grid-template-columns: 300px 1fr; gap: 16px; }
+    .panel-card {
+      background: #fff; border-radius: 14px; overflow: hidden;
+      border: 1.5px solid #0f766e; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+    }
+    .panel-head {
+      background: linear-gradient(90deg, #032629 0%, #0a7a6c 100%);
+      color: #fff; padding: 14px 20px; display: flex; justify-content: space-between; align-items: center;
+    }
+    .panel-head h2 { font-size: 15.5px; font-weight: 600; margin: 0; }
+    .panel-meta { font-size: 12px; color: rgba(255,255,255,0.9); font-weight: 500; }
+    .panel-body { padding: 18px 20px; }
+
+    .shield-box {
+      display: flex; flex-direction: column; align-items: center; text-align: center; gap: 12px;
+      padding: 18px 8px;
+    }
+    .shield-circle {
+      width: 116px; height: 116px; border-radius: 999px;
+      background: linear-gradient(135deg, #032629 0%, #0f766e 100%);
+      color: #ffffff; display: flex; align-items: center; justify-content: center;
+      box-shadow: 0 12px 24px rgba(15, 118, 110, 0.25);
+      border: 3px solid #99f6e4;
+    }
+
+    .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 16px; }
+    .toolbar input, .toolbar select {
+      height: 38px; padding: 0 12px; border: 1px solid #cbd5e1; border-radius: 8px;
+      font-size: 13px; font-family: 'Poppins', sans-serif; background: #fff;
+    }
+    .toolbar input { flex: 1; min-width: 180px; }
+    .btn-primary-erp, .btn-filter, .btn-reset {
+      height: 38px; display: inline-flex; align-items: center; justify-content: center;
+      white-space: nowrap; background: #0f9d8a; color: #fff; border: none; border-radius: 8px;
+      padding: 0 16px; font-size: 13px; font-weight: 600; cursor: pointer;
+      font-family: 'Poppins', sans-serif; text-decoration: none;
+    }
+    .btn-primary-erp:hover, .btn-filter:hover { background: #0c8575; }
+    .btn-reset { background: #fff; color: #0f172a; border: 1px solid #cbd5e1; padding: 0 14px; }
+
+    .event-list { display: flex; flex-direction: column; gap: 10px; }
+    .event-row {
+      display: flex; justify-content: space-between; align-items: center; gap: 14px;
+      padding: 14px 16px; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff;
+    }
+    .event-left { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
+    .event-ico {
+      width: 38px; height: 38px; border-radius: 10px; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .ev-ico-session { background: #dcfce7; color: #15803d; }
+    .ev-ico-login { background: #fee2e2; color: #b91c1c; }
+    .ev-ico-suspicious { background: #fef3c7; color: #b45309; }
+    .ev-ico-blocked { background: #dbeafe; color: #1d4ed8; }
+    .event-title { font-weight: 600; color: #0f172a; font-variant-numeric: tabular-nums; }
+    .event-sub { font-size: 12px; color: #64748b; margin-top: 2px; }
+    .event-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+    .event-time { font-size: 12px; color: #475569; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+    .badge-st { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 600; }
+    .st-open { background: #fee2e2; color: #b91c1c; }
+    .st-monitoring { background: #fef3c7; color: #b45309; }
+    .st-blocked { background: #0b2239; color: #fff; }
+    .st-resolved { background: #dcfce7; color: #166534; }
+
+    .btn-sm {
+      border: 1px solid #cbd5e1; background: #fff; border-radius: 6px;
+      padding: 5px 10px; font-size: 12px; font-weight: 500;
+      font-family: 'Poppins', sans-serif; cursor: pointer;
+    }
+    .btn-sm.warn { border-color: #fde68a; color: #92400e; background: #fffbeb; }
+    .btn-sm.danger { border-color: #fecaca; color: #b91c1c; background: #fef2f2; }
+    .flash-box {
+      padding: 12px 16px; border-radius: 8px; margin-bottom: 14px;
+      background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; font-size: 13px;
+    }
+
+    @media (max-width: 1100px) {
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .sec-grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 900px) {
+      .erp-shell { flex-direction: column; }
+      .sidebar { width: 100%; min-width: 0; }
+      .kpi-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="erp-shell">
+    {% set active_nav = 'security_access' %}
+    {% include 'partials/_sidebar.html' %}
+
+    <div class="erp-main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="btn-sm" onclick="document.getElementById('sidebar')?.classList.toggle('open')">&#9776;</button>
+          <input type="text" class="topbar-search" id="quickSearch" value="{{ filters.q }}" placeholder="Search anything..." />
+        </div>
+        <div class="topbar-right">
+          <span class="pill-online">System Online</span>
+          <span id="topbarDateTime" style="color:#475569; font-weight:500; white-space:nowrap;"></span>
+          <button type="button" class="bell-btn" title="Notifications" aria-label="Notifications">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
+              <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+            </svg>
+            <span class="bell-dot"></span>
+          </button>
+          <div class="admin-chip">
+            <span class="admin-avatar">ER</span>
+            <span>ERP Admin</span>
+          </div>
+        </div>
+      </header>
+
+      <main class="page-body">
+        <div class="page-banner">
+          <div>
+            <h1>Security &amp; Access Monitoring</h1>
+            <p>Monitor system security, sessions, failed logins, and blocked IPs.</p>
+          </div>
+          <div class="banner-actions">
+            <span class="pill-db">{{ 'DB Connected' if db_connected else 'DB Unavailable' }}</span>
+            <button type="button" class="btn-primary-erp" onclick="openEventModal()">+ Log Event</button>
+          </div>
+        </div>
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+          {% if messages %}
+            {% for category, message in messages %}
+              <div class="flash-box">{{ message }}</div>
+            {% endfor %}
+          {% endif %}
+        {% endwith %}
+
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-left">
+              <div class="kpi-ico kpi-ico-ses">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/>
+                </svg>
+              </div>
+              <div>
+                <div class="kpi-label">Active Sessions</div>
+                <div class="kpi-value">{{ stats.active_sessions }}</div>
+              </div>
+            </div>
+            <span class="kpi-chip">SES</span>
+          </div>
+
+          <div class="kpi-card">
+            <div class="kpi-left">
+              <div class="kpi-ico kpi-ico-fld">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/>
+                </svg>
+              </div>
+              <div>
+                <div class="kpi-label">Failed Logins</div>
+                <div class="kpi-value">{{ stats.failed_logins }}</div>
+              </div>
+            </div>
+            <span class="kpi-chip">FLD</span>
+          </div>
+
+          <div class="kpi-card">
+            <div class="kpi-left">
+              <div class="kpi-ico kpi-ico-alt">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
+                </svg>
+              </div>
+              <div>
+                <div class="kpi-label">Suspicious Activity</div>
+                <div class="kpi-value">{{ stats.suspicious_activity }}</div>
+              </div>
+            </div>
+            <span class="kpi-chip">ALT</span>
+          </div>
+
+          <div class="kpi-card">
+            <div class="kpi-left">
+              <div class="kpi-ico kpi-ico-blk">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/>
+                </svg>
+              </div>
+              <div>
+                <div class="kpi-label">Blocked IPs</div>
+                <div class="kpi-value">{{ stats.blocked_ips }}</div>
+              </div>
+            </div>
+            <span class="kpi-chip">BLK</span>
+          </div>
+        </div>
+
+        <div class="sec-grid">
+          <div class="panel-card">
+            <div class="panel-head">
+              <h2>Perimeter Shield</h2>
+              <span class="panel-meta">RBAC</span>
+            </div>
+            <div class="panel-body">
+              <div class="shield-box">
+                <div class="shield-circle">
+                  <svg width="58" height="58" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                    <rect x="9" y="10" width="6" height="5" rx="1"/>
+                  </svg>
+                </div>
+                <strong style="font-size:15px;">Access Guard Active</strong>
+                <span style="color:#64748b; font-size:12px;">
+                  Real-time monitoring for login anomalies, session locks, and IP blocks.
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel-card">
+            <div class="panel-head">
+              <h2>Recent Security Events</h2>
+              <span class="panel-meta">{{ events_data|length }} event(s)</span>
+            </div>
+            <div class="panel-body">
+              <form method="GET" action="{{ url_for('admin.security_access') }}" class="toolbar">
+                <input type="text" name="q" id="filterQ" value="{{ filters.q }}" placeholder="Search IP, user, or event..." />
+                <select name="event_type" onchange="this.form.submit()">
+                  <option value="">All Event Types</option>
+                  {% for et in ['Active Session', 'Failed Login', 'Suspicious Activity', 'Blocked IP'] %}
+                    <option value="{{ et }}" {% if filters.event_type == et %}selected{% endif %}>{{ et }}</option>
+                  {% endfor %}
+                </select>
+                <select name="status" onchange="this.form.submit()">
+                  <option value="">All Status</option>
+                  {% for st in ['Open', 'Monitoring', 'Blocked', 'Resolved'] %}
+                    <option value="{{ st }}" {% if filters.status == st %}selected{% endif %}>{{ st }}</option>
+                  {% endfor %}
+                </select>
+                <button type="submit" class="btn-filter">Filter</button>
+                <a href="{{ url_for('admin.security_access') }}" class="btn-reset">Reset</a>
+              </form>
+
+              <div class="event-list">
+                {% for row in events_data %}
+                  {% set etype = row.event_type or 'Failed Login' %}
+                  <div class="event-row">
+                    <div class="event-left">
+                      {% if etype == 'Active Session' %}
+                        <div class="event-ico ev-ico-session">
+                          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/>
+                          </svg>
+                        </div>
+                      {% elif etype == 'Blocked IP' %}
+                        <div class="event-ico ev-ico-blocked">
+                          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/>
+                          </svg>
+                        </div>
+                      {% elif etype == 'Suspicious Activity' %}
+                        <div class="event-ico ev-ico-suspicious">
+                          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
+                          </svg>
+                        </div>
+                      {% else %}
+                        <div class="event-ico ev-ico-login">
+                          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                          </svg>
+                        </div>
+                      {% endif %}
+                      <div>
+                        <div class="event-title">{{ row.description }}</div>
+                        <div class="event-sub">
+                          <strong>{{ row.event_code }}</strong> · {{ etype }} · User: {{ row.username }} · IP: {{ row.ip_address }}
+                        </div>
+                      </div>
+                    </div>
+                    <div class="event-right">
+                      <span class="event-time">{{ row.event_time }}</span>
+                      {% if row.status == 'Blocked' %}
+                        <span class="badge-st st-blocked">Blocked</span>
+                      {% elif row.status == 'Resolved' %}
+                        <span class="badge-st st-resolved">Resolved</span>
+                      {% elif row.status == 'Monitoring' %}
+                        <span class="badge-st st-monitoring">Monitoring</span>
+                      {% else %}
+                        <span class="badge-st st-open">Open</span>
+                      {% endif %}
+                      {% if row.status != 'Blocked' %}
+                        <button type="button" class="btn-sm warn" onclick="blockSecurityIp({{ row.id }})">Block IP</button>
+                      {% endif %}
+                      <button type="button" class="btn-sm"
+                        data-id="{{ row.id }}"
+                        data-code="{{ row.event_code|e }}"
+                        data-type="{{ etype }}"
+                        data-user="{{ row.username|e }}"
+                        data-ip="{{ row.ip_address|e }}"
+                        data-desc="{{ row.description|e }}"
+                        data-sev="{{ row.severity }}"
+                        data-status="{{ row.status }}"
+                        data-time="{{ row.event_time }}"
+                        onclick="openEventModal(this)">Edit</button>
+                      <button type="button" class="btn-sm danger" onclick="deleteSecurityEvent({{ row.id }})">Delete</button>
+                    </div>
+                  </div>
+                {% else %}
+                  <div style="text-align:center; color:#64748b; padding:24px;">
+                    No security monitoring events found.
+                  </div>
+                {% endfor %}
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+  <style>
+    .modal-backdrop-erp {
+      position: fixed; inset: 0; background: rgba(15, 23, 42, 0.55);
+      display: none; align-items: center; justify-content: center; z-index: 9999;
+    }
+    .modal-backdrop-erp.open { display: flex; }
+    .modal-card-erp { width: 100%; max-width: 520px; background: #fff; border-radius: 12px; padding: 22px; }
+    .form-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .form-group { margin-bottom: 12px; }
+    .form-group label { display: block; font-size: 12.5px; font-weight: 600; margin-bottom: 4px; }
+    .form-group input, .form-group select {
+      width: 100%; padding: 9px 12px; border: 1px solid #cbd5e1;
+      border-radius: 8px; font-family: 'Poppins', sans-serif; font-size: 13px;
+    }
+  </style>
+
+  <div class="modal-backdrop-erp" id="eventModal">
+    <div class="modal-card-erp">
+      <h3 id="eventModalTitle" style="margin-top:0;">Log Security Event</h3>
+      <form id="eventForm" onsubmit="submitEventForm(event)">
+        <input type="hidden" id="evId" />
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="evCode">Event Code</label>
+            <input type="text" id="evCode" placeholder="SEC-EV-04" required />
+          </div>
+          <div class="form-group">
+            <label for="evType">Event Type</label>
+            <select id="evType">
+              <option value="Failed Login">Failed Login</option>
+              <option value="Active Session">Active Session</option>
+              <option value="Suspicious Activity">Suspicious Activity</option>
+              <option value="Blocked IP">Blocked IP</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="evUser">Username</label>
+            <input type="text" id="evUser" value="admin" required />
+          </div>
+          <div class="form-group">
+            <label for="evIp">IP Address</label>
+            <input type="text" id="evIp" placeholder="103.12.45.99" required />
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="evDesc">Description</label>
+          <input type="text" id="evDesc" required />
+        </div>
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="evSev">Severity</label>
+            <select id="evSev">
+              <option value="Low">Low</option>
+              <option value="Medium">Medium</option>
+              <option value="High">High</option>
+              <option value="Critical">Critical</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="evStatus">Status</label>
+            <select id="evStatus">
+              <option value="Open">Open</option>
+              <option value="Monitoring">Monitoring</option>
+              <option value="Blocked">Blocked</option>
+              <option value="Resolved">Resolved</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="evTime">Event Date &amp; Time</label>
+          <input type="datetime-local" id="evTime" />
+        </div>
+        <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:14px;">
+          <button type="button" class="btn-sm" onclick="closeEventModal()">Cancel</button>
+          <button type="submit" class="btn-primary-erp">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const el = document.getElementById("topbarDateTime");
+      if (!el) return;
+      const updateClock = () => {
+        const now = new Date();
+        const d = now.toLocaleDateString("en-US", { month: "short", day: "2-digit", year: "numeric" });
+        const t = now.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
+        el.textContent = `${d} | ${t}`;
+      };
+      updateClock();
+      setInterval(updateClock, 30000);
+    })();
+
+    document.getElementById("quickSearch")?.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") {
+        const q = document.getElementById("filterQ");
+        if (q) { q.value = this.value.trim(); q.form.submit(); }
+      }
+    });
+
+    function openEventModal(btn = null) {
+      document.getElementById("evId").value = btn ? btn.dataset.id : "";
+      document.getElementById("evCode").value = btn ? btn.dataset.code : "";
+      document.getElementById("evType").value = btn ? btn.dataset.type : "Failed Login";
+      document.getElementById("evUser").value = btn ? btn.dataset.user : "admin";
+      document.getElementById("evIp").value = btn ? btn.dataset.ip : "";
+      document.getElementById("evDesc").value = btn ? btn.dataset.desc : "";
+      document.getElementById("evSev").value = btn ? btn.dataset.sev : "Medium";
+      document.getElementById("evStatus").value = btn ? btn.dataset.status : "Open";
+      const rawT = btn ? (btn.dataset.time || "") : "";
+      document.getElementById("evTime").value = rawT ? rawT.replace(" ", "T").slice(0, 16) : "";
+      document.getElementById("eventModalTitle").textContent = btn ? "Edit Security Event" : "Log Security Event";
+      document.getElementById("eventModal").classList.add("open");
+    }
+
+    function closeEventModal() {
+      document.getElementById("eventModal").classList.remove("open");
+    }
+
+    async function submitEventForm(e) {
+      e.preventDefault();
+      const payload = {
+        id: document.getElementById("evId").value || null,
+        event_code: document.getElementById("evCode").value.trim(),
+        event_type: document.getElementById("evType").value,
+        username: document.getElementById("evUser").value.trim(),
+        ip_address: document.getElementById("evIp").value.trim(),
+        description: document.getElementById("evDesc").value.trim(),
+        severity: document.getElementById("evSev").value,
+        status: document.getElementById("evStatus").value,
+        event_time: document.getElementById("evTime").value
+      };
+      const res = await fetch("{{ url_for('admin.save_security_event_api') }}", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        alert(data.error || "Could not save security event.");
+        return;
+      }
+      window.location.reload();
+    }
+
+    async function blockSecurityIp(id) {
+      if (!confirm("Block this IP and mark event as Blocked?")) return;
+      const res = await fetch(`/admin/api/security-access/${id}/block`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        alert(data.error || "Could not block IP.");
+        return;
+      }
+      window.location.reload();
+    }
+
+    async function deleteSecurityEvent(id) {
+      if (!confirm("Delete this security event?")) return;
+      const res = await fetch(`/admin/api/security-access/${id}`, { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        alert(data.error || "Could not delete security event.");
+        return;
+      }
+      window.location.reload();
+    }
+  </script>
+</body>
+</html>

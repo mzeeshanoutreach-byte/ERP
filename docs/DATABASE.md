@@ -1,0 +1,40 @@
+# Database setup and schema notes
+
+## Supported database
+
+The supplied dump identifies MySQL 8.0.46. The schema uses InnoDB, `utf8mb4`, MySQL 8 collations (including `utf8mb4_0900_ai_ci`) and a CHECK constraint. Use MySQL 8.0 or newer; MariaDB or older MySQL versions have not been verified.
+
+## Schema snapshot
+
+`database/schema.sql` defines 35 tables and contains **no INSERT statements or application records**. This is deliberate: the uploaded database dump included user names, email addresses, phone numbers and password hashes. Those records are not safe to publish as part of a public repository. Create the first System Administrator locally with `python -m scripts.bootstrap_admin` after importing the schema.
+
+The schema file is a baseline for a fresh, empty `integrated_erp` database. It is not a migration for an existing installation. Back up an existing database before applying future schema changes.
+
+## Local MySQL setup
+
+```sql
+CREATE DATABASE integrated_erp
+  CHARACTER SET utf8mb4
+  COLLATE utf8mb4_unicode_ci;
+CREATE USER 'erp_app'@'%' IDENTIFIED BY 'use-a-strong-unique-password';
+GRANT ALL PRIVILEGES ON integrated_erp.* TO 'erp_app'@'%';
+FLUSH PRIVILEGES;
+```
+
+Then import the schema using an account with DDL permission:
+
+```bash
+mysql -u root -p integrated_erp < database/schema.sql
+```
+
+Configure `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD` and `DB_NAME` in `.env`. Run `python -m utils.rbac_setup` (also called by the bootstrap script) to seed roles and permissions, then `python -m scripts.bootstrap_admin` to create the first administrator.
+
+## Important model limitations
+
+- There is no normalized `projects` table. `projects_contracts` and `ops_overview_projects` overlap but are not relationally unified.
+- Operational tables generally use `project_code`; `user_project_assignments` uses an integer `project_id` without a foreign key to the operational project table.
+- `ops_schedule_tasks` has a textual `wbs_code`, not a hierarchical WBS relation.
+- Financial and invoice records are not consistently related to a canonical project or each other through foreign keys.
+- The schema does not yet model full RFQ/quotation/PO/goods-receipt/payment states, certification/retention billing, P6 baselines/relationships, or weighted progress phases.
+
+Before new modules depend on these models, introduce versioned migrations that define canonical project IDs and explicit FK relationships. Do not modify the baseline schema casually after other installations have been created.

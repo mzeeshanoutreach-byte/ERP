@@ -1,0 +1,710 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>User &amp; Role Management - {{ company.company_name if company and company.company_name else 'Integrated ERP' }}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    /* === [CSS: TOKENS & RESET] === */
+    :root {
+      --navy: #0b192c;
+      --navy-2: #122640;
+      --teal: #0d9488;
+      --teal-dark: #0f766e;
+      --teal-soft: #ccfbf1;
+      --bg: #f1f5f9;
+      --surface: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --radius: 12px;
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; font-family: "Poppins", "Segoe UI", system-ui, -apple-system, sans-serif; }
+    body { min-height: 100vh; display: flex; background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; }
+
+    /* === [CSS: SIDEBAR] === */
+    .sidebar { width: 268px; flex-shrink: 0; background: linear-gradient(180deg, var(--navy) 0%, var(--navy-2) 100%); color: #e2e8f0; padding: 18px 14px; display: flex; flex-direction: column; justify-content: space-between; transition: width 0.2s ease, padding 0.2s ease; }
+    body.sidebar-collapsed .sidebar { width: 0; padding: 0; overflow: hidden; }
+    .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 16px; border-bottom: 1px solid rgba(255,255,255,0.1); }
+    .brand-badge { width: 38px; height: 38px; border-radius: 10px; background: var(--teal); color: #fff; font-weight: 700; font-size: 13px; display: grid; place-items: center; flex-shrink: 0; }
+    .brand strong { display: block; color: #fff; font-size: 14.5px; font-weight: 700; line-height: 1.2; }
+    .brand small { color: #94a3b8; font-size: 10.5px; }
+    .nav-group { font-size: 10px; font-weight: 600; letter-spacing: 0.8px; text-transform: uppercase; color: #94a3b8; padding: 13px 10px 5px; }
+    .nav-list { list-style: none; display: flex; flex-direction: column; gap: 2px; }
+    .nav-link { display: flex; align-items: center; gap: 10px; padding: 8px 11px; border-radius: 9px; color: #cbd5e1; text-decoration: none; font-size: 12.5px; font-weight: 500; }
+    .nav-ico { width: 16px; height: 16px; flex-shrink: 0; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+    .nav-link.active, .nav-link:hover { background: rgba(13, 148, 136, 0.25); color: #fff; border-left: 3px solid var(--teal); padding-left: 8px; }
+    .sidebar-foot { border-top: 1px solid rgba(255,255,255,0.1); padding-top: 12px; font-size: 12px; color: #94a3b8; }
+
+    /* === [CSS: SHELL & TOPBAR] === */
+    .shell { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+    .topbar { background: var(--surface); border-bottom: 1px solid var(--border); padding: 11px 20px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; position: sticky; top: 0; z-index: 40; }
+    .topbar-left { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 220px; }
+    .icon-btn { border: 1px solid var(--border); background: #f8fafc; color: var(--text); border-radius: 9px; padding: 7px 12px; cursor: pointer; font-size: 12.5px; text-decoration: none; font-weight: 500; }
+    .search-box { flex: 1; max-width: 360px; padding: 8px 13px; border: 1px solid var(--border); border-radius: 9px; font-size: 12.5px; background: #f8fafc; color: var(--text); }
+    .topbar-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; }
+    .status-dot { display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 999px; background: #ecfdf5; color: #065f46; font-weight: 600; font-size: 11.5px; }
+
+    .profile-menu { position: relative; }
+    .profile-trigger { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--border); background: #f8fafc; color: var(--text); border-radius: 999px; padding: 4px 12px 4px 5px; cursor: pointer; font-size: 12.5px; font-weight: 600; }
+    .avatar-circle { width: 28px; height: 28px; border-radius: 50%; background: var(--navy); color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center; }
+    .profile-dropdown { position: absolute; right: 0; top: calc(100% + 8px); width: 210px; background: #fff; border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 12px 28px -8px rgba(15, 23, 42, 0.2); padding: 8px; display: none; z-index: 60; }
+    .profile-dropdown.open { display: block; }
+    .dropdown-header { padding: 7px 10px 9px; border-bottom: 1px solid var(--border); margin-bottom: 6px; }
+    .dropdown-header strong { display: block; font-size: 13px; color: var(--navy); font-weight: 600; }
+    .dropdown-header small { display: block; font-size: 11px; color: var(--muted); }
+    .dropdown-item { display: block; padding: 8px 10px; border-radius: 8px; color: var(--text); text-decoration: none; font-size: 12.5px; font-weight: 500; }
+    .dropdown-item:hover { background: #f0fdfa; color: var(--teal-dark); }
+    .dropdown-item.danger { color: #b91c1c; border-top: 1px solid var(--border); margin-top: 6px; padding-top: 9px; }
+
+    /* === [CSS: CONTENT, HERO, PANELS & CONTROLS] === */
+    .content { padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; max-width: 1440px; width: 100%; }
+    .hero { background: linear-gradient(110deg, var(--navy) 0%, var(--teal-dark) 100%); color: #fff; border-radius: var(--radius); padding: 18px 22px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; border-bottom: 4px solid var(--teal); }
+    .hero h1 { font-size: 20px; font-weight: 700; margin-bottom: 3px; }
+    .card { background: var(--surface); border: 1.5px solid var(--teal-dark); border-radius: var(--radius); overflow: hidden; box-shadow: 0 4px 16px -12px rgba(15,23,42,0.16); }
+    .card-head { background: linear-gradient(90deg, var(--navy) 0%, var(--teal-dark) 100%); color: #fff; padding: 9px 14px; font-size: 12.8px; font-weight: 600; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .card-body { padding: 16px; }
+    .flash { background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; padding: 10px 14px; border-radius: 10px; font-size: 13px; font-weight: 500; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+    input, select, button { padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border); font-size: 13px; background: #fff; color: var(--text); }
+    button { background: var(--teal); color: #fff; border: none; cursor: pointer; font-weight: 600; }
+    button:hover { background: var(--teal-dark); }
+    button.secondary { background: var(--navy); color: #fff; }
+    button.secondary:hover { background: var(--navy-2); }
+    button.outline { background: #f8fafc; color: var(--text); border: 1px solid var(--border); }
+    button.outline:hover { background: #f0fdfa; color: var(--teal-dark); border-color: #99f6e4; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+    .toolbar-left { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+
+    /* === [CSS: TABLE & BADGES] === */
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); font-size: 13px; vertical-align: middle; }
+    th { background: #f8fafc; color: var(--navy); font-weight: 600; }
+    .inline-form { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0; }
+    .actions-cell { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .badge { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; }
+    .badge-active { background: #dcfce7; color: #166534; }
+    .badge-inactive { background: #fee2e2; color: #991b1b; }
+    .badge-pending { background: #fef3c7; color: #92400e; }
+    .badge-done { background: var(--teal-soft); color: var(--teal-dark); }
+    .muted { color: var(--muted); font-size: 12px; }
+    .pagination { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; flex-wrap: wrap; gap: 10px; font-size: 13px; color: var(--muted); }
+    .pagination-btns { display: flex; gap: 8px; align-items: center; }
+
+    /* === [CSS: MODALS] === */
+    .modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(11, 25, 44, 0.58); z-index: 1000; align-items: center; justify-content: center; padding: 16px; }
+    .modal-backdrop.open { display: flex; }
+    .modal { background: #fff; border: 1.5px solid var(--teal-dark); border-radius: 12px; max-width: 520px; width: 100%; padding: 22px; box-shadow: 0 20px 50px rgba(0,0,0,0.24); }
+    .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+    .modal-header h3 { margin: 0; font-size: 17px; color: var(--navy); }
+    .detail-row { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid #f1f5f9; font-size: 13.5px; }
+    .detail-row strong { color: var(--navy); }
+    .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 10px; }
+    .field label { font-size: 12.5px; font-weight: 600; color: var(--navy); }
+
+    @media (max-width: 860px) { body { flex-direction: column; } .sidebar { width: 100%; } }
+
+    /* === [CSS: NEW MODULES APPEND HERE — DO NOT EDIT ABOVE] === */
+  </style>
+</head>
+<body>
+  {% set full_name = session.get('full_name') or 'System Administrator' %}
+  {% set company_code = company.short_code if company and company.short_code else 'ERP' %}
+
+<!-- === [MODULE: SIDEBAR] === -->
+  <aside class="sidebar" id="sidebar">
+    <div>
+      <div class="brand">
+        <div class="brand-badge">{{ company_code }}</div>
+        <div>
+          <strong>Integrated ERP</strong>
+          <small>Electrical, Mechanical &amp; Civil ERP</small>
+        </div>
+      </div>
+     <div class="nav-group">Core Access</div>
+      <ul class="nav-list">
+        <li>
+          <a class="nav-link" href="{{ url_for('auth.dashboard') }}">
+            <svg class="nav-ico" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+            <span>Dashboard</span>
+          </a>
+        </li>
+        <li>
+          <a class="nav-link active" href="{{ url_for('auth.admin_users') }}">
+            <svg class="nav-ico" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            <span>User Management</span>
+          </a>
+        </li>
+        <li>
+          <a class="nav-link" href="/admin/roles">
+            <svg class="nav-ico" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            <span>Roles &amp; Permissions</span>
+          </a>
+        </li>
+      </ul>
+
+      <div class="nav-group">Organization &amp; ERP</div>
+      <ul class="nav-list">
+       <li>
+         <a class="nav-link{% if request.endpoint == 'admin.employees_management' %} active{% endif %}" href="{{ url_for('admin.employees_management') }}">
+          <svg class="nav-ico" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="12" r="2"/><path d="M15 10h4M15 14h4"/></svg>
+          <span>Employee Management</span>
+         </a>
+       </li>
+       <li>
+          <a class="nav-link" href="{{ url_for('admin.departments_management') }}">
+            <svg class="nav-ico" viewBox="0 0 24 24"><path d="M3 10l9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V10z"/><path d="M9 21V12h6v9"/></svg>
+            <span>Department Management</span>
+          </a>
+        </li>
+        <li>
+          <a class="nav-link" href="{{ url_for('auth.dashboard') }}#deptRow">
+            <svg class="nav-ico" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/></svg>
+            <span>Clients &amp; Consultants</span>
+          </a>
+        </li>
+        <li>
+          <a class="nav-link" href="{{ url_for('auth.dashboard') }}#deptRow">
+            <svg class="nav-ico" viewBox="0 0 24 24"><path d="M1 3h15v13H1z"/><path d="M16 8h4l3 3v5h-7V8z"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>
+            <span>Contractors &amp; Suppliers</span>
+          </a>
+        </li>
+        <li>
+          <a class="nav-link" href="{{ url_for('auth.dashboard') }}#deptRow">
+            <svg class="nav-ico" viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg>
+            <span>Projects &amp; Contracts</span>
+          </a>
+        </li>
+      </ul>
+
+      <div class="nav-group">Finance &amp; Operations</div>
+      <ul class="nav-list">
+        <li>
+          <a class="nav-link" href="{{ url_for('auth.dashboard') }}#kpiRow">
+            <svg class="nav-ico" viewBox="0 0 24 24"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+            <span>Finance Management</span>
+          </a>
+        </li>
+        <li>
+          <a class="nav-link" href="{{ url_for('auth.dashboard') }}#deptRow">
+            <svg class="nav-ico" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>
+            <span>Invoices &amp; Billing</span>
+          </a>
+        </li>
+        <li>
+          <a class="nav-link" href="{{ url_for('auth.dashboard') }}#deptRow">
+            <svg class="nav-ico" viewBox="0 0 24 24"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M8 6h8M8 10h8M8 14h4"/></svg>
+            <span>Accounts Management</span>
+          </a>
+        </li>
+        <li>
+          <a class="nav-link" href="{{ url_for('auth.dashboard') }}#deptRow">
+            <svg class="nav-ico" viewBox="0 0 24 24"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>
+            <span>Procurement</span>
+          </a>
+        </li>
+        <li>
+          <a class="nav-link" href="{{ url_for('auth.dashboard') }}#deptRow">
+            <svg class="nav-ico" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+            <span>Store Management</span>
+          </a>
+        </li>
+      </ul>
+
+      <div class="nav-group">System &amp; Governance</div>
+      <ul class="nav-list">
+        <li>
+          <a class="nav-link" href="{{ url_for('auth.dashboard') }}#analyticsRow">
+            <svg class="nav-ico" viewBox="0 0 24 24"><path d="M18 20V10M12 20V4M6 20v-6"/></svg>
+            <span>Reports &amp; Analytics</span>
+          </a>
+        </li>
+        <li>
+          <a class="nav-link" href="{{ url_for('auth.dashboard') }}#auditPanel">
+            <svg class="nav-ico" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 12h6M9 16h6"/></svg>
+            <span>Audit Logs</span>
+          </a>
+        </li>
+        <li>
+          <a class="nav-link" href="{{ url_for('auth.dashboard') }}#resetRequestsPanel">
+            <svg class="nav-ico" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            <span>Security &amp; Access</span>
+          </a>
+        </li>
+        <li>
+          <a class="nav-link" href="{{ url_for('auth.dashboard') }}#healthRow">
+            <svg class="nav-ico" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg>
+            <span>Backup &amp; Restore</span>
+          </a>
+        </li>
+        <li>
+          <a class="nav-link" href="{{ url_for('auth.dashboard') }}#healthRow">
+            <svg class="nav-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span>System Settings</span>
+          </a>
+        </li>
+      </ul>
+
+      <div class="nav-group">Account</div>
+      <ul class="nav-list">
+        <li>
+          <a class="nav-link" href="{{ url_for('auth.profile') }}">
+            <svg class="nav-ico" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 4-6 8-6s8 2 8 6"/></svg>
+            <span>My Profile</span>
+          </a>
+        </li>
+      </ul>
+    </div>
+
+    <div class="sidebar-foot">
+      <div><strong style="color:#fff;">{{ full_name }}</strong></div>
+      <div style="margin-bottom:6px;">{{ session.get('role') }}</div>
+      <a class="nav-link" href="{{ url_for('auth.logout') }}">Log Out</a>
+    </div>
+  </aside>
+
+  <div class="shell">
+    <!-- === [MODULE: TOPBAR] === -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <button type="button" class="icon-btn" id="sidebarToggle" aria-label="Toggle sidebar">&#9776;</button>
+        <input type="search" class="search-box" id="topbarSearch" placeholder="Search name or email..." oninput="syncTopbarSearch(this.value)" />
+      </div>
+      <div class="topbar-right">
+        <span class="status-dot">System Online</span>
+        <div class="profile-menu" id="profileMenu">
+          <button type="button" class="profile-trigger" id="profileMenuBtn" aria-expanded="false">
+            <span class="avatar-circle">{{ full_name[:2]|upper }}</span>
+            <span>{{ full_name }}</span>
+            <span style="font-size:10px; color:var(--muted);">&#9662;</span>
+          </button>
+          <div class="profile-dropdown" id="profileDropdown">
+            <div class="dropdown-header">
+              <strong>{{ full_name }}</strong>
+              <small>{{ session.get('role') }}</small>
+            </div>
+            <a href="{{ url_for('auth.profile') }}" class="dropdown-item">My Profile</a>
+            <a href="{{ url_for('auth.logout') }}" class="dropdown-item danger">Log Out</a>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="content">
+      {% with messages = get_flashed_messages() %}
+        {% if messages %}
+          {% for msg in messages %}
+            <div class="flash">{{ msg }}</div>
+          {% endfor %}
+        {% endif %}
+      {% endwith %}
+
+      <section class="hero">
+        <div>
+          <h1>User &amp; Role Management</h1>
+          <p style="font-size:12.5px; color:#e2e8f0;">{{ company.company_name if company and company.company_name else 'Integrated ERP' }} — Admin User Management</p>
+        </div>
+      </section>
+
+      <!-- === [MODULE: CREATE USER] === -->
+      <div class="card">
+        <div class="card-head"><span>Create New User (Basic Info Only)</span><span>Admin Provisioning</span></div>
+        <div class="card-body">
+          <p class="muted" style="margin-bottom: 14px;">
+            Enter essential account details only; users can complete their phone number, address, and emergency contact from My Profile.
+          </p>
+          <form method="POST" action="{{ url_for('auth.admin_users') }}">
+            <div class="grid">
+              <input type="text" name="full_name" placeholder="Full Name" required />
+              <input type="email" name="email" placeholder="Email Address" required />
+              <select name="role" required>
+                <option value="">Select Role</option>
+                {% for r in roles %}
+                  <option value="{{ r }}">{{ r }}</option>
+                {% endfor %}
+              </select>
+              <input type="password" name="password" placeholder="Temporary Password (min 12 chars)" minlength="12" required />
+            </div>
+            <div style="margin-top: 12px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+              <label style="display:flex; align-items:center; gap:6px; font-size:13px;"><input type="checkbox" name="is_active" value="1" checked /> Active Account</label>
+              <button type="submit">Add User</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      {% set ns = namespace(active_sys_admins=0) %}
+      {% for u in users %}
+        {% if u.is_active and (u.role == 'System Administrator' or u.role_name == 'System Administrator') %}
+          {% set ns.active_sys_admins = ns.active_sys_admins + 1 %}
+        {% endif %}
+      {% endfor %}
+
+      <!-- === [MODULE: USERS TABLE] === -->
+      <div class="card">
+        <div class="card-head">
+          <span>All Users &amp; Roles (<span id="visibleCount">{{ users|length }}</span> / {{ users|length }})</span>
+          <span>Directory</span>
+        </div>
+        <div class="card-body">
+          <div class="toolbar">
+            <div class="toolbar-left">
+              <input type="text" id="userSearch" placeholder="Search name or email..." oninput="applyFilters(true)" />
+              <select id="roleFilter" onchange="applyFilters(true)">
+                <option value="">All Roles</option>
+                {% for r in roles %}
+                  <option value="{{ r|lower }}">{{ r }}</option>
+                {% endfor %}
+              </select>
+              <select id="statusFilter" onchange="applyFilters(true)">
+                <option value="">All Status</option>
+                <option value="active">Active</option>
+                <option value="inactive">Inactive</option>
+                <option value="pending_profile">Profile Pending</option>
+              </select>
+              <button type="button" class="outline" onclick="resetFilters()">Reset</button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table id="usersTable">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Name</th>
+                  <th>Email</th>
+                  <th>Role</th>
+                  <th>Profile</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for u in users %}
+                {% set current_role = u.role or u.role_name %}
+                {% set is_last_sys_admin = u.is_active and current_role == 'System Administrator' and ns.active_sys_admins <= 1 %}
+                {% set profile_done = true if (u.profile_completed_at or u.phone) else false %}
+                {% set is_self = (u.id == session.get('user_id')) %}
+                <tr
+                  class="user-row"
+                  data-search="{{ (u.full_name ~ ' ' ~ u.email)|lower }}"
+                  data-role="{{ (current_role or '')|lower }}"
+                  data-status="{{ 'active' if u.is_active else 'inactive' }}"
+                  data-profile="{{ 'done' if profile_done else 'pending' }}"
+                >
+                  <td>#{{ u.id }}</td>
+                  <td>{{ u.full_name }}</td>
+                  <td>{{ u.email }}</td>
+                  <td>
+                    <form class="inline-form" method="POST" action="{{ url_for('auth.update_user_role', user_id=u.id) }}">
+                      <select name="role">
+                        {% for r in roles %}
+                          <option value="{{ r }}" {% if current_role == r %}selected{% endif %}>{{ r }}</option>
+                        {% endfor %}
+                      </select>
+                      <button type="submit" class="secondary">Save Role</button>
+                    </form>
+                    {% if is_last_sys_admin %}
+                      <div class="muted">Last active System Admin protected</div>
+                    {% endif %}
+                  </td>
+                  <td>
+                    {% if profile_done %}
+                      <span class="badge badge-done">Completed</span>
+                    {% else %}
+                      <span class="badge badge-pending">Pending</span>
+                    {% endif %}
+                  </td>
+                  <td>
+                    {% if u.is_active %}
+                      <span class="badge badge-active">Active</span>
+                    {% else %}
+                      <span class="badge badge-inactive">Inactive</span>
+                    {% endif %}
+                  </td>
+                  <td>
+                    <div class="actions-cell">
+                      <button
+                        type="button"
+                        class="outline"
+                        data-id="{{ u.id }}"
+                        data-name="{{ u.full_name }}"
+                        data-email="{{ u.email }}"
+                        data-role="{{ current_role }}"
+                        data-status="{{ 'Active' if u.is_active else 'Inactive' }}"
+                        data-phone="{{ u.phone or '' }}"
+                        data-emergency="{{ u.emergency_contact or '' }}"
+                        data-address="{{ u.address or '' }}"
+                        data-profile="{{ 'Completed' if profile_done else 'Pending' }}"
+                        onclick="openUserDetails(this)"
+                      >
+                        Details
+                      </button>
+
+                      <button
+                        type="button"
+                        class="outline"
+                        data-id="{{ u.id }}"
+                        data-name="{{ u.full_name }}"
+                        data-email="{{ u.email }}"
+                        data-role="{{ current_role }}"
+                        data-active="{{ '1' if u.is_active else '0' }}"
+                        data-phone="{{ u.phone or '' }}"
+                        data-emergency="{{ u.emergency_contact or '' }}"
+                        data-address="{{ u.address or '' }}"
+                        data-protected="{{ '1' if (is_self or is_last_sys_admin) else '0' }}"
+                        onclick="openEditUser(this)"
+                      >
+                        Edit
+                      </button>
+
+                      {% if is_self or is_last_sys_admin %}
+                        <button type="button" class="secondary" disabled>
+                          {{ 'Deactivate' if u.is_active else 'Activate' }}
+                        </button>
+                        <small class="muted">
+                          {% if is_self %}(You){% else %}(Protected){% endif %}
+                        </small>
+                      {% else %}
+                        <form class="inline-form" method="POST" action="{{ url_for('auth.toggle_user_status', user_id=u.id) }}">
+                          <button type="submit" class="secondary">{{ 'Deactivate' if u.is_active else 'Activate' }}</button>
+                        </form>
+                      {% endif %}
+                    </div>
+                  </td>
+                </tr>
+                {% else %}
+                <tr>
+                  <td colspan="7" style="text-align: center; color: var(--muted);">No users found.</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+
+          <div class="pagination">
+            <span id="pageInfo">Showing 0–0 of 0</span>
+            <div class="pagination-btns">
+              <button type="button" class="outline" id="prevPageBtn" onclick="changePage(-1)">Previous</button>
+              <span id="pageIndicator">Page 1 / 1</span>
+              <button type="button" class="outline" id="nextPageBtn" onclick="changePage(1)">Next</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <!-- === [HTML: NEW MODULES APPEND HERE — DO NOT EDIT ABOVE] === -->
+    </main>
+  </div>
+
+  <!-- User Details Modal -->
+  <div class="modal-backdrop" id="userModal" onclick="if (event.target === this) closeUserDetails();">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>User Details</h3>
+        <button type="button" class="outline" onclick="closeUserDetails()">Close</button>
+      </div>
+      <div class="detail-row"><strong>User ID</strong><span id="dId">-</span></div>
+      <div class="detail-row"><strong>Full Name</strong><span id="dName">-</span></div>
+      <div class="detail-row"><strong>Email</strong><span id="dEmail">-</span></div>
+      <div class="detail-row"><strong>Role</strong><span id="dRole">-</span></div>
+      <div class="detail-row"><strong>Account Status</strong><span id="dStatus">-</span></div>
+      <div class="detail-row"><strong>Phone</strong><span id="dPhone">-</span></div>
+      <div class="detail-row"><strong>Emergency Contact</strong><span id="dEmergency">-</span></div>
+      <div class="detail-row"><strong>Address</strong><span id="dAddress">-</span></div>
+      <div class="detail-row" style="border-bottom: none;"><strong>Profile Status</strong><span id="dProfile">-</span></div>
+    </div>
+  </div>
+
+  <!-- Edit User Modal -->
+  <div class="modal-backdrop" id="editUserModal" onclick="if (event.target === this) closeEditUser();">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Edit User</h3>
+        <button type="button" class="outline" onclick="closeEditUser()">Close</button>
+      </div>
+      <form method="POST" id="editUserForm" action="">
+        <div class="field">
+          <label for="eName">Full Name</label>
+          <input type="text" id="eName" name="full_name" required />
+        </div>
+        <div class="field">
+          <label for="eEmail">Email Address</label>
+          <input type="email" id="eEmail" name="email" required />
+        </div>
+        <div class="field">
+          <label for="eRole">Role</label>
+          <select id="eRole" name="role" required>
+            {% for r in roles %}
+              <option value="{{ r }}">{{ r }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label for="ePhone">Phone</label>
+          <input type="text" id="ePhone" name="phone" />
+        </div>
+        <div class="field">
+          <label for="eEmergency">Emergency Contact</label>
+          <input type="text" id="eEmergency" name="emergency_contact" />
+        </div>
+        <div class="field">
+          <label for="eAddress">Address</label>
+          <input type="text" id="eAddress" name="address" />
+        </div>
+        <div class="field">
+          <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+            <input type="checkbox" id="eActive" name="is_active" value="1" />
+            Active Account
+          </label>
+          <small class="muted" id="eGuardNote" style="display: none;">
+            Self-deactivation and last active System Administrator deactivation are protected on the server.
+          </small>
+        </div>
+        <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px;">
+          <button type="button" class="outline" onclick="closeEditUser()">Cancel</button>
+          <button type="submit">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    /* === [JS: SHELL & DROPDOWN] === */
+    document.getElementById("sidebarToggle")?.addEventListener("click", () => {
+      document.body.classList.toggle("sidebar-collapsed");
+    });
+
+    const profileMenu = document.getElementById("profileMenu");
+    const profileMenuBtn = document.getElementById("profileMenuBtn");
+    const profileDropdown = document.getElementById("profileDropdown");
+
+    profileMenuBtn?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      profileDropdown?.classList.toggle("open");
+    });
+    document.addEventListener("click", (e) => {
+      if (profileMenu && !profileMenu.contains(e.target)) profileDropdown?.classList.remove("open");
+    });
+
+    function syncTopbarSearch(val) {
+      const searchInput = document.getElementById("userSearch");
+      if (searchInput) {
+        searchInput.value = val;
+        applyFilters(true);
+      }
+    }
+
+    /* === [JS: FILTER, PAGINATION & MODALS] === */
+    const PAGE_SIZE = 10;
+    let currentPage = 1;
+
+    function getFilteredRows() {
+      const q = (document.getElementById("userSearch")?.value || "").trim().toLowerCase();
+      const role = (document.getElementById("roleFilter")?.value || "").trim().toLowerCase();
+      const status = (document.getElementById("statusFilter")?.value || "").trim().toLowerCase();
+      const allRows = Array.from(document.querySelectorAll("#usersTable tbody tr.user-row"));
+
+      return allRows.filter((row) => {
+        const hay = row.getAttribute("data-search") || "";
+        const r = row.getAttribute("data-role") || "";
+        const st = row.getAttribute("data-status") || "";
+        const pf = row.getAttribute("data-profile") || "";
+
+        const matchQ = !q || hay.includes(q);
+        const matchRole = !role || r === role;
+        let matchStatus = true;
+        if (status === "active") matchStatus = st === "active";
+        else if (status === "inactive") matchStatus = st === "inactive";
+        else if (status === "pending_profile") matchStatus = pf === "pending";
+
+        return matchQ && matchRole && matchStatus;
+      });
+    }
+
+    function applyFilters(resetPage = false) {
+      if (resetPage) currentPage = 1;
+      const allRows = Array.from(document.querySelectorAll("#usersTable tbody tr.user-row"));
+      const matched = getFilteredRows();
+      const total = matched.length;
+      const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+      if (currentPage > totalPages) currentPage = totalPages;
+
+      const start = (currentPage - 1) * PAGE_SIZE;
+      const end = start + PAGE_SIZE;
+
+      allRows.forEach((row) => { row.style.display = "none"; });
+      matched.slice(start, end).forEach((row) => { row.style.display = ""; });
+
+      document.getElementById("visibleCount").textContent = total;
+      document.getElementById("pageInfo").textContent = total === 0 ? "Showing 0–0 of 0" : `Showing ${start + 1}–${Math.min(end, total)} of ${total}`;
+      document.getElementById("pageIndicator").textContent = `Page ${currentPage} / ${totalPages}`;
+      document.getElementById("prevPageBtn").disabled = currentPage <= 1;
+      document.getElementById("nextPageBtn").disabled = currentPage >= totalPages;
+    }
+
+    function changePage(delta) {
+      currentPage += delta;
+      applyFilters(false);
+    }
+
+    function resetFilters() {
+      document.getElementById("userSearch").value = "";
+      const topbarSearch = document.getElementById("topbarSearch");
+      if (topbarSearch) topbarSearch.value = "";
+      document.getElementById("roleFilter").value = "";
+      document.getElementById("statusFilter").value = "";
+      applyFilters(true);
+    }
+
+    function openUserDetails(btn) {
+      document.getElementById("dId").textContent = "#" + btn.dataset.id;
+      document.getElementById("dName").textContent = btn.dataset.name;
+      document.getElementById("dEmail").textContent = btn.dataset.email;
+      document.getElementById("dRole").textContent = btn.dataset.role;
+      document.getElementById("dStatus").textContent = btn.dataset.status;
+      document.getElementById("dPhone").textContent = btn.dataset.phone || "Not provided";
+      document.getElementById("dEmergency").textContent = btn.dataset.emergency || "Not provided";
+      document.getElementById("dAddress").textContent = btn.dataset.address || "Not provided";
+      document.getElementById("dProfile").textContent = btn.dataset.profile;
+      document.getElementById("userModal").classList.add("open");
+    }
+
+    function closeUserDetails() {
+      document.getElementById("userModal").classList.remove("open");
+    }
+
+    function openEditUser(btn) {
+      const form = document.getElementById("editUserForm");
+      form.action = `/admin/users/${btn.dataset.id}/edit`;
+      document.getElementById("eName").value = btn.dataset.name || "";
+      document.getElementById("eEmail").value = btn.dataset.email || "";
+      document.getElementById("eRole").value = btn.dataset.role || "";
+      document.getElementById("ePhone").value = btn.dataset.phone || "";
+      document.getElementById("eEmergency").value = btn.dataset.emergency || "";
+      document.getElementById("eAddress").value = btn.dataset.address || "";
+
+      const activeCheckbox = document.getElementById("eActive");
+      const isActive = btn.dataset.active === "1";
+      const isProtected = btn.dataset.protected === "1";
+      activeCheckbox.checked = isActive;
+      activeCheckbox.disabled = isProtected && isActive;
+      document.getElementById("eGuardNote").style.display = (isProtected && isActive) ? "block" : "none";
+
+      document.getElementById("editUserModal").classList.add("open");
+    }
+
+    function closeEditUser() {
+      document.getElementById("editUserModal").classList.remove("open");
+    }
+
+    applyFilters(true);
+
+    /* === [JS: NEW MODULES APPEND HERE — DO NOT EDIT ABOVE] === */
+  </script>
+</body>
+</html>

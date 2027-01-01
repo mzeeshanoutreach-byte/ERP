@@ -1,0 +1,923 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>System Administrator Dashboard | Integrated ERP</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    /* === [CSS: TOKENS & RESET] === */
+    :root {
+      --navy: #0b192c;
+      --navy-2: #122640;
+      --teal: #0d9488;
+      --teal-dark: #0f766e;
+      --teal-soft: #ccfbf1;
+      --bg: #f1f5f9;
+      --surface: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --radius: 12px;
+    }
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: "Poppins", "Segoe UI", system-ui, -apple-system, sans-serif;
+    }
+    body {
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* === [CSS: SIDEBAR] === */
+    .sidebar {
+      width: 268px;
+      flex-shrink: 0;
+      background: linear-gradient(180deg, var(--navy) 0%, var(--navy-2) 100%);
+      color: #e2e8f0;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 18px 14px;
+      transition: width 0.2s ease, padding 0.2s ease;
+    }
+    body.sidebar-collapsed .sidebar { width: 0; padding: 0; overflow: hidden; }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 4px 8px 16px;
+      border-bottom: 1px solid rgba(255,255,255,0.1);
+    }
+    .brand-badge {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background: var(--teal);
+      color: #fff;
+      font-weight: 700;
+      font-size: 13px;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+    .brand strong { font-size: 14.5px; font-weight: 700; display: block; color: #fff; line-height: 1.2; }
+    .brand small { font-size: 10.5px; color: #94a3b8; font-weight: 400; }
+    .nav-group {
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.8px;
+      text-transform: uppercase;
+      color: #94a3b8;
+      padding: 13px 10px 5px;
+    }
+    .nav-list { list-style: none; display: flex; flex-direction: column; gap: 2px; }
+    .nav-link {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 11px;
+      border-radius: 9px;
+      color: #cbd5e1;
+      text-decoration: none;
+      font-size: 12.5px;
+      font-weight: 500;
+    }
+    .nav-ico {
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.9;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .nav-link:hover, .nav-link.active {
+      background: rgba(13, 148, 136, 0.25);
+      color: #fff;
+      border-left: 3px solid var(--teal);
+      padding-left: 8px;
+    }
+    .sidebar-foot {
+      border-top: 1px solid rgba(255,255,255,0.1);
+      padding-top: 12px;
+      font-size: 12px;
+      color: #94a3b8;
+    }
+
+    /* === [CSS: SHELL & TOPBAR] === */
+    .shell { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+    .topbar {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 11px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      position: sticky;
+      top: 0;
+      z-index: 40;
+    }
+    .topbar-left { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 220px; }
+    .icon-btn {
+      border: 1px solid var(--border);
+      background: #f8fafc;
+      color: var(--text);
+      border-radius: 9px;
+      padding: 7px 12px;
+      cursor: pointer;
+      font-size: 12.5px;
+      text-decoration: none;
+      font-weight: 500;
+    }
+    .search-box {
+      flex: 1;
+      max-width: 360px;
+      padding: 8px 13px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      font-size: 12.5px;
+      background: #f8fafc;
+      color: var(--text);
+    }
+    .topbar-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; }
+    .status-dot {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 11px;
+      border-radius: 999px;
+      background: #ecfdf5;
+      color: #065f46;
+      font-weight: 600;
+      font-size: 11.5px;
+    }
+    .date-chip { color: var(--muted); font-weight: 500; font-size: 12px; }
+
+    /* === [CSS: NOTIFICATIONS & PROFILE DROPDOWNS] === */
+    .notif-menu { position: relative; }
+    .bell-btn {
+      position: relative;
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      border: 1px solid #99f6e4;
+      background: #f0fdfa;
+      color: var(--teal-dark);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+    }
+    .bell-btn:hover { background: var(--teal); color: #fff; }
+    .bell-badge {
+      position: absolute;
+      top: -5px;
+      right: -5px;
+      min-width: 18px;
+      height: 18px;
+      padding: 0 5px;
+      border-radius: 999px;
+      background: #dc2626;
+      color: #fff;
+      font-size: 10px;
+      font-weight: 700;
+      display: grid;
+      place-items: center;
+      border: 2px solid #fff;
+    }
+    .notif-dropdown {
+      position: absolute;
+      right: 0;
+      top: calc(100% + 8px);
+      width: 340px;
+      max-width: calc(100vw - 24px);
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: 0 12px 28px -8px rgba(15, 23, 42, 0.22);
+      padding: 10px;
+      display: none;
+      z-index: 65;
+    }
+    .notif-dropdown.open { display: block; }
+    .notif-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 4px 6px 9px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--navy);
+    }
+    .notif-head a { font-size: 11.5px; color: var(--teal-dark); text-decoration: none; }
+    .notif-items { list-style: none; display: flex; flex-direction: column; gap: 6px; max-height: 280px; overflow-y: auto; }
+    .notif-row {
+      padding: 8px 9px;
+      border-radius: 8px;
+      background: #f8fafc;
+      border: 1px solid #f1f5f9;
+      font-size: 11.8px;
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      align-items: flex-start;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    .notif-empty { padding: 12px 8px; text-align: center; color: var(--muted); font-size: 12px; }
+
+    .profile-menu { position: relative; }
+    .profile-trigger {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      border: 1px solid var(--border);
+      background: #f8fafc;
+      color: var(--text);
+      border-radius: 999px;
+      padding: 4px 12px 4px 5px;
+      cursor: pointer;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+    .avatar-circle {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      background: var(--navy);
+      color: #fff;
+      font-size: 11px;
+      font-weight: 700;
+      display: grid;
+      place-items: center;
+    }
+    .profile-dropdown {
+      position: absolute;
+      right: 0;
+      top: calc(100% + 8px);
+      width: 210px;
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: 0 12px 28px -8px rgba(15, 23, 42, 0.2);
+      padding: 8px;
+      display: none;
+      z-index: 60;
+    }
+    .profile-dropdown.open { display: block; }
+    .dropdown-header { padding: 7px 10px 9px; border-bottom: 1px solid var(--border); margin-bottom: 6px; }
+    .dropdown-header strong { display: block; font-size: 13px; color: var(--navy); font-weight: 600; }
+    .dropdown-header small { display: block; font-size: 11px; color: var(--muted); }
+    .dropdown-item { display: block; padding: 8px 10px; border-radius: 8px; color: var(--text); text-decoration: none; font-size: 12.5px; font-weight: 500; }
+    .dropdown-item:hover { background: #f0fdfa; color: var(--teal-dark); }
+    .dropdown-item.danger { color: #b91c1c; border-top: 1px solid var(--border); margin-top: 6px; padding-top: 9px; }
+
+    /* === [CSS: CONTENT, HERO & GRIDS] === */
+    .content { padding: 18px 20px; max-width: 1440px; width: 100%; display: flex; flex-direction: column; gap: 14px; }
+    .flash { padding: 10px 14px; border-radius: 10px; background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; font-size: 13px; font-weight: 500; }
+
+    .hero {
+      background: linear-gradient(110deg, var(--navy) 0%, var(--teal-dark) 100%);
+      color: #fff;
+      border-radius: var(--radius);
+      padding: 18px 22px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+      border-bottom: 4px solid var(--teal);
+    }
+    .hero h1 { font-size: 20px; font-weight: 700; margin-bottom: 3px; }
+    .hero p { font-size: 12.8px; color: #e2e8f0; }
+    .hero-tag { background: rgba(255,255,255,0.15); border: 1px solid rgba(255,255,255,0.25); padding: 6px 12px; border-radius: 999px; font-size: 11.5px; font-weight: 600; }
+
+    .grid-kpi { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 11px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; }
+
+    /* === [CSS: PANELS & KPI CARDS] === */
+    .panel {
+      background: var(--surface);
+      border: 1.5px solid var(--teal-dark);
+      border-radius: var(--radius);
+      overflow: hidden;
+      box-shadow: 0 4px 16px -12px rgba(15,23,42,0.16);
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    .panel-head {
+      background: linear-gradient(90deg, var(--navy) 0%, var(--teal-dark) 100%);
+      color: #fff;
+      padding: 9px 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.8px;
+      font-weight: 600;
+    }
+    .panel-head a { color: #ccfbf1; text-decoration: none; font-size: 11.5px; font-weight: 500; white-space: nowrap; }
+    .panel-body { padding: 13px 14px; flex: 1; display: flex; flex-direction: column; justify-content: space-between; gap: 10px; min-width: 0; }
+
+    .kpi {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-top: 3px solid var(--teal);
+      border-radius: 10px;
+      padding: 12px 14px;
+      text-decoration: none;
+      color: inherit;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .kpi.kpi-warn { border-top-color: #f59e0b; }
+    .kpi.kpi-warn .kpi-badge { background: #fef3c7; color: #b45309; }
+    .kpi small { font-size: 11.2px; color: var(--muted); font-weight: 500; display: block; }
+    .kpi strong { font-size: 18px; font-weight: 700; color: var(--navy); margin-top: 2px; display: block; line-height: 1.25; overflow-wrap: anywhere; }
+    .kpi-badge {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      background: var(--teal-soft);
+      color: var(--teal-dark);
+      display: grid;
+      place-items: center;
+      font-weight: 700;
+      font-size: 11px;
+      flex-shrink: 0;
+    }
+
+    /* === [CSS: QUICK ACTIONS, CHARTS & METRICS] === */
+    .quick-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 9px; }
+    .q-tile {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 10px 8px;
+      border-radius: 10px;
+      background: #f0fdfa;
+      border: 1px solid #99f6e4;
+      color: var(--teal-dark);
+      text-decoration: none;
+      font-size: 12px;
+      font-weight: 600;
+      text-align: center;
+    }
+    .q-tile:hover { background: var(--teal); color: #fff; }
+
+    .donut-wrap { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-width: 0; }
+    .donut-box { position: relative; width: 112px; height: 112px; flex-shrink: 0; }
+    .donut-center { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; pointer-events: none; }
+    .donut-center strong { font-size: 16px; font-weight: 700; color: var(--navy); line-height: 1.1; }
+    .donut-center span { font-size: 10px; color: var(--muted); font-weight: 500; }
+    .legend-list { list-style: none; flex: 1 1 125px; min-width: 0; display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+    .legend-list li { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 6px; flex-shrink: 0; }
+
+    .metric-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 0; border-bottom: 1px solid #f1f5f9; }
+    .metric-row:last-child { border-bottom: none; }
+    .metric-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .metric-ico { width: 34px; height: 34px; border-radius: 9px; background: var(--teal-soft); color: var(--teal-dark); display: grid; place-items: center; font-weight: 700; font-size: 11px; flex-shrink: 0; }
+    .metric-row small { display: block; font-size: 11px; color: var(--muted); font-weight: 500; }
+    .metric-row strong { font-size: 13px; font-weight: 600; color: var(--navy); overflow-wrap: anywhere; }
+    .delta { font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 999px; background: #ecfdf5; color: #065f46; flex-shrink: 0; }
+
+    /* === [CSS: FEEDS, HEALTH & TABLES] === */
+    .feed-list { list-style: none; display: flex; flex-direction: column; gap: 7px; }
+    .feed-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: #f8fafc;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .feed-item.alert-tint { background: #fef2f2; }
+    .feed-left { display: flex; align-items: flex-start; gap: 8px; min-width: 0; flex: 1; }
+    .feed-text { white-space: normal; overflow-wrap: anywhere; line-height: 1.4; }
+    .feed-detail { display: none; font-size: 11px; color: var(--muted); margin-top: 3px; }
+    .feed-item.expanded .feed-detail { display: block; }
+    .feed-time { color: var(--muted); font-size: 11px; white-space: nowrap; flex-shrink: 0; }
+    .pill { font-size: 10px; font-weight: 600; padding: 2px 7px; border-radius: 999px; white-space: nowrap; flex-shrink: 0; }
+    .pill-high, .pill-danger { background: #fee2e2; color: #991b1b; }
+    .pill-warning { background: #fef3c7; color: #92400e; }
+    .pill-info { background: #e0f2fe; color: #075985; }
+
+    .health-row { display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; }
+    .health-item { display: flex; align-items: center; gap: 10px; }
+    .health-check { width: 34px; height: 34px; border-radius: 50%; background: var(--teal); color: #fff; display: grid; place-items: center; font-weight: 700; flex-shrink: 0; }
+    .health-warn { width: 34px; height: 34px; border-radius: 50%; background: #f59e0b; color: #fff; display: grid; place-items: center; font-weight: 700; flex-shrink: 0; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { padding: 9px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+    th { font-weight: 600; color: var(--navy); background: #f8fafc; }
+    .btn-approve { padding: 5px 12px; border: none; border-radius: 7px; background: var(--teal); color: #fff; font-weight: 600; font-size: 12px; cursor: pointer; }
+    .empty-state { color: var(--muted); font-size: 12.5px; padding: 12px 0; text-align: center; }
+
+    /* === [CSS: RESPONSIVE] === */
+    @media (max-width: 1180px) {
+      .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 860px) {
+      body { flex-direction: column; }
+      .sidebar { width: 100%; }
+      .grid-4 { grid-template-columns: 1fr; }
+    }
+
+    /* === [CSS: NEW MODULES APPEND HERE — DO NOT EDIT ABOVE] === */
+  </style>
+</head>
+<body>
+  <!-- === [HTML: JINJA CONTEXT] === -->
+  {% set current_role = (session.get('role') or session.get('role_name') or session.get('user_role') or '')|lower|replace('_', ' ')|trim %}
+  {% set is_admin_user = current_role in ['super admin', 'admin', 'administrator', 'system administrator'] or session.get('is_admin') == true %}
+  {% set ep = request.endpoint or '' %}
+  {% set ms = modules_summary or {} %}
+  {% set stats = dashboard_stats or {} %}
+  {% set roles_url = ms.get('roles', {}).get('url', '/admin/roles') %}
+  {% set d = dash or {} %}
+  {% set d_sum = d.get('summary') or {} %}
+  {% set d_org = d.get('org_overview') or {} %}
+  {% set d_dept = d.get('departments') or {} %}
+  {% set d_fin_kpi = d.get('financial_kpis') or {} %}
+  {% set d_analytics = d.get('analytics') or {} %}
+  {% set is_unavailable = (empty_label == 'Unavailable') or (not health.db_connected) or (d.get('system_online') == false) %}
+  {% set empty_label = 'Unavailable' if is_unavailable else (empty_label or 'No data yet') %}
+  {% set active_alerts = alerts if alerts is defined and alerts else system_alerts %}
+  {% set alert_count = (active_alerts|length) if active_alerts else (stats.pending_resets or 0) %}
+  {% set activity_rows = d.get('recent_activities') if d.get('recent_activities') else recent_activities %}
+
+  {% set hr = d_dept.get('hr') or {} %}
+  {% set fin = d_dept.get('finance') or {} %}
+  {% set proc = d_dept.get('procurement') or {} %}
+  {% set store = d_dept.get('store') or {} %}
+  {% set proj = d_dept.get('projects') or {} %}
+  {% set full_name = session.get('full_name') or 'System Administrator' %}
+
+  {% set backup_str = (health.backup_status or '')|lower %}
+  {% set backup_is_warning = ('not configured' in backup_str) or ('unverified' in backup_str) or ('fail' in backup_str) or ('unavailable' in backup_str) %}
+
+  <!-- === [MODULE: SIDEBAR] === -->
+  {% set active_nav = 'dashboard' %}
+  {% include "partials/_sidebar.html" %}
+
+  <div class="shell">
+    <!-- === [MODULE: TOPBAR] === -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <button type="button" class="icon-btn" id="sidebarToggle" aria-label="Toggle sidebar">&#9776;</button>
+        <input type="search" class="search-box" id="dashboardFilter" placeholder="Search anything..." />
+      </div>
+      <div class="topbar-right">
+        <span class="status-dot">{{ 'System Online' if health.app_status == 'Online' else 'Degraded' }}</span>
+        <span class="date-chip">{{ current_datetime_str or current_date_str }}</span>
+
+        <div class="notif-menu" id="notifMenu">
+          <button type="button" class="bell-btn" id="bellBtn" aria-expanded="false" aria-label="Notifications">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+            {% if alert_count > 0 %}<span class="bell-badge">{{ alert_count }}</span>{% endif %}
+          </button>
+          <div class="notif-dropdown" id="notifDropdown">
+            <div class="notif-head">
+              <span>Notifications ({{ alert_count }})</span>
+              <a href="#alertsPanel">View All &rarr;</a>
+            </div>
+            {% if active_alerts %}
+            <ul class="notif-items">
+              {% for al in active_alerts %}
+              {% set sev = (al.severity or 'Info')|lower %}
+              <li class="notif-row">
+                <span>{{ al.title }}</span>
+                <span class="pill pill-{{ sev }}">{{ al.severity or 'Info' }}</span>
+              </li>
+              {% endfor %}
+            </ul>
+            {% else %}
+            <div class="notif-empty">{{ empty_label }}</div>
+            {% endif %}
+          </div>
+        </div>
+
+        <div class="profile-menu" id="profileMenu">
+          <button type="button" class="profile-trigger" id="profileMenuBtn" aria-expanded="false">
+            <span class="avatar-circle">{{ full_name[:2]|upper }}</span>
+            <span>{{ full_name }}</span>
+            <span style="font-size:10px; color:var(--muted);">&#9662;</span>
+          </button>
+          <div class="profile-dropdown" id="profileDropdown">
+            <div class="dropdown-header">
+              <strong>{{ full_name }}</strong>
+              <small>{{ session.get('role') }}</small>
+            </div>
+            <a href="{{ url_for('auth.profile') }}" class="dropdown-item">My Profile</a>
+            <a href="{{ url_for('auth.logout') }}" class="dropdown-item danger">Log Out</a>
+          </div>
+        </div>
+      </div>
+    </header>
+    <main class="content">
+      <!-- === [MODULE: FLASH & HERO] === -->
+      {% with messages = get_flashed_messages() %}
+        {% if messages %}
+          {% for message in messages %}<div class="flash">{{ message }}</div>{% endfor %}
+        {% endif %}
+      {% endwith %}
+
+      <section class="hero">
+        <div>
+          <h1>Welcome back, System Administrator</h1>
+          <p>Here is your complete ERP system overview for Integrated ERP.</p>
+        </div>
+        <div class="hero-tag">{{ 'DB Connected' if health.db_connected else 'DB Offline' }}</div>
+      </section>
+
+      <!-- === [MODULE: CORE SUMMARY KPIs] === -->
+      <section class="grid-kpi">
+        <a href="{{ url_for('auth.admin_users') }}" class="kpi">
+          <div><small>Total Users</small><strong>{{ d_sum.get('total_users') if d_sum.get('total_users') is not none else (stats.total_users if stats.total_users is not none else empty_label) }}</strong></div>
+          <div class="kpi-badge">U</div>
+        </a>
+        <a href="{{ url_for('auth.admin_users') }}" class="kpi">
+          <div><small>Active Users</small><strong>{{ d_sum.get('active_users') if d_sum.get('active_users') is not none else (stats.active_users if stats.active_users is not none else empty_label) }}</strong></div>
+          <div class="kpi-badge">A</div>
+        </a>
+        <a href="{{ url_for('admin.employees_management') }}" class="kpi">
+          <div><small>Total Employees</small><strong>{{ d_sum.get('total_employees') if d_sum.get('total_employees') is not none else (stats.employees_count if stats.employees_count is not none else empty_label) }}</strong></div>
+          <div class="kpi-badge">E</div>
+        </a>
+        <a href="#deptRow" class="kpi">
+          <div><small>Total Projects</small><strong>{{ d_sum.get('total_projects') if d_sum.get('total_projects') is not none else (stats.projects_count if stats.projects_count is not none else empty_label) }}</strong></div>
+          <div class="kpi-badge">P</div>
+        </a>
+        <a href="#deptRow" class="kpi">
+          <div><small>Active Projects</small><strong>{{ d_org.get('active_projects') if d_org.get('active_projects') is not none else (proj.get('active') if proj.get('active') is not none else empty_label) }}</strong></div>
+          <div class="kpi-badge">AP</div>
+        </a>
+        <a href="#deptRow" class="kpi kpi-warn">
+          <div><small>Delayed Projects</small><strong>{{ d_org.get('delayed_projects') if d_org.get('delayed_projects') is not none else (proj.get('delayed') if proj.get('delayed') is not none else empty_label) }}</strong></div>
+          <div class="kpi-badge">DP</div>
+        </a>
+        <a href="{{ url_for('admin.departments_management') }}" class="kpi">
+          <div><small>Departments</small><strong>{{ d_sum.get('total_departments') if d_sum.get('total_departments') is not none else (stats.departments_count if stats.departments_count is not none else empty_label) }}</strong></div>
+          <div class="kpi-badge">D</div>
+        </a>
+        <a href="{{ roles_url }}" class="kpi">
+          <div><small>System Roles</small><strong>{{ d_sum.get('total_roles') if d_sum.get('total_roles') is not none else (stats.roles_count if stats.roles_count is not none else empty_label) }}</strong></div>
+          <div class="kpi-badge">R</div>
+        </a>
+      </section>
+
+      <!-- === [MODULE: FINANCIAL KPIs] === -->
+      <section class="grid-kpi" id="kpiRow">
+        <div class="kpi"><div><small>Total Contract Value</small><strong>{{ d_fin_kpi.get('total_contract_value') if d_fin_kpi.get('total_contract_value') is not none else empty_label }}</strong></div><div class="kpi-badge">CV</div></div>
+        <div class="kpi"><div><small>Total Billing</small><strong>{{ d_fin_kpi.get('total_billing') if d_fin_kpi.get('total_billing') is not none else empty_label }}</strong></div><div class="kpi-badge">BL</div></div>
+        <div class="kpi"><div><small>Total Expenditure</small><strong>{{ d_fin_kpi.get('total_expenditure') if d_fin_kpi.get('total_expenditure') is not none else empty_label }}</strong></div><div class="kpi-badge">EX</div></div>
+        <div class="kpi"><div><small>Profit</small><strong>{{ d_fin_kpi.get('profit') if d_fin_kpi.get('profit') is not none else empty_label }}</strong></div><div class="kpi-badge">PF</div></div>
+        <div class="kpi"><div><small>Profit Margin</small><strong>{{ d_fin_kpi.get('profit_margin') if d_fin_kpi.get('profit_margin') is not none else empty_label }}</strong></div><div class="kpi-badge">%</div></div>
+        <div class="kpi"><div><small>Average Completion %</small><strong>{{ d_fin_kpi.get('avg_completion_pct') if d_fin_kpi.get('avg_completion_pct') is not none else empty_label }}</strong></div><div class="kpi-badge">CP</div></div>
+      </section>
+
+      <!-- === [MODULE: QUICK ACTIONS] === -->
+      <section class="panel">
+        <div class="panel-head"><span>Quick Actions</span><span>Shortcuts</span></div>
+        <div class="panel-body">
+          <div class="quick-row">
+            <a href="{{ url_for('auth.admin_users') }}" class="q-tile">+ Add User</a>
+            <a href="{{ url_for('admin.employees_management') }}" class="q-tile">+ Add Employee</a>
+            <a href="{{ roles_url }}" class="q-tile">Manage Roles</a>
+            <a href="{{ url_for('admin.departments_management') }}" class="q-tile">+ Add Department</a>
+            <a href="{{ url_for('admin.clients_consultants') }}" class="q-tile">+ Clients &amp; Consultants</a>
+            <a href="#analyticsRow" class="q-tile">Generate Report</a>
+          </div>
+        </div>
+      </section>
+
+      <!-- === [MODULE: DEPARTMENT OVERVIEW CARDS] === -->
+      <section class="grid-4" id="deptRow">
+        <div class="panel searchable">
+          <div class="panel-head"><span>Project &amp; Operations Overview</span><a href="#analyticsRow">View Details &rarr;</a></div>
+          <div class="panel-body">
+            <div style="font-size:12px; font-weight:600; color:var(--navy);">Projects by Status</div>
+            {% set p_active = d_org.get('active_projects') %}
+            {% set p_delayed = d_org.get('delayed_projects') %}
+            {% set p_done = d_org.get('completed_projects') %}
+            {% set p_total = d_sum.get('total_projects') if d_sum.get('total_projects') is not none else stats.projects_count %}
+            {% set has_proj_status = (p_active is not none) or (p_delayed is not none) or (p_done is not none) %}
+            {% if has_proj_status or (p_total is not none) %}
+            <div class="donut-wrap">
+              <div class="donut-box">
+                <canvas id="projectsDonut"></canvas>
+                <div class="donut-center"><div><strong>{{ p_total if p_total is not none else empty_label }}</strong><span>Total</span></div></div>
+              </div>
+              <ul class="legend-list">
+                <li><span><i class="dot" style="background:#0d9488;"></i>On Track</span><strong>{{ p_active if p_active is not none else empty_label }}</strong></li>
+                <li><span><i class="dot" style="background:#f59e0b;"></i>Delayed</span><strong>{{ p_delayed if p_delayed is not none else empty_label }}</strong></li>
+                <li><span><i class="dot" style="background:#0b192c;"></i>Completed</span><strong>{{ p_done if p_done is not none else empty_label }}</strong></li>
+              </ul>
+            </div>
+            {% else %}
+            <p class="empty-state">{{ empty_label }}</p>
+            {% endif %}
+          </div>
+        </div>
+
+        <div class="panel searchable">
+          <div class="panel-head"><span>Finance Overview</span><a href="#kpiRow">View Details &rarr;</a></div>
+          <div class="panel-body">
+            <div class="metric-row"><div class="metric-left"><div class="metric-ico">PKR</div><div><small>Total Revenue</small><strong>{{ fin.get('revenue') if fin.get('revenue') is not none else empty_label }}</strong></div></div><span class="delta">DB</span></div>
+            <div class="metric-row"><div class="metric-left"><div class="metric-ico">INV</div><div><small>Invoices</small><strong>{{ fin.get('invoices') if fin.get('invoices') is not none else empty_label }}</strong></div></div><span class="delta">ERP</span></div>
+            <div class="metric-row"><div class="metric-left"><div class="metric-ico">CTR</div><div><small>Contracts / Clients</small><strong>{{ d_org.get('contracts') if d_org.get('contracts') is not none else empty_label }} / {{ d_org.get('clients') if d_org.get('clients') is not none else empty_label }}</strong></div></div><span class="delta">ORG</span></div>
+          </div>
+        </div>
+
+        <div class="panel searchable">
+          <div class="panel-head"><span>Procurement &amp; Store</span><a href="#analyticsRow">View Details &rarr;</a></div>
+          <div class="panel-body">
+            <div class="metric-row"><div class="metric-left"><div class="metric-ico">MR</div><div><small>Pending Material Requests</small><strong>{{ proc.get('pending_requests') if proc.get('pending_requests') is not none else empty_label }}</strong></div></div></div>
+            <div class="metric-row"><div class="metric-left"><div class="metric-ico">PO</div><div><small>Purchase Orders</small><strong>{{ proc.get('purchase_orders') if proc.get('purchase_orders') is not none else empty_label }}</strong></div></div></div>
+            <div class="metric-row"><div class="metric-left"><div class="metric-ico">STK</div><div><small>Low Stock Alerts</small><strong>{{ store.get('low_stock') if store.get('low_stock') is not none else empty_label }}</strong></div></div></div>
+          </div>
+        </div>
+
+        <div class="panel searchable">
+          <div class="panel-head"><span>HR Overview</span><a href="{{ url_for('admin.employees_management') }}">View Details &rarr;</a></div>
+          <div class="panel-body">
+            <div class="metric-row"><div class="metric-left"><div class="metric-ico">EMP</div><div><small>Total Employees</small><strong>{{ hr.get('employees') if hr.get('employees') is not none else (stats.employees_count if stats.employees_count is not none else empty_label) }}</strong></div></div></div>
+            <div class="metric-row"><div class="metric-left"><div class="metric-ico">ATT</div><div><small>Today's Attendance</small><strong>{{ hr.get('attendance_today') if hr.get('attendance_today') is not none else empty_label }}</strong></div></div></div>
+            <div class="metric-row"><div class="metric-left"><div class="metric-ico">LNK</div><div><small>Linked Login Accounts</small><strong>{{ stats.linked_employees if stats.linked_employees is not none else empty_label }}</strong></div></div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- === [MODULE: ANALYTICS CHARTS] === -->
+      <section class="grid-2" id="analyticsRow">
+        <div class="panel searchable">
+          <div class="panel-head"><span>Employees by Department</span><a href="{{ url_for('admin.employees_management') }}">View Details &rarr;</a></div>
+          <div class="panel-body">
+            <div id="deptChartEmpty" class="empty-state" style="display:none;">{{ empty_label }}</div>
+            <div style="height:210px;" id="deptChartWrap"><canvas id="deptBarChart"></canvas></div>
+          </div>
+        </div>
+
+        <div class="panel searchable">
+          <div class="panel-head"><span>Planned vs Actual Progress</span><span>Line Chart</span></div>
+          <div class="panel-body">
+            <div id="pvaChartEmpty" class="empty-state" style="display:none;">{{ empty_label }}</div>
+            <div style="height:210px;" id="pvaChartWrap"><canvas id="plannedVsActualChart"></canvas></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- === [MODULE: ACTIVITIES & ALERTS] === -->
+      <section class="grid-2">
+        <div class="panel searchable" id="auditPanel">
+          <div class="panel-head"><span>Recent System Activities</span><span>{{ activity_rows|length }} shown</span></div>
+          <div class="panel-body">
+            {% if activity_rows %}
+            <ul class="feed-list">
+              {% for act in activity_rows[:8] %}
+              <li class="feed-item" onclick="this.classList.toggle('expanded')">
+                <div class="feed-left">
+                  <span class="pill pill-info">{{ act.action }}</span>
+                  <div>
+                    <div class="feed-text">{{ act.details or act.entity_type or act.module_name }}</div>
+                    <div class="feed-detail">Actor: {{ act.actor or ('User #' ~ (act.user_id or empty_label)) }} &middot; Entity: {{ act.entity_type or empty_label }} #{{ act.entity_id or '' }}</div>
+                  </div>
+                </div>
+                <span class="feed-time">{{ act.created_at or ('#' ~ act.id) }}</span>
+              </li>
+              {% endfor %}
+            </ul>
+            {% else %}
+            <p class="empty-state">{{ empty_label }}</p>
+            {% endif %}
+          </div>
+        </div>
+
+        <div class="panel searchable" id="alertsPanel">
+          <div class="panel-head"><span>System Alerts &amp; Notifications</span><span>{{ active_alerts|length }} active</span></div>
+          <div class="panel-body">
+            {% if active_alerts %}
+            <ul class="feed-list">
+              {% for al in active_alerts %}
+              {% set sev = (al.severity or 'Info')|lower %}
+              <li class="feed-item alert-tint" onclick="this.classList.toggle('expanded')">
+                <div class="feed-left">
+                  <span class="pill pill-{{ sev }}">{{ al.severity or 'Info' }}</span>
+                  <div>
+                    <div class="feed-text">{{ al.title }}</div>
+                    <div class="feed-detail">Click to collapse &middot; Target: {{ al.target_url or '#alertsPanel' }}</div>
+                  </div>
+                </div>
+                <span class="feed-time">Live</span>
+              </li>
+              {% endfor %}
+            </ul>
+            {% else %}
+            <p class="empty-state">{{ empty_label }}</p>
+            {% endif %}
+          </div>
+        </div>
+      </section>
+
+      <!-- === [MODULE: HEALTH STRIP] === -->
+      <section class="panel" id="healthRow">
+        <div class="panel-head"><span>Backup &amp; System Health</span><span>{{ health.app_status }}</span></div>
+        <div class="panel-body">
+          <div class="health-row">
+            <div class="health-item">
+              <div class="{{ 'health-warn' if backup_is_warning else 'health-check' }}">{{ '!' if backup_is_warning else '✓' }}</div>
+              <div>
+                <strong style="font-size:13px;">Backup Status</strong>
+                <div style="font-size:12px; color:var(--muted);">{{ health.backup_status }}</div>
+              </div>
+            </div>
+            <div class="health-item">
+              <div class="{{ 'health-check' if health.db_connected else 'health-warn' }}">{{ '✓' if health.db_connected else '!' }}</div>
+              <div>
+                <strong style="font-size:13px;">Database</strong>
+                <div style="font-size:12px; color:var(--muted);">{% if health.db_connected %}Connected ({{ health.db_latency_ms }} ms){% else %}Unavailable{% endif %}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- === [MODULE: PASSWORD RESET REQUESTS] === -->
+      {% if is_admin_user %}
+      <section class="panel" id="resetRequestsPanel">
+        <div class="panel-head"><span>Pending Password Reset Requests</span><span>Admin Approval</span></div>
+        <div class="panel-body">
+          <table>
+            <thead>
+              <tr><th>ID</th><th>User</th><th>Email</th><th>Reason</th><th>Action</th></tr>
+            </thead>
+            <tbody id="resetRequestsBody">
+              {% if pending_requests %}
+                {% for req in pending_requests %}
+                <tr id="req-row-{{ req.id }}">
+                  <td>#{{ req.id }}</td>
+                  <td>{{ req.full_name or empty_label }}</td>
+                  <td>{{ req.email }}</td>
+                  <td>{{ req.reason or 'Forgot password' }}</td>
+                  <td><button type="button" class="btn-approve" onclick="approveResetRequest({{ req.id }}, this)">Approve</button></td>
+                </tr>
+                {% endfor %}
+              {% else %}
+                <tr><td colspan="5" class="empty-state">No pending password reset requests.</td></tr>
+              {% endif %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      {% endif %}
+
+      <!-- === [HTML: NEW MODULES APPEND HERE — DO NOT EDIT ABOVE] === -->
+    </main>
+  </div>
+
+  <script>
+    /* === [JS: SIDEBAR, DROPDOWNS & FILTER] === */
+    document.getElementById("sidebarToggle")?.addEventListener("click", () => {
+      document.body.classList.toggle("sidebar-collapsed");
+    });
+
+    const notifMenu = document.getElementById("notifMenu");
+    const bellBtn = document.getElementById("bellBtn");
+    const notifDropdown = document.getElementById("notifDropdown");
+    const profileMenu = document.getElementById("profileMenu");
+    const profileMenuBtn = document.getElementById("profileMenuBtn");
+    const profileDropdown = document.getElementById("profileDropdown");
+
+    bellBtn?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      profileDropdown?.classList.remove("open");
+      notifDropdown.classList.toggle("open");
+    });
+    profileMenuBtn?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      notifDropdown?.classList.remove("open");
+      profileDropdown.classList.toggle("open");
+    });
+    document.addEventListener("click", (e) => {
+      if (notifMenu && !notifMenu.contains(e.target)) notifDropdown?.classList.remove("open");
+      if (profileMenu && !profileMenu.contains(e.target)) profileDropdown?.classList.remove("open");
+    });
+
+    document.getElementById("dashboardFilter")?.addEventListener("input", (e) => {
+      const q = e.target.value.trim().toLowerCase();
+      document.querySelectorAll(".searchable").forEach((el) => {
+        el.style.display = !q || el.textContent.toLowerCase().includes(q) ? "" : "none";
+      });
+    });
+
+    /* === [JS: ANALYTICS CHARTS] === */
+    const dAnalytics = {{ d_analytics | tojson }};
+    const projStatus = dAnalytics.projects_by_status || {};
+    const deptSeries = dAnalytics.employees_by_dept || {};
+    const pvaSeries = dAnalytics.planned_vs_actual || {};
+
+    const pCanvas = document.getElementById("projectsDonut");
+    if (pCanvas && window.Chart && Array.isArray(projStatus.values) && projStatus.values.length) {
+      new Chart(pCanvas, {
+        type: "doughnut",
+        data: {
+          labels: projStatus.labels || ["Active", "Delayed", "Completed"],
+          datasets: [{ data: projStatus.values, backgroundColor: ["#0d9488", "#f59e0b", "#0b192c"], borderWidth: 0 }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, cutout: "70%", plugins: { legend: { display: false } } }
+      });
+    }
+
+    const dCanvas = document.getElementById("deptBarChart");
+    if (dCanvas && window.Chart && Array.isArray(deptSeries.values) && deptSeries.values.length) {
+      new Chart(dCanvas, {
+        type: "bar",
+        data: {
+          labels: deptSeries.labels || [],
+          datasets: [{ label: "Employees", data: deptSeries.values, backgroundColor: "#0d9488", borderRadius: 6 }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } }
+      });
+    } else {
+      document.getElementById("deptChartWrap").style.display = "none";
+      document.getElementById("deptChartEmpty").style.display = "block";
+    }
+
+    const pvaCanvas = document.getElementById("plannedVsActualChart");
+    if (
+      pvaCanvas &&
+      window.Chart &&
+      Array.isArray(pvaSeries.labels) && pvaSeries.labels.length &&
+      Array.isArray(pvaSeries.planned) && Array.isArray(pvaSeries.actual)
+    ) {
+      new Chart(pvaCanvas, {
+        type: "line",
+        data: {
+          labels: pvaSeries.labels,
+          datasets: [
+            { label: "Planned %", data: pvaSeries.planned, borderColor: "#0b192c", backgroundColor: "rgba(11,25,44,0.12)", tension: 0.3 },
+            { label: "Actual %", data: pvaSeries.actual, borderColor: "#0d9488", backgroundColor: "rgba(13,148,136,0.15)", tension: 0.3 }
+          ]
+        },
+        options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true, max: 100 } } }
+      });
+    } else {
+      document.getElementById("pvaChartWrap").style.display = "none";
+      document.getElementById("pvaChartEmpty").style.display = "block";
+    }
+
+    /* === [JS: PASSWORD RESET APPROVALS] === */
+    async function approveResetRequest(reqId, btn) {
+      btn.disabled = true;
+      try {
+        const res = await fetch(`/admin/password-reset-requests/${reqId}/approve`, { method: "POST" });
+        const data = await res.json();
+        if (res.ok && data.ok) {
+          const row = document.getElementById(`req-row-${reqId}`);
+          const actionCell = row?.lastElementChild;
+          if (actionCell && data.setup_url) {
+            actionCell.textContent = "Approved — ";
+            const link = document.createElement("a");
+            link.href = data.setup_url;
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            link.textContent = "Open one-time setup link";
+            actionCell.appendChild(link);
+          }
+          btn.remove();
+        } else {
+          btn.disabled = false;
+          window.alert(data.message || "Could not approve this request.");
+        }
+      } catch (_) {
+        btn.disabled = false;
+        window.alert("Network error while approving the request.");
+      }
+    }
+
+    /* === [JS: NEW MODULES APPEND HERE — DO NOT EDIT ABOVE] === */
+  </script>
+</body>
+</html>

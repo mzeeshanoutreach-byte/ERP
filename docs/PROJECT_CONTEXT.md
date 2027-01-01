@@ -1,0 +1,55 @@
+# Integrated ERP - engineering context
+
+## Product boundary
+
+This repository is for Project 1 in the supplied allocation document: an integrated ERP for an engineering/construction contractor that undertakes civil, mechanical and electrical works. It is not the Final Year Project (FYP) management system described as Project 2 in the same allocation document.
+
+## Current architecture (as supplied and reviewed)
+
+- **Runtime/framework:** Python + Flask, server-rendered Jinja templates and Flask blueprints.
+- **Database:** MySQL 8.x using `mysql-connector-python`; schema uses InnoDB, `utf8mb4`, MySQL 8 collations and a CHECK constraint.
+- **Application entry:** `app.py`; `wsgi.py` is the WSGI entry point for Gunicorn.
+- **Authentication:** `routes/auth_routes.py` handles login, profile, dashboard, password setup and user-role/status actions. Passwords are checked/created with Werkzeug password hashing.
+- **Administration:** `routes/admin_routes.py` owns user administration, roles/permissions, employee/department, client/consultant, supplier, projects/contracts, finance, invoices, accounts, procurement, store, report metadata, audit/security, backup-log and settings screens.
+- **Operations:** `routes/operational_overview_routes.py` serves `/operations/*` dashboards and APIs for contracts/variations, schedule tasks/progress, material requests, inventory and quality/safety logs.
+- **Shared helpers:** `utils/auth_helpers.py`, `utils/rbac_setup.py`, `utils/ops_access_guard.py`, `utils/audit_helpers.py`, `utils/dashboard_metrics.py` and `utils/user_admin_helpers.py`.
+- **Templates:** `templates/admin/`, `templates/operations/`, `templates/partials/` plus login/dashboard/profile templates. Shared CSS references were present in templates but the stylesheet was absent; a baseline stylesheet is now present at `static/css/styles.css`.
+- **Database bootstrap:** `database/schema.sql` is a schema-only snapshot of 35 tables. It intentionally omits every row from the supplied dump.
+
+## Current route surfaces
+
+- `/login`, `/logout`, `/profile`, `/dashboard`, `/admin/users/*`, `/change-password`, `/set-password/<token>`
+- `/admin/user-management`, `/admin/employees`, `/admin/roles`, `/admin/departments`, `/admin/clients-consultants`, `/admin/contractors-suppliers`, `/admin/projects-contracts`, `/admin/finance-management`, `/admin/invoices-billing`, `/admin/accounts-management`, `/admin/procurement`, `/admin/store-management`, `/admin/reports-analytics`, `/admin/audit-logs`, `/admin/security-access`, `/admin/backup-restore`, `/admin/system-settings`
+- `/operations/dashboard`, `/operations/work-dashboard`, `/operations/contracts`, `/operations/scheduling`, `/operations/procurement`, `/operations/inventory`, `/operations/quality-safety` and their `/operations/api/*` mutation endpoints.
+
+This is the observed code surface, not a claim that each workflow has passed runtime verification. The login-page password-reset request and administrator approval routes were repaired during setup; approval generates a one-time password setup URL for the administrator to deliver through a trusted channel. Email delivery remains unimplemented. Dependencies and a MySQL service were unavailable in this review environment, so the application could not be launched against a live database here.
+
+## Data model at a glance
+
+The 35 schema tables fall into these groups:
+
+- Identity/RBAC: `users`, `roles`, `permissions`, `role_permissions`, `password_setup_tokens`, `password_reset_requests`, `user_project_assignments`.
+- Company and master data: `company_settings`, `departments`, `employees`, `clients_consultants`, `contractors_suppliers`.
+- Admin-facing projects and finance: `projects_contracts`, `finance_transactions`, `invoices_billing`, `accounts_management`, `procurement_requests`, `store_inventory`, `reports_analytics`, `system_settings`.
+- Operations: `ops_overview_projects`, `ops_overview_activities`, `ops_overview_alerts`, `ops_overview_requests`, `ops_project_assignments`, `ops_contracts`, `ops_variation_orders`, `ops_schedule_tasks`, `ops_material_requests`, `ops_inventory_items`, `ops_quality_safety_logs`, `ops_audit_logs`.
+- Oversight: `audit_logs`, `security_monitoring_events`, `backup_restore_logs`.
+
+### Data model caveats
+
+There is no normalized `projects` table in the supplied schema. Project-like records are split between `projects_contracts` and `ops_overview_projects`, while operational contracts and schedules use project codes. The user-management assignment logic has been made to read project choices from `ops_overview_projects` where available, but the broader project/contract/finance model still needs a single canonical project identity and explicit foreign-key relationships.
+
+`ops_schedule_tasks.wbs_code` stores a WBS code but there is no parent/child WBS table or phase-weight table. Do not mistake this for the full hierarchical, weighted WBS described by the specification.
+
+## Development conventions
+
+1. Treat `docs/PROJECT_1_REFERENCE.md` as the product target and `docs/REQUIREMENTS_TRACEABILITY.md` as the reviewed implementation baseline.
+2. Do not check in `.env`, credentials, password hashes, private user data, virtual environments, `.git` folders from copied archives or bytecode.
+3. Make schema changes through versioned SQL migrations after the initial `database/schema.sql` baseline. Keep migrations additive and review data-retention/rollback implications.
+4. Add authorization at the server route/service boundary; a hidden UI control is not access control.
+5. Write audit records using the actual `audit_logs` column contract: `actor_user_id`, `action`, `module_name`, `target_record`, `details`, `ip_address`.
+6. Exercise database-backed workflows with a disposable MySQL 8 test database. Static tests are not a substitute for integration tests.
+7. Document any external integration honestly, including tested formats, fields, authentication, refresh behavior and limitations.
+
+## Imported archive provenance
+
+The uploaded nested source ZIP contained a separate `.git` repository whose remote pointed at `neondiary331-beep/erp-system`, not this target repository. That copied Git metadata was intentionally discarded. Only the source files needed for this project are being placed into `mzeeshanoutreach-byte/ERP`.

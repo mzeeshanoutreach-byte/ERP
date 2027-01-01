@@ -1,0 +1,1042 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Roles &amp; Permissions — Integrated ERP</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" />
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet" />
+  <style>
+    /* === [CSS: THEME & TOKENS] === */
+    .roles-page {
+      --navy: #0b192c;
+      --navy-2: #122640;
+      --teal: #0d9488;
+      --teal-dark: #0f766e;
+      --teal-soft: #ccfbf1;
+      --bg: #f1f5f9;
+      --surface: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --radius: 12px;
+      font-family: "Poppins", "Segoe UI", system-ui, -apple-system, sans-serif;
+      font-size: 12.5px;
+      line-height: 1.45;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .roles-page *,
+    .roles-page *::before,
+    .roles-page *::after {
+      box-sizing: border-box;
+    }
+
+    .roles-page button,
+    .roles-page input,
+    .roles-page select,
+    .roles-page textarea {
+      font-family: "Poppins", "Segoe UI", system-ui, -apple-system, sans-serif;
+      font-size: 12.5px;
+    }
+
+    /* === [CSS: SIDEBAR] === */
+    .roles-page .erp-sidebar,
+    .roles-page .sidebar {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 268px;
+      height: 100vh;
+      overflow-y: auto;
+      overflow-x: hidden;
+      scrollbar-width: none;
+      -ms-overflow-style: none;
+      z-index: 1030;
+      background: linear-gradient(180deg, var(--navy) 0%, var(--navy-2) 100%);
+      color: #e2e8f0;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 18px 14px;
+      transition: width 0.2s ease, padding 0.2s ease;
+    }
+
+    .roles-page .erp-sidebar::-webkit-scrollbar,
+    .roles-page .sidebar::-webkit-scrollbar {
+      display: none;
+    }
+
+    .roles-page.sidebar-collapsed .erp-sidebar,
+    .roles-page.sidebar-collapsed .sidebar {
+      width: 0;
+      padding: 0;
+      overflow: hidden;
+    }
+
+    .roles-page .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 4px 8px 16px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    }
+
+    .roles-page .brand-badge {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background: var(--teal);
+      color: #fff;
+      font-weight: 700;
+      font-size: 13px;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    .roles-page .brand strong {
+      font-size: 14.5px;
+      font-weight: 700;
+      display: block;
+      color: #fff;
+      line-height: 1.2;
+      white-space: nowrap;
+    }
+
+    .roles-page .brand small {
+      font-size: 10.5px;
+      color: #94a3b8;
+      font-weight: 400;
+      line-height: 1.35;
+      display: block;
+      white-space: nowrap;
+    }
+
+    .roles-page .nav-group {
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.8px;
+      text-transform: uppercase;
+      color: #94a3b8;
+      padding: 13px 11px 5px;
+      white-space: nowrap;
+    }
+
+    .roles-page .nav-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding: 0;
+      margin: 0;
+      width: 100%;
+    }
+
+    .roles-page .nav-link {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      padding: 8px 11px;
+      border-radius: 9px;
+      color: #cbd5e1;
+      text-decoration: none;
+      font-size: 12.5px;
+      font-weight: 500;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      border-left: 3px solid transparent;
+    }
+
+    .roles-page .nav-ico {
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.9;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .roles-page .nav-link:hover,
+    .roles-page .nav-link.active {
+      background: rgba(13, 148, 136, 0.25);
+      color: #fff;
+      border-left-color: var(--teal);
+      padding-left: 8px;
+    }
+
+    .roles-page .sidebar-foot {
+      margin-top: auto;
+      border-top: 1px solid rgba(255, 255, 255, 0.1);
+      padding-top: 12px;
+      font-size: 12px;
+      color: #94a3b8;
+    }
+
+    /* === [CSS: SHELL & TOPBAR] === */
+    .roles-page .erp-main {
+      margin-left: 268px;
+      min-width: 0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      transition: margin-left 0.2s ease;
+    }
+
+    .roles-page.sidebar-collapsed .erp-main {
+      margin-left: 0;
+    }
+
+    .roles-page .erp-topbar {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 11px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      position: sticky;
+      top: 0;
+      z-index: 40;
+    }
+
+    .roles-page .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex: 1;
+      min-width: 220px;
+    }
+
+    .roles-page .icon-btn {
+      border: 1px solid var(--border);
+      background: #f8fafc;
+      color: var(--text);
+      border-radius: 9px;
+      padding: 7px 12px;
+      cursor: pointer;
+      font-size: 12.5px;
+      font-weight: 500;
+      line-height: 1;
+      flex-shrink: 0;
+    }
+
+    .roles-page .search-box {
+      flex: 1;
+      max-width: 360px;
+      padding: 8px 13px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      font-size: 12.5px;
+      background: #f8fafc;
+      color: var(--text);
+    }
+
+    .roles-page .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 12px;
+    }
+
+    .roles-page .status-dot {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 11px;
+      border-radius: 999px;
+      background: #ecfdf5;
+      color: #065f46;
+      font-weight: 600;
+      font-size: 11.5px;
+      white-space: nowrap;
+    }
+
+    .roles-page .date-chip {
+      color: var(--muted);
+      font-weight: 500;
+      font-size: 12px;
+      white-space: nowrap;
+    }
+
+    .roles-page .bell-btn {
+      position: relative;
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      border: 1px solid #99f6e4;
+      background: #f0fdfa;
+      color: var(--teal-dark);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+    }
+
+    .roles-page .bell-badge {
+      position: absolute;
+      top: -5px;
+      right: -5px;
+      min-width: 18px;
+      height: 18px;
+      padding: 0 5px;
+      border-radius: 999px;
+      background: #dc2626;
+      color: #fff;
+      font-size: 10px;
+      font-weight: 700;
+      display: grid;
+      place-items: center;
+      border: 2px solid #fff;
+    }
+
+    .roles-page .profile-trigger {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      border: 1px solid var(--border);
+      background: #f8fafc;
+      color: var(--text);
+      border-radius: 999px;
+      padding: 4px 12px 4px 5px;
+      font-size: 12.5px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .roles-page .avatar-circle {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      background: var(--navy);
+      color: #fff;
+      font-size: 11px;
+      font-weight: 700;
+      display: grid;
+      place-items: center;
+    }
+
+    /* === [CSS: MAIN CONTENT & HERO] === */
+    .roles-page .erp-content {
+      padding: 18px 20px;
+      max-width: 1440px;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 19px;
+    }
+
+    .roles-page .erp-hero {
+      background: linear-gradient(110deg, var(--navy) 0%, var(--teal-dark) 100%);
+      color: #fff;
+      border-radius: var(--radius);
+      min-height: 139px;
+      padding: 28px 26px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+      border-bottom: 4px solid var(--teal);
+    }
+
+    .roles-page .erp-hero h4 {
+      font-size: 22px;
+      font-weight: 700;
+      margin: 0 0 6px;
+      line-height: 1.25;
+    }
+
+    .roles-page .erp-hero .small {
+      font-size: 13px;
+      color: #e2e8f0;
+      margin: 0;
+      line-height: 1.45;
+    }
+
+    .roles-page .hero-tag {
+      background: rgba(255, 255, 255, 0.15);
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    /* === [CSS: KPI STAT CARDS] === */
+    .roles-page .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 19px;
+      width: 100%;
+    }
+
+    .roles-page .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-top: 3px solid var(--teal);
+      border-radius: 10px;
+      min-height: 84px;
+      padding: 14px 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      box-shadow: 0 4px 14px -10px rgba(15, 23, 42, 0.12);
+    }
+
+    .roles-page .kpi-card .small {
+      font-size: 11.5px;
+      color: var(--muted);
+      font-weight: 500;
+      display: block;
+      line-height: 1.3;
+    }
+
+    .roles-page .kpi-card .fs-4 {
+      font-size: 20px !important;
+      font-weight: 700;
+      color: var(--navy);
+      line-height: 1.25;
+      margin-top: 4px;
+      display: block;
+    }
+
+    .roles-page .kpi-badge {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      background: var(--teal-soft);
+      color: var(--teal-dark);
+      display: grid;
+      place-items: center;
+      font-weight: 700;
+      font-size: 11px;
+      flex-shrink: 0;
+    }
+
+    /* === [CSS: SHARED CARDS & BUTTONS] === */
+    .roles-page .erp-card {
+      background: var(--surface);
+      border: 1.5px solid var(--teal-dark);
+      border-radius: var(--radius);
+      overflow: hidden;
+      height: 100%;
+      box-shadow: 0 4px 16px -12px rgba(15, 23, 42, 0.16);
+      min-width: 0;
+    }
+
+    .roles-page .erp-card-hdr {
+      background: linear-gradient(90deg, var(--navy) 0%, var(--teal-dark) 100%);
+      color: #fff;
+      padding: 9px 12px;
+      font-weight: 600;
+      font-size: 12.5px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .roles-page .erp-hdr-title {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .roles-page .btn-teal {
+      background: var(--teal);
+      border: 1px solid var(--teal);
+      color: #fff;
+      border-radius: 8px;
+      padding: 4px 9px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .roles-page .btn-teal:hover {
+      background: var(--teal-dark);
+      border-color: var(--teal-dark);
+      color: #fff;
+    }
+
+    .roles-page .btn-erp-light {
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 9px;
+      padding: 5px 10px;
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .roles-page .btn-erp-light:hover {
+      background: #f1f5f9;
+    }
+
+    /* === [CSS: ROLES LIST] === */
+    .roles-page .role-list-scroll {
+      padding-top: 4px;
+      max-height: 460px;
+      overflow-y: auto;
+    }
+
+    .roles-page .role-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 8px 10px;
+      border-bottom: 1px solid #f1f5f9;
+      color: var(--text);
+      text-decoration: none;
+      font-size: 12px;
+    }
+
+    .roles-page .role-row:hover {
+      background: #f8fafc;
+    }
+
+    .roles-page .role-row.active {
+      background: var(--teal-soft);
+      border-left: 3px solid var(--teal);
+      color: var(--teal-dark);
+      font-weight: 600;
+    }
+
+    .roles-page .role-user-badge {
+      white-space: nowrap;
+      flex-shrink: 0;
+      font-size: 10px;
+    }
+
+    /* === [CSS: PERMISSIONS MATRIX] === */
+    .roles-page .matrix-scroll {
+      max-height: 380px;
+      overflow-y: auto;
+      overflow-x: hidden;
+      scrollbar-gutter: stable;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(100, 116, 139, 0.4) transparent;
+    }
+
+    .roles-page .matrix-scroll::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+
+    .roles-page .matrix-scroll::-webkit-scrollbar-thumb {
+      background: rgba(100, 116, 139, 0.4);
+      border-radius: 999px;
+    }
+
+    .roles-page .matrix-table {
+      width: 100%;
+      table-layout: fixed;
+      border-collapse: collapse;
+    }
+
+    .roles-page .matrix-table col.col-module {
+      width: 24%;
+    }
+
+    .roles-page .matrix-table col.col-action {
+      width: calc(76% / 7);
+    }
+
+    .roles-page .matrix-table th {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background: #f8fafc;
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      color: var(--navy);
+      white-space: nowrap;
+      text-align: center;
+      padding: 9px 4px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .roles-page .matrix-table th:first-child,
+    .roles-page .matrix-table td:first-child {
+      text-align: left;
+      padding-left: 10px;
+      padding-right: 6px;
+    }
+
+    .roles-page .matrix-table td {
+      vertical-align: middle;
+      font-size: 11.5px;
+      text-align: center;
+      padding: 7px 4px;
+      border-bottom: 1px solid #f1f5f9;
+      overflow-wrap: anywhere;
+    }
+
+    .roles-page .matrix-table td:first-child {
+      line-height: 1.25;
+      max-height: 2.6em;
+      overflow: hidden;
+    }
+
+    .roles-page .perm-cb {
+      accent-color: var(--teal);
+      width: 14px;
+      height: 14px;
+      cursor: pointer;
+      vertical-align: middle;
+    }
+
+    /* === [CSS: MODALS] === */
+    .roles-page .modal-backdrop-custom {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.55);
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 1080;
+    }
+
+    .roles-page .modal-backdrop-custom.open {
+      display: flex;
+    }
+
+    .roles-page .modal-card-custom {
+      width: 100%;
+      max-width: 460px;
+      background: #fff;
+      border-radius: var(--radius);
+      border-top: 3px solid var(--teal);
+      padding: 20px;
+    }
+
+    /* === [CSS: RESPONSIVE] === */
+    @media (max-width: 1199px) {
+      .roles-page .kpi-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    @media (max-width: 991px) {
+      .roles-page .erp-sidebar,
+      .roles-page .sidebar {
+        position: static;
+        width: 100%;
+        height: auto;
+      }
+      .roles-page .erp-main {
+        margin-left: 0;
+      }
+    }
+
+    @media (max-width: 575px) {
+      .roles-page .kpi-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    /* === [CSS: NEW MODULES APPEND HERE — DO NOT EDIT ABOVE] === */
+  </style>
+</head>
+<body>
+<!-- === [HTML: JINJA CONTEXT] === -->
+{% set selected_perms = selected_permission_ids if selected_permission_ids is defined else (assigned_perm_ids if assigned_perm_ids is defined else []) %}
+{% set perm_list = permissions if permissions is defined else [] %}
+{% set role_list = roles if roles is defined else [] %}
+{% set changes_list = recent_changes if recent_changes is defined else [] %}
+{% set counts_map = role_user_counts if role_user_counts is defined else {} %}
+{% set q_val = search_q if search_q is defined else '' %}
+{% set full_name = session.get('full_name') or 'System Administrator' %}
+{% set dash_url = url_for('auth.dashboard') %}
+
+<div class="roles-page" id="rolesPageRoot">
+  <!-- === [MODULE: SIDEBAR] === -->
+  {% set active_nav = 'roles' %}
+  {% include "partials/_sidebar.html" %}
+
+  <div class="erp-main">
+    <!-- === [MODULE: TOPBAR] === -->
+    <header class="erp-topbar">
+      <div class="topbar-left">
+        <button type="button" class="icon-btn" id="rolesSidebarToggle" aria-label="Toggle sidebar">&#9776;</button>
+        <form class="w-100" method="GET" action="{{ url_for('admin.roles_permissions') }}">
+          {% if selected_role %}
+            <input type="hidden" name="role_id" value="{{ selected_role.id }}" />
+          {% endif %}
+          <input type="search" class="search-box w-100" name="q" value="{{ q_val }}" placeholder="Search roles..." />
+        </form>
+      </div>
+      <div class="topbar-right">
+        <span class="status-dot">System Online</span>
+        <span class="date-chip" id="rolesDatePill"></span>
+        <button type="button" class="bell-btn" aria-label="Notifications">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          <span class="bell-badge">1</span>
+        </button>
+        <span class="profile-trigger">
+          <span class="avatar-circle">{{ full_name[:2]|upper }}</span>
+          <span>{{ full_name }}</span>
+          <span style="font-size:10px; color:var(--muted);">&#9662;</span>
+        </span>
+      </div>
+    </header>
+
+    <main class="erp-content">
+      <!-- === [MODULE: FLASH MESSAGES] === -->
+      {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+          {% for category, message in messages %}
+            <div class="alert alert-{{ 'danger' if category == 'error' else category }} alert-dismissible fade show py-2 mb-0" role="alert">
+              {{ message }}
+              <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+            </div>
+          {% endfor %}
+        {% endif %}
+      {% endwith %}
+
+      <!-- === [MODULE: HERO BANNER] === -->
+      <section class="erp-hero">
+        <div>
+          <h4>Roles &amp; Permissions</h4>
+          <div class="small">Manage role-based access across the ERP system</div>
+        </div>
+        <div class="hero-tag">RBAC Active</div>
+      </section>
+
+      <!-- === [MODULE: KPI STAT CARDS] === -->
+      <section class="kpi-grid">
+        <div class="kpi-card">
+          <div>
+            <div class="small">Total Roles</div>
+            <div class="fs-4">{{ total_roles if total_roles is defined else role_list|length }}</div>
+          </div>
+          <div class="kpi-badge">RL</div>
+        </div>
+        <div class="kpi-card">
+          <div>
+            <div class="small">Total Users</div>
+            <div class="fs-4">{{ total_users if total_users is defined else 0 }}</div>
+          </div>
+          <div class="kpi-badge">US</div>
+        </div>
+        <div class="kpi-card">
+          <div>
+            <div class="small">Active Roles</div>
+            <div class="fs-4">{{ active_roles if active_roles is defined else role_list|length }}</div>
+          </div>
+          <div class="kpi-badge">AC</div>
+        </div>
+        <div class="kpi-card">
+          <div>
+            <div class="small">Customized Permissions</div>
+            <div class="fs-4">{{ customized_permissions_count if customized_permissions_count is defined else 0 }}</div>
+          </div>
+          <div class="kpi-badge">PM</div>
+        </div>
+      </section>
+
+      <section class="row g-3">
+        <!-- === [MODULE: ROLES LIST] === -->
+        <div class="col-lg-3">
+          <div class="erp-card d-flex flex-column">
+            <div class="erp-card-hdr">
+              <span class="erp-hdr-title">Roles</span>
+              <button type="button" class="btn-teal" data-bs-toggle="modal" data-bs-target="#addRoleModal">+ Add</button>
+            </div>
+            <div class="role-list-scroll flex-grow-1">
+              {% set role_icons = {
+                'system administrator': 'bi-shield-lock-fill',
+                'managing director': 'bi-briefcase-fill',
+                'project manager': 'bi-kanban-fill',
+                'planning engineer': 'bi-diagram-3-fill',
+                'site engineer': 'bi-cone-striped',
+                'procurement officer': 'bi-cart-check-fill',
+                'store officer': 'bi-box-seam-fill',
+                'finance officer': 'bi-cash-coin',
+                'accounts officer': 'bi-calculator-fill',
+                'hr': 'bi-people-fill',
+                'qa/qc engineer': 'bi-patch-check-fill'
+              } %}
+              {% set fallback_icons = ['bi-person-workspace', 'bi-gear-wide-connected', 'bi-clipboard-data', 'bi-building-gear', 'bi-award-fill', 'bi-layers-fill'] %}
+              {% for r in role_list %}
+                {% set r_key = (r.role_name or '')|lower|trim %}
+                {% if r_key != 'admin' %}
+                  {% set r_users = counts_map.get(r_key, 0) %}
+                  {% set icon_cls = role_icons.get(r_key) or fallback_icons[loop.index0 % (fallback_icons|length)] %}
+                  <a class="role-row {{ 'active' if selected_role and selected_role.id == r.id else '' }}"
+                     href="{{ url_for('admin.roles_permissions', role_id=r.id, q=q_val) }}" title="{{ r.role_name }}">
+                    <span class="text-truncate"><i class="bi {{ icon_cls }} me-1" style="color: var(--teal);"></i>{{ r.role_name }}</span>
+                    <span class="badge bg-light text-dark border role-user-badge">{{ r_users }}</span>
+                  </a>
+                {% endif %}
+              {% else %}
+                <div class="p-3 text-muted">No roles found.</div>
+              {% endfor %}
+              <div class="p-2 border-top bg-light">
+                <form method="POST" action="{{ url_for('admin.roles_permissions') }}" onsubmit="return confirm('Add missing default ERP role templates?');">
+                  <input type="hidden" name="form_type" value="seed_default_roles" />
+                  <button type="submit" class="btn-erp-light w-100 py-1">Load Default ERP Roles</button>
+                </form>
+              </div>
+            </div>
+          </div>
+        </div>
+        <!-- === [MODULE: PERMISSIONS MATRIX] === -->
+        <div class="col-lg-6">
+          <div class="erp-card">
+            <div class="erp-card-hdr">
+              <span class="erp-hdr-title">Permissions Matrix{% if selected_role %} — {{ selected_role.role_name }}{% endif %}</span>
+              <span class="badge bg-light text-dark" style="flex-shrink: 0;"><span id="assignedCount">{{ selected_perms|length }}</span> / {{ perm_list|length }}</span>
+            </div>
+            {% if selected_role %}
+              <form method="POST" action="{{ url_for('admin.update_role_permissions', role_id=selected_role.id) }}" id="matrixForm">
+                <div class="p-2 border-bottom bg-light d-flex flex-wrap gap-2 align-items-center justify-content-between">
+                  <input type="text" id="permFilter" class="form-control form-control-sm" style="max-width: 220px;" placeholder="Filter permissions..." />
+                  <div class="d-flex gap-1">
+                    <button type="button" class="btn-erp-light py-1" id="selectAllBtn">Select All</button>
+                    <button type="button" class="btn-erp-light py-1" id="clearAllBtn">Clear All</button>
+                  </div>
+                </div>
+                {% set actions = ['view', 'create', 'edit', 'delete', 'approve', 'export', 'other'] %}
+                {% set grouped = {} %}
+                {% for p in perm_list %}
+                  {% set p_code = (p.perm_key or p.code or p.name or '')|lower %}
+                  {% set raw_mod = (p.module_name or p.module or p.category or p_code.split('.')[0] or 'General')|trim %}
+                  {% set mod_key = raw_mod|lower %}
+                  {% if mod_key in ['client', 'clients', 'client management', 'clients management'] %}
+                    {% set mod_name = 'Clients' %}
+                  {% else %}
+                    {% set mod_name = raw_mod|title %}
+                  {% endif %}
+                  {% set tokens = p_code.replace('-', '.').replace('_', '.').split('.') %}
+                  {% set act_name = 'other' %}
+                  {% if 'approve' in tokens or 'approval' in p_code %}{% set act_name = 'approve' %}
+                  {% elif 'export' in tokens or 'download' in tokens %}{% set act_name = 'export' %}
+                  {% elif 'delete' in tokens or 'remove' in tokens or 'revoke' in tokens %}{% set act_name = 'delete' %}
+                  {% elif 'edit' in tokens or 'update' in tokens or 'modify' in tokens %}{% set act_name = 'edit' %}
+                  {% elif 'create' in tokens or 'add' in tokens or 'new' in tokens or 'assign' in tokens %}{% set act_name = 'create' %}
+                  {% elif 'view' in tokens or 'read' in tokens or 'list' in tokens or 'view_all' in p_code %}{% set act_name = 'view' %}
+                  {% endif %}
+                  {% set _ = grouped.setdefault(mod_name, {}).setdefault(act_name, []).append(p) %}
+                {% endfor %}
+                {% set module_order = ['Dashboard', 'User Management', 'Roles & Permissions', 'Employee & Hr', 'Employee Management', 'Department Management', 'Clients', 'Client & Consultant Management', 'Contract Management', 'Contractor & Supplier Management', 'Project Management', 'Finance & Accounts', 'Accounts & Billing', 'Procurement', 'Store & Inventory', 'Store Management', 'Reports & Analytics', 'Audit Logs', 'System Settings'] %}
+                {% set mod_icons = {'Dashboard': 'bi-house-door-fill', 'User Management': 'bi-people-fill', 'Roles & Permissions': 'bi-shield-lock-fill', 'Employee Management': 'bi-person-badge-fill', 'Department Management': 'bi-building', 'Clients': 'bi-person-lines-fill', 'Project Management': 'bi-folder-fill', 'Finance & Accounts': 'bi-calculator-fill', 'Accounts & Billing': 'bi-receipt', 'Procurement': 'bi-cart-fill', 'Store Management': 'bi-box-seam-fill', 'Reports & Analytics': 'bi-bar-chart-fill', 'Audit Logs': 'bi-clipboard-check-fill', 'System Settings': 'bi-gear-fill'} %}
+                <div class="matrix-scroll">
+                  <table class="matrix-table">
+                    <colgroup>
+                      <col class="col-module" />
+                      {% for _a in actions %}<col class="col-action" />{% endfor %}
+                    </colgroup>
+                    <thead>
+                      <tr>
+                        <th>Module</th>
+                        {% for a in actions %}<th>{{ a|upper }}</th>{% endfor %}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {% for mod_name in module_order if mod_name in grouped %}
+                        {% set act_map = grouped[mod_name] %}
+                        <tr class="perm-row" data-module="{{ mod_name|lower }}">
+                          <td class="fw-medium"><i class="bi {{ mod_icons.get(mod_name, 'bi-grid') }} me-1" style="color: var(--teal);"></i>{{ mod_name }}</td>
+                          {% for a in actions %}
+                            {% set cell_perms = act_map.get(a, []) %}
+                            <td>
+                              {% if cell_perms %}
+                                {% for p in cell_perms %}
+                                  <input type="checkbox" class="perm-cb {{ 'ms-1' if not loop.first else '' }}" name="permission_ids" value="{{ p.id }}" onchange="updateAssignedCount()" {{ 'checked' if p.id in selected_perms else '' }} />
+                                {% endfor %}
+                              {% else %}<span class="text-muted">—</span>{% endif %}
+                            </td>
+                          {% endfor %}
+                        </tr>
+                      {% endfor %}
+                      {% for mod_name, act_map in grouped.items()|sort if mod_name not in module_order %}
+                        <tr class="perm-row" data-module="{{ mod_name|lower }}">
+                          <td class="fw-medium"><i class="bi {{ mod_icons.get(mod_name, 'bi-grid') }} me-1" style="color: var(--teal);"></i>{{ mod_name }}</td>
+                          {% for a in actions %}
+                            {% set cell_perms = act_map.get(a, []) %}
+                            <td>
+                              {% if cell_perms %}
+                                {% for p in cell_perms %}
+                                  <input type="checkbox" class="perm-cb {{ 'ms-1' if not loop.first else '' }}" name="permission_ids" value="{{ p.id }}" onchange="updateAssignedCount()" {{ 'checked' if p.id in selected_perms else '' }} />
+                                {% endfor %}
+                              {% else %}<span class="text-muted">—</span>{% endif %}
+                            </td>
+                          {% endfor %}
+                        </tr>
+                      {% endfor %}
+                    </tbody>
+                  </table>
+                </div>
+                <div class="p-2 border-top bg-light d-flex justify-content-end gap-2">
+                  <button type="reset" class="btn-erp-light py-1" onclick="setTimeout(updateAssignedCount, 0)">Reset</button>
+                  <button type="submit" class="btn-teal py-1">Save</button>
+                </div>
+              </form>
+            {% else %}
+              <div class="p-4 text-muted">Select a role on the left to manage permissions.</div>
+            {% endif %}
+          </div>
+        </div>
+
+        <!-- === [MODULE: ROLE DETAILS] === -->
+        <div class="col-lg-3">
+          <div class="erp-card">
+            <div class="erp-card-hdr">
+              <span class="erp-hdr-title">Role Details</span>
+              {% if selected_role %}<button type="button" class="btn-erp-light py-0 px-2" onclick="openEditModal()">Edit</button>{% endif %}
+            </div>
+            <div class="p-3">
+              {% if selected_role %}
+                {% set sel_users = selected_role_user_count if selected_role_user_count is defined else (role_users_count if role_users_count is defined else 0) %}
+                <div class="mb-3"><div class="text-muted" style="font-size:11.2px;">Role Name</div><div class="fw-semibold" style="color:var(--navy);">{{ selected_role.role_name }}</div></div>
+                <div class="mb-3"><div class="text-muted" style="font-size:11.2px;">Description</div><div style="color:var(--text);">{{ selected_role.description or 'No description provided.' }}</div></div>
+                <div class="mb-3"><div class="text-muted" style="font-size:11.2px;">Assigned Users</div><div class="fw-semibold" style="color:var(--navy);">{{ sel_users }} {{ 'user' if sel_users == 1 else 'users' }}</div></div>
+                <div class="mb-3"><div class="text-muted" style="font-size:11.2px;">Assigned Permissions</div><div class="fw-semibold" style="color:var(--navy);">{{ selected_perms|length }} / {{ perm_list|length }}</div></div>
+                {% if not selected_role.is_system_role %}
+                  <form method="POST" action="{{ url_for('admin.roles_permissions') }}" onsubmit="return confirm('Delete custom role?');">
+                    <input type="hidden" name="form_type" value="delete_role" />
+                    <input type="hidden" name="role_id" value="{{ selected_role.id }}" />
+                    <button type="submit" class="btn btn-sm btn-outline-danger w-100" {% if sel_users > 0 %}disabled{% endif %}>Delete Role</button>
+                  </form>
+                {% else %}
+                  <button type="button" class="btn btn-sm btn-outline-secondary w-100" disabled>System Role Locked</button>
+                {% endif %}
+              {% else %}
+                <div class="text-muted">No role selected.</div>
+              {% endif %}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- === [MODULE: RECENT PERMISSION CHANGES] === -->
+      <section class="erp-card">
+        <div class="erp-card-hdr"><span class="erp-hdr-title">Recent Permission Changes</span></div>
+        <div class="table-responsive">
+          <table class="table table-sm mb-0">
+            <thead><tr><th>Action</th><th>Target</th><th>Details</th><th class="text-end pe-3">Time</th></tr></thead>
+            <tbody>
+              {% for item in changes_list %}
+                <tr>
+                  <td class="fw-medium">{{ item.action }}</td>
+                  <td>{{ item.target_record or '—' }}</td>
+                  <td>{{ item.details or '—' }}</td>
+                  <td class="text-end pe-3 text-muted">{{ item.created_at or '' }}</td>
+                </tr>
+              {% else %}
+                <tr><td colspan="4" class="text-center text-muted py-3">No recent role/permission changes logged yet.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- === [HTML: NEW MODULES APPEND HERE — DO NOT EDIT ABOVE] === -->
+    </main>
+  </div>
+
+  <!-- === [MODULE: EDIT ROLE MODAL] === -->
+  {% if selected_role %}
+  <div class="modal-backdrop-custom" id="editRoleModal" onclick="if(event.target===this)closeEditModal()">
+    <div class="modal-card-custom">
+      <h5 class="mb-3" style="font-size:15px; font-weight:700;">Edit Role</h5>
+      <form method="POST" action="{{ url_for('admin.roles_permissions') }}">
+        <input type="hidden" name="form_type" value="edit_role" />
+        <input type="hidden" name="role_id" value="{{ selected_role.id }}" />
+        <div class="mb-3"><label class="form-label">Role Name</label><input type="text" class="form-control" name="role_name" value="{{ selected_role.role_name }}" {% if selected_role.is_system_role %}readonly{% endif %} required /></div>
+        <div class="mb-3"><label class="form-label">Description</label><textarea class="form-control" name="description" rows="2">{{ selected_role.description or '' }}</textarea></div>
+        <div class="d-flex justify-content-end gap-2">
+          <button type="button" class="btn-erp-light" onclick="closeEditModal()">Cancel</button>
+          <button type="submit" class="btn-teal">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+  {% endif %}
+</div>
+
+<!-- === [MODULE: ADD ROLE MODAL] === -->
+<div class="modal fade" id="addRoleModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog">
+    <form class="modal-content" method="POST" action="{{ url_for('admin.create_role') }}">
+      <div class="modal-header"><h5 class="modal-title" style="font-size:15px; font-weight:700;">Add Role</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body">
+        <div class="mb-3"><label class="form-label">Role Name</label><input type="text" class="form-control" name="role_name" required /></div>
+        <div class="mb-0"><label class="form-label">Description</label><textarea class="form-control" name="description" rows="2"></textarea></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-light border" data-bs-dismiss="modal">Cancel</button>
+        <button type="submit" class="btn text-white" style="background:#0d9488;">Add Role</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+  /* === [JS: SIDEBAR TOGGLE & DATE PILL] === */
+  document.getElementById('rolesSidebarToggle')?.addEventListener('click', () => {
+    document.getElementById('rolesPageRoot')?.classList.toggle('sidebar-collapsed');
+  });
+  const dateEl = document.getElementById('rolesDatePill');
+  if (dateEl) {
+    const now = new Date();
+    const d = now.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
+    const t = now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+    dateEl.textContent = `${d} | ${t}`;
+  }
+
+  /* === [JS: EDIT ROLE MODAL] === */
+  function openEditModal() { document.getElementById('editRoleModal')?.classList.add('open'); }
+  function closeEditModal() { document.getElementById('editRoleModal')?.classList.remove('open'); }
+
+  /* === [JS: PERMISSIONS MATRIX CONTROLS] === */
+  function updateAssignedCount() {
+    const el = document.getElementById('assignedCount');
+    if (el) el.textContent = document.querySelectorAll('.perm-cb:checked').length;
+  }
+  document.getElementById('permFilter')?.addEventListener('input', (e) => {
+    const q = e.target.value.trim().toLowerCase();
+    document.querySelectorAll('.perm-row').forEach((row) => {
+      const mod = row.dataset.module || '';
+      row.style.display = (mod.includes(q) || row.textContent.toLowerCase().includes(q)) ? '' : 'none';
+    });
+  });
+  document.getElementById('selectAllBtn')?.addEventListener('click', () => {
+    document.querySelectorAll('.perm-cb').forEach((cb) => { if (cb.closest('.perm-row')?.style.display !== 'none') cb.checked = true; });
+    updateAssignedCount();
+  });
+  document.getElementById('clearAllBtn')?.addEventListener('click', () => {
+    document.querySelectorAll('.perm-cb').forEach((cb) => { if (cb.closest('.perm-row')?.style.display !== 'none') cb.checked = false; });
+    updateAssignedCount();
+  });
+
+  /* === [JS: NEW MODULES APPEND HERE — DO NOT EDIT ABOVE] === */
+</script>
+</body>
+</html>

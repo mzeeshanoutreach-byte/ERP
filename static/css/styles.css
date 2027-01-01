@@ -1,0 +1,32 @@
+/* Shared baseline for admin screens that reference this stylesheet. */
+:root {
+  color-scheme: light;
+  --erp-ink: #0f172a;
+  --erp-muted: #64748b;
+  --erp-border: #e2e8f0;
+  --erp-surface: #ffffff;
+}
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html {
+  min-width: 320px;
+  scroll-behavior: smooth;
+}
+body {
+  margin: 0;
+  color: var(--erp-ink);
+  background: #f8fafc;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+img,
+svg {
+  max-width: 100%;
+}

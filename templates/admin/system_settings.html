@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>System Settings | {{ company.company_name if company and company.company_name else 'Integrated ERP' }}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0;
+      font-family: 'Poppins', sans-serif !important;
+      font-size: 13px; background: #f4f7f9; color: #0f172a;
+    }
+    .erp-shell { display: flex; min-height: 100vh; width: 100%; }
+
+    /* Sidebar */
+    .sidebar {
+      width: 256px; min-width: 256px; flex-shrink: 0;
+      background: #0b2239; color: #dbe6f0;
+      display: flex; flex-direction: column;
+      justify-content: flex-start !important;
+      padding: 14px 12px !important; gap: 4px;
+    }
+    .sidebar > div:first-child { display: flex; flex-direction: column; }
+    .sidebar .brand {
+      display: flex; align-items: center; gap: 10px;
+      padding: 2px 6px 12px; border-bottom: 1px solid rgba(255,255,255,0.08); margin-bottom: 6px;
+    }
+    .sidebar .brand-badge {
+      background: #0f766e; color: #fff; font-weight: 700;
+      font-size: 12px; padding: 6px 9px; border-radius: 7px; letter-spacing: 0.4px;
+    }
+    .sidebar .brand strong { display: block; font-size: 14px; color: #fff; font-weight: 600; line-height: 1.2; }
+    .sidebar .brand small { display: block; font-size: 10.5px; color: #9fb3c8; line-height: 1.25; }
+    .sidebar .nav-group {
+      font-size: 10px; font-weight: 600; letter-spacing: 0.08em;
+      text-transform: uppercase; color: #7f97ad; padding: 10px 10px 4px !important; margin: 0 !important;
+    }
+    .sidebar .nav-list { list-style: none !important; margin: 0 !important; padding: 0 !important; }
+    .sidebar .nav-list li { list-style: none !important; margin: 1px 0 !important; }
+    .sidebar .nav-link {
+      display: flex; align-items: center; gap: 10px; padding: 7px 11px !important;
+      border-radius: 8px; color: #cbd5e1; text-decoration: none;
+      font-size: 12.5px !important; font-weight: 500; line-height: 1.25 !important;
+    }
+    .sidebar .nav-link:hover { background: rgba(255,255,255,0.08); color: #fff; }
+    .sidebar .nav-link.active { background: #0f6b63; color: #fff; font-weight: 600; }
+    .sidebar svg, .sidebar .nav-ico, svg.nav-ico {
+      width: 17px !important; height: 17px !important; min-width: 17px !important; max-width: 17px !important;
+      flex-shrink: 0 !important; fill: none; stroke: currentColor; stroke-width: 1.8;
+    }
+    .sidebar-foot {
+      margin-top: auto; border-top: 1px solid rgba(255,255,255,0.08);
+      padding: 10px 10px 2px; font-size: 11.5px; color: #9fb3c8;
+    }
+
+    /* Main + Topbar */
+    .erp-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+    .topbar {
+      height: 64px; background: #ffffff; border-bottom: 1px solid #e2e8f0;
+      padding: 0 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    }
+    .topbar-left { display: flex; align-items: center; gap: 12px; flex: 1; }
+    .topbar-search {
+      width: 100%; max-width: 340px; padding: 9px 14px;
+      border: 1px solid #cbd5e1; border-radius: 10px;
+      font-size: 13px; font-family: 'Poppins', sans-serif; background: #ffffff;
+    }
+    .topbar-right { display: flex; align-items: center; gap: 12px; font-size: 12px; }
+    .pill-online {
+      background: #dcfce7; color: #0f766e; font-weight: 600;
+      padding: 6px 12px; border-radius: 999px; white-space: nowrap;
+    }
+    .bell-btn {
+      position: relative; width: 34px; height: 34px; border-radius: 999px;
+      border: 1px solid #e2e8f0; background: #f8fafc; color: #0f172a;
+      display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+    }
+    .bell-dot {
+      position: absolute; top: 5px; right: 6px; width: 7px; height: 7px;
+      border-radius: 999px; background: #ef4444;
+    }
+    .admin-chip {
+      display: flex; align-items: center; gap: 8px; background: #f8fafc;
+      border: 1px solid #e2e8f0; padding: 4px 10px 4px 5px; border-radius: 999px;
+      font-weight: 600; color: #0f172a; white-space: nowrap;
+    }
+    .admin-avatar {
+      width: 28px; height: 28px; border-radius: 999px; background: #0b2239;
+      color: #fff; font-size: 11px; display: flex; align-items: center; justify-content: center;
+    }
+
+    .page-body { padding: 20px 24px 28px; }
+
+    /* Hero Banner */
+    .page-banner {
+      display: flex; justify-content: space-between; align-items: center; gap: 16px;
+      background: linear-gradient(90deg, #032629 0%, #0a7a6c 100%);
+      border: 1px solid #0f766e; border-radius: 14px;
+      box-shadow: 0 8px 20px rgba(3, 38, 41, 0.14);
+      color: #fff; padding: 20px 24px; margin-bottom: 18px;
+    }
+    .page-banner h1 { font-size: 23px; font-weight: 700; line-height: 1.2; margin: 0; }
+    .page-banner p { font-size: 13px; font-weight: 400; line-height: 1.4; margin: 4px 0 0; color: rgba(255,255,255,0.92); }
+    .banner-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .pill-db {
+      padding: 7px 12px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.28); color: #fff;
+      white-space: nowrap;
+    }
+
+    /* KPI Cards */
+    .kpi-grid {
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-bottom: 18px;
+    }
+    .kpi-card {
+      background: #fff; border-radius: 14px; padding: 16px 18px;
+      border: 1.5px solid #0f766e; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+      display: flex; justify-content: space-between; align-items: center; gap: 10px;
+      min-width: 0;
+    }
+    .kpi-left { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+    .kpi-left > div:last-child { min-width: 0; }
+    .kpi-ico {
+      width: 40px; height: 40px; border-radius: 11px; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center;
+      background: #e6f4f1; color: #0f766e;
+    }
+    .kpi-label {
+      font-size: 12px; color: #475569; margin-bottom: 4px; font-weight: 500;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .kpi-value {
+      font-size: 20px; font-weight: 700; line-height: 1.2;
+      font-variant-numeric: tabular-nums; color: #0f172a;
+      white-space: nowrap;
+    }
+    .kpi-value-date {
+      font-size: 13px; font-weight: 700; line-height: 1.3;
+      font-variant-numeric: tabular-nums; color: #0f172a;
+      white-space: nowrap;
+    }
+    .kpi-chip {
+      background: #e6f4f1; color: #0f766e; font-size: 11px; font-weight: 700;
+      padding: 4px 8px; border-radius: 8px; white-space: nowrap; flex-shrink: 0;
+    }
+
+    /* Panel + Tabs */
+    .panel-card {
+      background: #fff; border-radius: 14px; overflow: hidden;
+      border: 1.5px solid #0f766e; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+    }
+    .panel-head {
+      background: linear-gradient(90deg, #032629 0%, #0a7a6c 100%);
+      color: #fff; padding: 14px 20px; display: flex; justify-content: space-between; align-items: center;
+    }
+    .panel-head h2 { font-size: 15.5px; font-weight: 600; margin: 0; }
+    .panel-meta { font-size: 12px; color: rgba(255,255,255,0.9); font-weight: 500; }
+    .panel-body { padding: 20px 24px; }
+
+    .tabs-bar {
+      display: flex; gap: 8px; flex-wrap: wrap;
+      border-bottom: 1px solid #e2e8f0; padding-bottom: 12px; margin-bottom: 20px;
+    }
+    .tab-btn {
+      padding: 8px 16px; border-radius: 8px; border: 1px solid #cbd5e1;
+      background: #f8fafc; color: #334155; font-family: 'Poppins', sans-serif;
+      font-size: 13px; font-weight: 500; cursor: pointer;
+    }
+    .tab-btn.active {
+      background: #0f6b63; color: #fff; border-color: #0f6b63; font-weight: 600;
+    }
+
+    .tab-pane { display: none; }
+    .tab-pane.active { display: block; }
+
+    .setting-row {
+      display: grid; grid-template-columns: 240px 1fr; gap: 16px; align-items: center;
+      padding: 14px 0; border-bottom: 1px solid #eef2f6;
+    }
+    .setting-label { font-weight: 600; color: #0b2239; }
+    .setting-input, .setting-select {
+      width: 100%; max-width: 460px; height: 40px; padding: 0 12px;
+      border: 1px solid #cbd5e1; border-radius: 8px;
+      font-family: 'Poppins', sans-serif; font-size: 13px; background: #fff;
+    }
+
+    .form-footer {
+      display: flex; justify-content: space-between; align-items: center; gap: 12px;
+      margin-top: 22px; flex-wrap: wrap;
+    }
+    .btn-primary-erp {
+      height: 40px; display: inline-flex; align-items: center; justify-content: center;
+      background: #0f9d8a; color: #fff; border: none; border-radius: 8px;
+      padding: 0 20px; font-size: 13px; font-weight: 600; cursor: pointer;
+      font-family: 'Poppins', sans-serif;
+    }
+    .btn-primary-erp:hover { background: #0c8575; }
+    .btn-sm {
+      border: 1px solid #cbd5e1; background: #fff; border-radius: 6px;
+      padding: 5px 10px; font-size: 12px; font-weight: 500;
+      font-family: 'Poppins', sans-serif; cursor: pointer;
+    }
+    .flash-box {
+      padding: 12px 16px; border-radius: 8px; margin-bottom: 14px;
+      background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; font-size: 13px;
+    }
+
+    @media (max-width: 1280px) { .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 900px) {
+      .erp-shell { flex-direction: column; }
+      .sidebar { width: 100%; min-width: 0; }
+      .kpi-grid { grid-template-columns: 1fr; }
+      .setting-row { grid-template-columns: 1fr; gap: 6px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="erp-shell">
+    {% set active_nav = 'system_settings' %}
+    {% include 'partials/_sidebar.html' %}
+
+    <div class="erp-main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="btn-sm" onclick="document.getElementById('sidebar')?.classList.toggle('open')">&#9776;</button>
+          <input type="text" class="topbar-search" id="settingsFilter" placeholder="Search setting..." oninput="filterSettingsRows(this.value)" />
+        </div>
+        <div class="topbar-right">
+          <span class="pill-online">System Online</span>
+          <span id="topbarDateTime" style="color:#475569; font-weight:500; white-space:nowrap;"></span>
+          <button type="button" class="bell-btn" title="Notifications" aria-label="Notifications">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
+              <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+            </svg>
+            <span class="bell-dot"></span>
+          </button>
+          <div class="admin-chip">
+            <span class="admin-avatar">ER</span>
+            <span>ERP Admin</span>
+          </div>
+        </div>
+      </header>
+
+      <main class="page-body">
+        <div class="page-banner">
+          <div>
+            <h1>System Settings</h1>
+            <p>Configure system settings, security policies, alerts, and preferences.</p>
+          </div>
+          <div class="banner-actions">
+            <span class="pill-db">{{ 'DB Connected' if db_connected else 'DB Unavailable' }}</span>
+          </div>
+        </div>
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+          {% if messages %}
+            {% for category, message in messages %}
+              <div class="flash-box">{{ message }}</div>
+            {% endfor %}
+          {% endif %}
+        {% endwith %}
+
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-left">
+              <div class="kpi-ico">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06"/>
+                </svg>
+              </div>
+              <div>
+                <div class="kpi-label">Configured Keys</div>
+                <div class="kpi-value">{{ stats.total_keys }}</div>
+              </div>
+            </div>
+            <span class="kpi-chip">KEY</span>
+          </div>
+
+          <div class="kpi-card">
+            <div class="kpi-left">
+              <div class="kpi-ico">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/>
+                </svg>
+              </div>
+              <div>
+                <div class="kpi-label">Sections</div>
+                <div class="kpi-value">{{ stats.categories_count }}</div>
+              </div>
+            </div>
+            <span class="kpi-chip">TAB</span>
+          </div>
+
+          <div class="kpi-card">
+            <div class="kpi-left">
+              <div class="kpi-ico">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>
+                </svg>
+              </div>
+              <div>
+                <div class="kpi-label">Active Tab Keys</div>
+                <div class="kpi-value">{{ stats.active_tab_count }}</div>
+              </div>
+            </div>
+            <span class="kpi-chip">ACT</span>
+          </div>
+
+          <div class="kpi-card">
+            <div class="kpi-left">
+              <div class="kpi-ico">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
+                </svg>
+              </div>
+              <div>
+                <div class="kpi-label">Last Updated</div>
+                <div class="kpi-value-date">{{ stats.last_updated }}</div>
+              </div>
+            </div>
+            <span class="kpi-chip">UPD</span>
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-head">
+            <h2>Configuration Workspace</h2>
+            <span class="panel-meta" id="activeTabLabel">{{ active_tab }}</span>
+          </div>
+          <div class="panel-body">
+            <div class="tabs-bar" role="tablist">
+              {% for tab in ['General', 'Security', 'Notifications', 'Integrations', 'Appearance'] %}
+                <button type="button" class="tab-btn {% if active_tab == tab %}active{% endif %}" data-tab="{{ tab }}" onclick="switchSettingsTab('{{ tab }}')">{{ tab }}</button>
+              {% endfor %}
+            </div>
+            {% set gen = settings_by_cat.get('General', {}) %}
+            <form class="tab-pane {% if active_tab == 'General' %}active{% endif %}" data-pane="General" onsubmit="saveSettingsTab(event, 'General')">
+              <div class="setting-row">
+                <label class="setting-label" for="company_name">Company Name:</label>
+                <input type="text" id="company_name" name="company_name" class="setting-input" value="{{ gen.get('company_name', 'Integrated ERP Construction Company') }}" required />
+              </div>
+              <div class="setting-row">
+                <label class="setting-label" for="timezone">Timezone:</label>
+                <select id="timezone" name="timezone" class="setting-select">
+                  {% set tz = gen.get('timezone', 'Asia/Karachi') %}
+                  <option value="Asia/Karachi" {% if tz == 'Asia/Karachi' %}selected{% endif %}>Asia/Karachi</option>
+                  <option value="Asia/Dubai" {% if tz == 'Asia/Dubai' %}selected{% endif %}>Asia/Dubai</option>
+                  <option value="UTC" {% if tz == 'UTC' %}selected{% endif %}>UTC</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <label class="setting-label" for="language">Language:</label>
+                <select id="language" name="language" class="setting-select">
+                  {% set lang = gen.get('language', 'English') %}
+                  <option value="English" {% if lang == 'English' %}selected{% endif %}>English</option>
+                  <option value="Urdu" {% if lang == 'Urdu' %}selected{% endif %}>Urdu</option>
+                </select>
+              </div>
+              <div class="form-footer">
+                <span id="saveMsg_General" style="font-size:12.5px; color:#0f766e; font-weight:600;"></span>
+                <button type="submit" class="btn-primary-erp">Save Settings</button>
+              </div>
+            </form>
+
+            {% set sec = settings_by_cat.get('Security', {}) %}
+            <form class="tab-pane {% if active_tab == 'Security' %}active{% endif %}" data-pane="Security" onsubmit="saveSettingsTab(event, 'Security')">
+              <div class="setting-row">
+                <label class="setting-label" for="session_timeout_mins">Session Timeout (Minutes):</label>
+                <input type="number" min="5" id="session_timeout_mins" name="session_timeout_mins" class="setting-input" value="{{ sec.get('session_timeout_mins', '30') }}" required />
+              </div>
+              <div class="setting-row">
+                <label class="setting-label" for="enforce_2fa">Enforce 2FA for Admins:</label>
+                <select id="enforce_2fa" name="enforce_2fa" class="setting-select">
+                  {% set e2fa = sec.get('enforce_2fa', 'Enabled') %}
+                  <option value="Enabled" {% if e2fa == 'Enabled' %}selected{% endif %}>Enabled</option>
+                  <option value="Optional" {% if e2fa == 'Optional' %}selected{% endif %}>Optional</option>
+                </select>
+              </div>
+              <div class="form-footer">
+                <span id="saveMsg_Security" style="font-size:12.5px; color:#0f766e; font-weight:600;"></span>
+                <button type="submit" class="btn-primary-erp">Save Settings</button>
+              </div>
+            </form>
+
+            {% set noti = settings_by_cat.get('Notifications', {}) %}
+            <form class="tab-pane {% if active_tab == 'Notifications' %}active{% endif %}" data-pane="Notifications" onsubmit="saveSettingsTab(event, 'Notifications')">
+              <div class="setting-row">
+                <label class="setting-label" for="email_alerts">Email Security Alerts:</label>
+                <select id="email_alerts" name="email_alerts" class="setting-select">
+                  {% set ea = noti.get('email_alerts', 'Enabled') %}
+                  <option value="Enabled" {% if ea == 'Enabled' %}selected{% endif %}>Enabled</option>
+                  <option value="Disabled" {% if ea == 'Disabled' %}selected{% endif %}>Disabled</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <label class="setting-label" for="digest_frequency">Digest Frequency:</label>
+                <select id="digest_frequency" name="digest_frequency" class="setting-select">
+                  {% set df = noti.get('digest_frequency', 'Daily') %}
+                  <option value="Realtime" {% if df == 'Realtime' %}selected{% endif %}>Realtime</option>
+                  <option value="Daily" {% if df == 'Daily' %}selected{% endif %}>Daily</option>
+                  <option value="Weekly" {% if df == 'Weekly' %}selected{% endif %}>Weekly</option>
+                </select>
+              </div>
+              <div class="form-footer">
+                <span id="saveMsg_Notifications" style="font-size:12.5px; color:#0f766e; font-weight:600;"></span>
+                <button type="submit" class="btn-primary-erp">Save Settings</button>
+              </div>
+            </form>
+
+            {% set integ = settings_by_cat.get('Integrations', {}) %}
+            <form class="tab-pane {% if active_tab == 'Integrations' %}active{% endif %}" data-pane="Integrations" onsubmit="saveSettingsTab(event, 'Integrations')">
+              <div class="setting-row">
+                <label class="setting-label" for="erp_api_mode">ERP Webhook Mode:</label>
+                <select id="erp_api_mode" name="erp_api_mode" class="setting-select">
+                  {% set mode = integ.get('erp_api_mode', 'Sandbox') %}
+                  <option value="Sandbox" {% if mode == 'Sandbox' %}selected{% endif %}>Sandbox</option>
+                  <option value="Production" {% if mode == 'Production' %}selected{% endif %}>Production</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <label class="setting-label" for="backup_storage">Default Backup Storage:</label>
+                <select id="backup_storage" name="backup_storage" class="setting-select">
+                  {% set bs = integ.get('backup_storage', 'Local Disk') %}
+                  <option value="Local Disk" {% if bs == 'Local Disk' %}selected{% endif %}>Local Disk</option>
+                  <option value="S3 Vault" {% if bs == 'S3 Vault' %}selected{% endif %}>S3 Vault</option>
+                  <option value="NAS" {% if bs == 'NAS' %}selected{% endif %}>NAS</option>
+                </select>
+              </div>
+              <div class="form-footer">
+                <span id="saveMsg_Integrations" style="font-size:12.5px; color:#0f766e; font-weight:600;"></span>
+                <button type="submit" class="btn-primary-erp">Save Settings</button>
+              </div>
+            </form>
+
+            {% set app_s = settings_by_cat.get('Appearance', {}) %}
+            <form class="tab-pane {% if active_tab == 'Appearance' %}active{% endif %}" data-pane="Appearance" onsubmit="saveSettingsTab(event, 'Appearance')">
+              <div class="setting-row">
+                <label class="setting-label" for="theme_accent">Primary Accent:</label>
+                <input type="text" id="theme_accent" name="theme_accent" class="setting-input" value="{{ app_s.get('theme_accent', '#0f766e') }}" required />
+              </div>
+              <div class="setting-row">
+                <label class="setting-label" for="sidebar_density">Sidebar Density:</label>
+                <select id="sidebar_density" name="sidebar_density" class="setting-select">
+                  {% set sd = app_s.get('sidebar_density', 'Compact') %}
+                  <option value="Compact" {% if sd == 'Compact' %}selected{% endif %}>Compact</option>
+                  <option value="Comfortable" {% if sd == 'Comfortable' %}selected{% endif %}>Comfortable</option>
+                </select>
+              </div>
+              <div class="form-footer">
+                <span id="saveMsg_Appearance" style="font-size:12.5px; color:#0f766e; font-weight:600;"></span>
+                <button type="submit" class="btn-primary-erp">Save Settings</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const el = document.getElementById("topbarDateTime");
+      if (!el) return;
+      const updateClock = () => {
+        const now = new Date();
+        const d = now.toLocaleDateString("en-US", { month: "short", day: "2-digit", year: "numeric" });
+        const t = now.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
+        el.textContent = `${d} | ${t}`;
+      };
+      updateClock();
+      setInterval(updateClock, 30000);
+    })();
+
+    function switchSettingsTab(tab) {
+      document.querySelectorAll(".tab-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.tab === tab);
+      });
+      document.querySelectorAll(".tab-pane").forEach((p) => {
+        p.classList.toggle("active", p.dataset.pane === tab);
+      });
+      const lbl = document.getElementById("activeTabLabel");
+      if (lbl) lbl.textContent = tab;
+      const url = new URL(window.location.href);
+      url.searchParams.set("tab", tab);
+      window.history.replaceState({}, "", url.toString());
+    }
+
+    function filterSettingsRows(q) {
+      const term = (q || "").trim().toLowerCase();
+      document.querySelectorAll(".tab-pane.active .setting-row").forEach((row) => {
+        const txt = row.textContent.toLowerCase();
+        row.style.display = !term || txt.includes(term) ? "" : "none";
+      });
+    }
+
+    async function saveSettingsTab(e, category) {
+      e.preventDefault();
+      const form = e.target;
+      const settings = {};
+      form.querySelectorAll("input[name], select[name]").forEach((el) => {
+        settings[el.name] = el.value;
+      });
+      const msgEl = document.getElementById(`saveMsg_${category}`);
+      if (msgEl) msgEl.textContent = "Saving...";
+
+      const res = await fetch("{{ url_for('admin.save_system_settings_api') }}", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ category, settings })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        if (msgEl) msgEl.textContent = data.error || "Could not save settings.";
+        return;
+      }
+      if (msgEl) msgEl.textContent = `Saved ${data.saved} setting(s).`;
+      setTimeout(() => window.location.reload(), 450);
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Procurement | {{ company.company_name if company and company.company_name else 'Integrated ERP' }}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0;
+      font-family: 'Poppins', sans-serif !important;
+      font-size: 13px; background: #f4f7f9; color: #0f172a;
+    }
+    .erp-shell { display: flex; min-height: 100vh; width: 100%; }
+
+    /* Sidebar */
+    .sidebar {
+      width: 256px; min-width: 256px; flex-shrink: 0;
+      background: #0b2239; color: #dbe6f0;
+      display: flex; flex-direction: column;
+      justify-content: flex-start !important;
+      padding: 14px 12px !important; gap: 4px;
+    }
+    .sidebar > div:first-child { display: flex; flex-direction: column; }
+    .sidebar .brand {
+      display: flex; align-items: center; gap: 10px;
+      padding: 2px 6px 12px; border-bottom: 1px solid rgba(255,255,255,0.08); margin-bottom: 6px;
+    }
+    .sidebar .brand-badge {
+      background: #0f766e; color: #fff; font-weight: 700;
+      font-size: 12px; padding: 6px 9px; border-radius: 7px; letter-spacing: 0.4px;
+    }
+    .sidebar .brand strong { display: block; font-size: 14px; color: #fff; font-weight: 600; line-height: 1.2; }
+    .sidebar .brand small { display: block; font-size: 10.5px; color: #9fb3c8; line-height: 1.25; }
+    .sidebar .nav-group {
+      font-size: 10px; font-weight: 600; letter-spacing: 0.08em;
+      text-transform: uppercase; color: #7f97ad; padding: 10px 10px 4px !important; margin: 0 !important;
+    }
+    .sidebar .nav-list { list-style: none !important; margin: 0 !important; padding: 0 !important; }
+    .sidebar .nav-list li { list-style: none !important; margin: 1px 0 !important; }
+    .sidebar .nav-link {
+      display: flex; align-items: center; gap: 10px; padding: 7px 11px !important;
+      border-radius: 8px; color: #cbd5e1; text-decoration: none;
+      font-size: 12.5px !important; font-weight: 500; line-height: 1.25 !important;
+    }
+    .sidebar .nav-link:hover { background: rgba(255,255,255,0.08); color: #fff; }
+    .sidebar .nav-link.active { background: #0f6b63; color: #fff; font-weight: 600; }
+    .sidebar svg, .sidebar .nav-ico, svg.nav-ico {
+      width: 17px !important; height: 17px !important; min-width: 17px !important; max-width: 17px !important;
+      flex-shrink: 0 !important; fill: none; stroke: currentColor; stroke-width: 1.8;
+    }
+    .sidebar-foot {
+      margin-top: auto; border-top: 1px solid rgba(255,255,255,0.08);
+      padding: 10px 10px 2px; font-size: 11.5px; color: #9fb3c8;
+    }
+
+    /* Main + Topbar */
+    .erp-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+    .topbar {
+      height: 64px; background: #ffffff; border-bottom: 1px solid #e2e8f0;
+      padding: 0 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    }
+    .topbar-left { display: flex; align-items: center; gap: 12px; flex: 1; }
+    .topbar-search {
+      width: 100%; max-width: 340px; padding: 9px 14px;
+      border: 1px solid #cbd5e1; border-radius: 10px;
+      font-size: 13px; font-family: 'Poppins', sans-serif; background: #ffffff;
+    }
+    .topbar-right { display: flex; align-items: center; gap: 12px; font-size: 12px; }
+    .pill-online {
+      background: #dcfce7; color: #0f766e; font-weight: 600;
+      padding: 6px 12px; border-radius: 999px; white-space: nowrap;
+    }
+    .bell-btn {
+      position: relative; width: 34px; height: 34px; border-radius: 999px;
+      border: 1px solid #e2e8f0; background: #f8fafc; color: #0f172a;
+      display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+    }
+    .bell-dot {
+      position: absolute; top: 5px; right: 6px; width: 7px; height: 7px;
+      border-radius: 999px; background: #ef4444;
+    }
+    .admin-chip {
+      display: flex; align-items: center; gap: 8px; background: #f8fafc;
+      border: 1px solid #e2e8f0; padding: 4px 10px 4px 5px; border-radius: 999px;
+      font-weight: 600; color: #0f172a; white-space: nowrap;
+    }
+    .admin-avatar {
+      width: 28px; height: 28px; border-radius: 999px; background: #0b2239;
+      color: #fff; font-size: 11px; display: flex; align-items: center; justify-content: center;
+    }
+
+    .page-body { padding: 20px 24px 28px; }
+
+    /* Hero Banner */
+    .page-banner {
+      display: flex; justify-content: space-between; align-items: center; gap: 16px;
+      background: linear-gradient(90deg, #032629 0%, #0a7a6c 100%);
+      border: 1px solid #0f766e; border-radius: 14px;
+      box-shadow: 0 8px 20px rgba(3, 38, 41, 0.14);
+      color: #fff; padding: 20px 24px; margin-bottom: 18px;
+    }
+    .page-banner h1 { font-size: 23px; font-weight: 700; line-height: 1.2; margin: 0; }
+    .page-banner p { font-size: 13px; font-weight: 400; line-height: 1.4; margin: 4px 0 0; color: rgba(255,255,255,0.92); }
+    .banner-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .pill-db {
+      padding: 7px 12px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.28); color: #fff;
+      white-space: nowrap;
+    }
+
+    /* KPI Cards */
+    .kpi-grid {
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-bottom: 18px;
+    }
+    .kpi-card {
+      background: #fff; border-radius: 14px; padding: 18px 20px;
+      border: 1.5px solid #0f766e; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+      display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;
+    }
+    .kpi-label { font-size: 12.5px; color: #475569; margin-bottom: 6px; font-weight: 500; }
+    .kpi-value { font-size: 24px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; color: #0f172a; }
+    .kpi-chip {
+      background: #e6f4f1; color: #0f766e; font-size: 11px; font-weight: 700;
+      padding: 4px 8px; border-radius: 8px; white-space: nowrap;
+    }
+
+    /* Panel + Toolbar */
+    .panel-card {
+      background: #fff; border-radius: 14px; overflow: hidden;
+      border: 1.5px solid #0f766e; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+    }
+    .panel-head {
+      background: linear-gradient(90deg, #032629 0%, #0a7a6c 100%);
+      color: #fff; padding: 14px 20px; display: flex; justify-content: space-between; align-items: center;
+    }
+    .panel-head h2 { font-size: 15.5px; font-weight: 600; margin: 0; }
+    .panel-meta { font-size: 12px; color: rgba(255,255,255,0.9); font-weight: 500; }
+    .panel-body { padding: 18px 20px; }
+
+    .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 16px; }
+    .toolbar input, .toolbar select {
+      height: 38px; padding: 0 12px; border: 1px solid #cbd5e1; border-radius: 8px;
+      font-size: 13px; font-family: 'Poppins', sans-serif; background: #fff;
+    }
+    .toolbar input { flex: 1; min-width: 210px; }
+    .btn-primary-erp, .btn-filter, .btn-reset {
+      height: 38px; display: inline-flex; align-items: center; justify-content: center;
+      white-space: nowrap; background: #0f9d8a; color: #fff; border: none; border-radius: 8px;
+      padding: 0 16px; font-size: 13px; font-weight: 600; cursor: pointer;
+      font-family: 'Poppins', sans-serif; text-decoration: none;
+    }
+    .btn-primary-erp:hover, .btn-filter:hover { background: #0c8575; }
+    .btn-reset { background: #fff; color: #0f172a; border: 1px solid #cbd5e1; padding: 0 14px; }
+
+    table.erp-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    table.erp-table th {
+      background: #0b2239; color: #fff; text-align: left;
+      padding: 12px 14px; font-size: 12.5px; font-weight: 600; white-space: nowrap;
+    }
+    table.erp-table td {
+      padding: 12px 14px; border-bottom: 1px solid #eef2f6;
+      font-variant-numeric: tabular-nums; vertical-align: middle;
+    }
+    .badge-st { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 600; }
+    .st-approved { background: #dcfce7; color: #166534; }
+    .st-pending { background: #fef3c7; color: #b45309; }
+    .st-ordered { background: #e0e7ff; color: #3730a3; }
+    .st-rejected { background: #fee2e2; color: #b91c1c; }
+
+    .action-btns { display: flex; gap: 8px; }
+    .btn-sm {
+      border: 1px solid #cbd5e1; background: #fff; border-radius: 6px;
+      padding: 5px 10px; font-size: 12px; font-weight: 500;
+      font-family: 'Poppins', sans-serif; cursor: pointer;
+    }
+    .btn-sm.danger { border-color: #fecaca; color: #b91c1c; background: #fef2f2; }
+    .flash-box {
+      padding: 12px 16px; border-radius: 8px; margin-bottom: 14px;
+      background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; font-size: 13px;
+    }
+
+    @media (max-width: 1100px) { .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 900px) {
+      .erp-shell { flex-direction: column; }
+      .sidebar { width: 100%; min-width: 0; }
+      .kpi-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="erp-shell">
+    {% set active_nav = 'procurement' %}
+    {% include 'partials/_sidebar.html' %}
+
+    <div class="erp-main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="btn-sm" onclick="document.getElementById('sidebar')?.classList.toggle('open')">&#9776;</button>
+          <input type="text" class="topbar-search" id="quickSearch" value="{{ filters.q }}" placeholder="Search anything..." />
+        </div>
+        <div class="topbar-right">
+          <span class="pill-online">System Online</span>
+          <span id="topbarDateTime" style="color:#475569; font-weight:500; white-space:nowrap;"></span>
+          <button type="button" class="bell-btn" title="Notifications" aria-label="Notifications">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
+              <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+            </svg>
+            <span class="bell-dot"></span>
+          </button>
+          <div class="admin-chip">
+            <span class="admin-avatar">ER</span>
+            <span>ERP Admin</span>
+          </div>
+        </div>
+      </header>
+
+      <main class="page-body">
+        <div class="page-banner">
+          <div>
+            <h1>Procurement</h1>
+            <p>Manage procurement requests and purchase orders across ERP sites.</p>
+          </div>
+          <div class="banner-actions">
+            <span class="pill-db">{{ 'DB Connected' if db_connected else 'DB Unavailable' }}</span>
+            <button type="button" class="btn-primary-erp" onclick="openProcurementModal()">+ New Request</button>
+          </div>
+        </div>
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+          {% if messages %}
+            {% for category, message in messages %}
+              <div class="flash-box">{{ message }}</div>
+            {% endfor %}
+          {% endif %}
+        {% endwith %}
+
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div>
+              <div class="kpi-label">Total Requests</div>
+              <div class="kpi-value">{{ stats.total_requests }}</div>
+            </div>
+            <span class="kpi-chip">REQ</span>
+          </div>
+          <div class="kpi-card">
+            <div>
+              <div class="kpi-label">Open Requests</div>
+              <div class="kpi-value">{{ stats.open_requests }}</div>
+            </div>
+            <span class="kpi-chip">OPN</span>
+          </div>
+          <div class="kpi-card">
+            <div>
+              <div class="kpi-label">Purchase Orders</div>
+              <div class="kpi-value">{{ stats.purchase_orders }}</div>
+            </div>
+            <span class="kpi-chip">PO</span>
+          </div>
+          <div class="kpi-card">
+            <div>
+              <div class="kpi-label">Estimated Cost</div>
+              <div class="kpi-value">
+                {% if stats.total_cost == 'Unavailable' %}
+                  Unavailable
+                {% else %}
+                  PKR {{ "{:,.0f}".format(stats.total_cost) }}
+                {% endif %}
+              </div>
+            </div>
+            <span class="kpi-chip">PKR</span>
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-head">
+            <h2>Procurement Requests Directory</h2>
+            <span class="panel-meta">{{ procurement_data|length }} record(s)</span>
+          </div>
+          <div class="panel-body">
+            <form method="GET" action="{{ url_for('admin.procurement_management') }}" class="toolbar">
+              <input type="text" name="q" id="filterQ" value="{{ filters.q }}" placeholder="Search by request no., item, or supplier..." />
+              <select name="status" onchange="this.form.submit()">
+                <option value="">All Status</option>
+                <option value="Pending" {% if filters.status == 'Pending' %}selected{% endif %}>Pending</option>
+                <option value="Approved" {% if filters.status == 'Approved' %}selected{% endif %}>Approved</option>
+                <option value="Ordered" {% if filters.status == 'Ordered' %}selected{% endif %}>Ordered</option>
+                <option value="Rejected" {% if filters.status == 'Rejected' %}selected{% endif %}>Rejected</option>
+              </select>
+              <button type="submit" class="btn-filter">Filter</button>
+              <a href="{{ url_for('admin.procurement_management') }}" class="btn-reset">Reset</a>
+            </form>
+
+            <div style="overflow-x:auto;">
+              <table class="erp-table">
+                <thead>
+                  <tr>
+                    <th>Request No.</th>
+                    <th>Item</th>
+                    <th>Quantity</th>
+                    <th>Supplier</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for row in procurement_data %}
+                    <tr>
+                      <td><strong>{{ row.request_no }}</strong></td>
+                      <td>{{ row.item_name }}</td>
+                      <td>{{ "{:g}".format(row.quantity or 0) }} {{ row.unit or 'units' }}</td>
+                      <td>{{ row.supplier_name or '-' }}</td>
+                      <td>
+                        {% if row.status == 'Approved' %}
+                          <span class="badge-st st-approved">Approved</span>
+                        {% elif row.status == 'Ordered' %}
+                          <span class="badge-st st-ordered">Ordered</span>
+                        {% elif row.status == 'Rejected' %}
+                          <span class="badge-st st-rejected">Rejected</span>
+                        {% else %}
+                          <span class="badge-st st-pending">Pending</span>
+                        {% endif %}
+                      </td>
+                      <td>
+                        <div class="action-btns">
+                          <button type="button" class="btn-sm"
+                            data-id="{{ row.id }}"
+                            data-req="{{ row.request_no|e }}"
+                            data-item="{{ row.item_name|e }}"
+                            data-qty="{{ row.quantity or 0 }}"
+                            data-unit="{{ (row.unit or 'units')|e }}"
+                            data-supplier="{{ (row.supplier_name or '')|e }}"
+                            data-cost="{{ row.estimated_cost or 0 }}"
+                            data-status="{{ row.status }}"
+                            data-notes="{{ (row.notes or '')|e }}"
+                            onclick="openProcurementModal(this)">Edit</button>
+                          <button type="button" class="btn-sm danger" onclick="deleteProcurement({{ row.id }})">Delete</button>
+                        </div>
+                      </td>
+                    </tr>
+                  {% else %}
+                    <tr>
+                      <td colspan="6" style="text-align:center; color:#64748b; padding:24px;">
+                        No procurement requests found.
+                      </td>
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+  <style>
+    .modal-backdrop-erp {
+      position: fixed; inset: 0; background: rgba(15, 23, 42, 0.55);
+      display: none; align-items: center; justify-content: center; z-index: 9999;
+    }
+    .modal-backdrop-erp.open { display: flex; }
+    .modal-card-erp { width: 100%; max-width: 520px; background: #fff; border-radius: 12px; padding: 22px; }
+    .form-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .form-group { margin-bottom: 12px; }
+    .form-group label { display: block; font-size: 12.5px; font-weight: 600; margin-bottom: 4px; }
+    .form-group input, .form-group select, .form-group textarea {
+      width: 100%; padding: 9px 12px; border: 1px solid #cbd5e1;
+      border-radius: 8px; font-family: 'Poppins', sans-serif; font-size: 13px;
+    }
+  </style>
+
+  <div class="modal-backdrop-erp" id="procurementModal">
+    <div class="modal-card-erp">
+      <h3 id="procurementModalTitle" style="margin-top:0;">New Procurement Request</h3>
+      <form id="procurementForm" onsubmit="submitProcurementForm(event)">
+        <input type="hidden" id="procId" />
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="procNo">Request No.</label>
+            <input type="text" id="procNo" placeholder="PR-004" required />
+          </div>
+          <div class="form-group">
+            <label for="procStatus">Status</label>
+            <select id="procStatus">
+              <option value="Pending">Pending</option>
+              <option value="Approved">Approved</option>
+              <option value="Ordered">Ordered</option>
+              <option value="Rejected">Rejected</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="procItem">Item</label>
+          <input type="text" id="procItem" required />
+        </div>
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="procQty">Quantity</label>
+            <input type="number" step="0.01" min="0.01" id="procQty" required />
+          </div>
+          <div class="form-group">
+            <label for="procUnit">Unit</label>
+            <input type="text" id="procUnit" value="kg" required />
+          </div>
+        </div>
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="procSupplier">Supplier</label>
+            <input type="text" id="procSupplier" />
+          </div>
+          <div class="form-group">
+            <label for="procCost">Estimated Cost (PKR)</label>
+            <input type="number" step="0.01" min="0" id="procCost" value="0" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="procNotes">Notes</label>
+          <textarea id="procNotes" rows="2"></textarea>
+        </div>
+        <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:14px;">
+          <button type="button" class="btn-sm" onclick="closeProcurementModal()">Cancel</button>
+          <button type="submit" class="btn-primary-erp">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const el = document.getElementById("topbarDateTime");
+      if (!el) return;
+      const updateClock = () => {
+        const now = new Date();
+        const d = now.toLocaleDateString("en-US", { month: "short", day: "2-digit", year: "numeric" });
+        const t = now.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
+        el.textContent = `${d} | ${t}`;
+      };
+      updateClock();
+      setInterval(updateClock, 30000);
+    })();
+
+    document.getElementById("quickSearch")?.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") {
+        const q = document.getElementById("filterQ");
+        if (q) { q.value = this.value.trim(); q.form.submit(); }
+      }
+    });
+
+    function openProcurementModal(btn = null) {
+      document.getElementById("procId").value = btn ? btn.dataset.id : "";
+      document.getElementById("procNo").value = btn ? btn.dataset.req : "";
+      document.getElementById("procItem").value = btn ? btn.dataset.item : "";
+      document.getElementById("procQty").value = btn ? btn.dataset.qty : "";
+      document.getElementById("procUnit").value = btn ? btn.dataset.unit : "kg";
+      document.getElementById("procSupplier").value = btn ? btn.dataset.supplier : "";
+      document.getElementById("procCost").value = btn ? btn.dataset.cost : "0";
+      document.getElementById("procStatus").value = btn ? btn.dataset.status : "Pending";
+      document.getElementById("procNotes").value = btn ? btn.dataset.notes : "";
+      document.getElementById("procurementModalTitle").textContent = btn ? "Edit Request" : "New Procurement Request";
+      document.getElementById("procurementModal").classList.add("open");
+    }
+
+    function closeProcurementModal() {
+      document.getElementById("procurementModal").classList.remove("open");
+    }
+
+    async function submitProcurementForm(e) {
+      e.preventDefault();
+      const payload = {
+        id: document.getElementById("procId").value || null,
+        request_no: document.getElementById("procNo").value.trim(),
+        item_name: document.getElementById("procItem").value.trim(),
+        quantity: Number(document.getElementById("procQty").value || 0),
+        unit: document.getElementById("procUnit").value.trim() || "units",
+        supplier_name: document.getElementById("procSupplier").value.trim(),
+        estimated_cost: Number(document.getElementById("procCost").value || 0),
+        status: document.getElementById("procStatus").value,
+        notes: document.getElementById("procNotes").value.trim()
+      };
+      const res = await fetch("{{ url_for('admin.save_procurement_api') }}", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        alert(data.error || "Could not save procurement request.");
+        return;
+      }
+      window.location.reload();
+    }
+
+    async function deleteProcurement(id) {
+      if (!confirm("Delete this procurement request?")) return;
+      const res = await fetch(`/admin/api/procurement/${id}`, { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        alert(data.error || "Could not delete procurement request.");
+        return;
+      }
+      window.location.reload();
+    }
+  </script>
+</body>
+</html>
