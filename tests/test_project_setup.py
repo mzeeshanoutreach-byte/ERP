@@ -807,3 +807,18 @@ def test_operational_inventory_ledger_and_atomic_audit_are_wired_end_to_end():
     assert "log_audit_event(" not in routes
     assert "WHERE id = %s FOR UPDATE" in routes
     assert 'mode not in {"set", "issue", "receive"}' in routes
+
+
+
+def test_schedule_and_workflow_statuses_are_server_controlled_and_transition_guarded():
+    routes = (ROOT / "routes" / "operational_overview_routes.py").read_text(encoding="utf-8")
+    scheduling = (ROOT / "templates" / "operations" / "scheduling.html").read_text(encoding="utf-8")
+    procurement = (ROOT / "templates" / "operations" / "procurement.html").read_text(encoding="utf-8")
+    contracts = (ROOT / "templates" / "operations" / "contracts.html").read_text(encoding="utf-8")
+    assert "_derive_schedule_status(actual_pct" in routes
+    assert "transitions" not in routes or "allowed =" in routes
+    assert 'if record["status"] != "Pending"' in routes
+    assert 'id="tStatus"' not in scheduling
+    assert 'id="pStatus"' not in scheduling
+    assert "elif st == 'approved'" in procurement
+    assert "vst == 'pending'" in contracts

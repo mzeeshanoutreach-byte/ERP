@@ -574,6 +574,13 @@ def test_material_request_quality_log_and_variation_workflows(mysql_case):
     )
     assert material.status_code == 200, material.get_data(as_text=True)
     mr = _db_row("SELECT id FROM ops_material_requests WHERE mr_no=%s", (f"MR-{suffix}",))
+    bypass_approval = client.post(
+        f"/operations/api/material-requests/{mr['id']}/status",
+        json={"status": "PO Issued", "po_ref": f"PO-{suffix}"},
+        headers=headers,
+    )
+    assert bypass_approval.status_code == 409
+
     mr_status = client.post(
         f"/operations/api/material-requests/{mr['id']}/status",
         json={"status": "Approved"},
@@ -581,6 +588,26 @@ def test_material_request_quality_log_and_variation_workflows(mysql_case):
     )
     assert mr_status.status_code == 200
     assert _db_row("SELECT status FROM ops_material_requests WHERE id=%s", (mr["id"],))["status"] == "Approved"
+
+    missing_po = client.post(
+        f"/operations/api/material-requests/{mr['id']}/status",
+        json={"status": "PO Issued"},
+        headers=headers,
+    )
+    assert missing_po.status_code == 400
+    issued_po = client.post(
+        f"/operations/api/material-requests/{mr['id']}/status",
+        json={"status": "PO Issued", "po_ref": f"PO-{suffix}"},
+        headers=headers,
+    )
+    assert issued_po.status_code == 200
+    assert _db_row("SELECT status, po_ref FROM ops_material_requests WHERE id=%s", (mr["id"],))["status"] == "PO Issued"
+    reopen = client.post(
+        f"/operations/api/material-requests/{mr['id']}/status",
+        json={"status": "Pending"},
+        headers=headers,
+    )
+    assert reopen.status_code == 400
 
     quality = client.post(
         "/operations/api/quality-safety",
@@ -632,6 +659,18 @@ def test_material_request_quality_log_and_variation_workflows(mysql_case):
     )
     assert approved.status_code == 200
     assert _db_row("SELECT status FROM ops_variation_orders WHERE id=%s", (vo_id,))["status"] == "Approved"
+    reopen_vo = client.post(
+        f"/operations/api/vos/{vo_id}/status",
+        json={"status": "Pending"},
+        headers=headers,
+    )
+    assert reopen_vo.status_code == 400
+    reverse_decision = client.post(
+        f"/operations/api/vos/{vo_id}/status",
+        json={"status": "Rejected"},
+        headers=headers,
+    )
+    assert reverse_decision.status_code == 409
 
 
 def test_concurrent_inventory_issues_are_serialized_and_never_go_negative(mysql_case):
@@ -833,3 +872,35 @@ def test_parallel_schedule_page_reads_preserve_project_isolation(mysql_case):
     for status_code, html, foreign_code in results:
         assert status_code == 200
         assert foreign_code not in html
+
+
+
+def test_schedule_status_is_derived_from_progress_and_due_date(mysql_case):
+    client, headers = _client(mysql_case, "pm_a")
+    suffix = mysql_case["suffix"]
+    project_code = mysql_case["projects"]["pm_a"]["code"]
+    today = date.today().isoformat()
+
+    created = client.post(
+        "/operations/api/schedule-tasks",
+        json={
+            "task_code": f"SCH-C-{suffix}", "project_code": project_code,
+            "task_title": "Completed task status check", "start_date": today,
+            "due_date": today, "planned_pct": 80, "actual_pct": 100,
+            "status": "Not Started",
+        },
+        headers=headers,
+    )
+    assert created.status_code == 200, created.get_data(as_text=True)
+    assert created.get_json()["status"] == "Completed"
+    task = _db_row("SELECT id, status FROM ops_schedule_tasks WHERE task_code=%s", (f"SCH-C-{suffix}",))
+    assert task["status"] == "Completed"
+
+    updated = client.post(
+        f"/operations/api/schedule-tasks/{task['id']}/progress",
+        json={"actual_pct": 50, "status": "Completed"},
+        headers=headers,
+    )
+    assert updated.status_code == 200, updated.get_data(as_text=True)
+    assert updated.get_json()["status"] == "In Progress"
+    assert _db_row("SELECT status FROM ops_schedule_tasks WHERE id=%s", (task["id"],))["status"] == "In Progress"
