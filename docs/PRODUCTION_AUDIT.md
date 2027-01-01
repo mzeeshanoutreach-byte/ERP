@@ -20,7 +20,7 @@ The current review branch closes several foundational defects: cross-project ope
 | User interface | Jinja server-rendered HTML; admin and operations page families | Repeated templates and inline scripts; browser e2e coverage absent |
 | Authentication | Signed Flask session cookie, Werkzeug password hashes, DB account/role revalidation | No server-side session revocation/version, shared IP rate limits or end-to-end mail delivery |
 | Authorization | Role checks, DB permission rows, project assignment helpers | DB permission catalogue and route role maps are not one authoritative policy |
-| Database | MySQL 8 schema snapshot, 35 tables | Duplicate project/inventory concepts, sparse foreign keys, no migrations framework |
+| Database | MySQL 8 schema snapshot, 36 tables | Duplicate project/inventory concepts, sparse foreign keys, no migrations framework |
 | Operational domain | Contracts, variations, schedules, material requests, stock and quality/safety rows | Workflow state machines, audit/ledger and engineering planning depth incomplete |
 | Finance | Transaction, invoice, account tables and screens | No verified contract-to-bill-to-certified-to-paid ledger or profit calculation |
 | Integrations | Vercel config and SMTP helper foundation | No P6, Power BI, object storage, backup provider or verified import/export pipeline |
@@ -148,3 +148,12 @@ The review branch adds an inventory movement ledger for opening stock, receipts,
 Operational write audit events are inserted before commit on the business connection. The previous pattern of committing a business change and attempting its audit entry on a separate connection has been removed from all 13 operational write handlers. An audit insert failure now aborts the business transaction rather than silently losing the audit record.
 
 The ledger does not yet replace the duplicate legacy administration inventory model or implement purchase-order receiving, returns, inter-store transfers or reservations. Existing installations must take a verified backup and apply migration 0003 before deploying the new inventory workflows. The repository still requires managed Preview/Production testing, browser acceptance, observability and representative load tests.
+
+
+## Third-pass security and release-readiness controls
+
+A database-backed `users.session_version` is now checked on every route protected by the shared login wrapper. Password changes and setup-token redemption increment it; role, profile/security edits, reset approvals, account status changes and lockouts invalidate older browser sessions. The current browser is kept signed in after a self-service password change by updating its cookie version after the database commit. Login queries lock the user row while failed attempts are updated so concurrent attempts do not overwrite the same counter. Unknown-email login attempts perform a dummy password-hash check.
+
+The `/readyz` probe now checks both MySQL connectivity and the presence of the session-version column and inventory movement table. A database that has not applied migrations 0003 and 0004 is not reported ready. The probe is a compatibility gate, not a general migration tracker.
+
+This does not complete authentication abuse protection: a shared IP/email rate limiter, edge/WAF controls and provider-side recovery email delivery are still required. Apply migrations 0002, 0003 and 0004 in order to an existing database after a verified backup. The current code has not been deployed to a managed staging or production environment.

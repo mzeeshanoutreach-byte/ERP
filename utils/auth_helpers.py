@@ -36,7 +36,7 @@ def login_required(f):
             conn = get_db_connection()
             cursor = conn.cursor(dictionary=True)
             cursor.execute(
-                "SELECT id, full_name, email, role, is_active, account_status, locked_until "
+                "SELECT id, full_name, email, role, is_active, account_status, locked_until, session_version "
                 "FROM users WHERE id = %s LIMIT 1",
                 (user_id,),
             )
@@ -52,6 +52,19 @@ def login_required(f):
             ):
                 session.clear()
                 flash("Your account is inactive or locked. Contact an Administrator if you need help.", "warning")
+                return redirect(url_for("auth.login"))
+
+            try:
+                database_version = int(user.get("session_version"))
+                cookie_version = int(session.get("session_version"))
+            except (TypeError, ValueError):
+                database_version = None
+                cookie_version = None
+            if database_version is None or cookie_version != database_version:
+                session.clear()
+                if _expects_json_response():
+                    return jsonify({"ok": False, "error": "Your session is no longer valid. Please sign in again."}), 401
+                flash("Your session has expired because your account security details changed. Please sign in again.", "warning")
                 return redirect(url_for("auth.login"))
 
             # Refresh role and identity from the database so privilege changes

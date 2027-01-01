@@ -98,7 +98,10 @@ def readyz():
         cursor = conn.cursor()
         cursor.execute("SELECT 1")
         cursor.fetchone()
-        response = jsonify({"status": "ready", "database": "available"})
+        # Refuse traffic when required schema migrations have not been applied.
+        cursor.execute("SELECT session_version FROM users LIMIT 0")
+        cursor.execute("SELECT id FROM ops_inventory_movements LIMIT 0")
+        response = jsonify({"status": "ready", "database": "available", "schema": "compatible"})
         response.headers["Cache-Control"] = "no-store"
         return response, 200
     except Exception:

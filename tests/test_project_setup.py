@@ -135,7 +135,7 @@ def test_database_dashboard_uses_actual_schema_tables():
 
 def test_authenticated_requests_revalidate_account_state():
     helpers = (ROOT / "utils" / "auth_helpers.py").read_text(encoding="utf-8")
-    assert "SELECT id, full_name, email, role, is_active, account_status, locked_until" in helpers
+    assert "SELECT id, full_name, email, role, is_active, account_status, locked_until, session_version" in helpers
     assert "session.clear()" in helpers
     assert 'status in {"Inactive", "Disabled"}' in helpers
 
@@ -226,8 +226,12 @@ def test_readyz_checks_database_and_closes_connection(monkeypatch):
     monkeypatch.setattr(app_module, "get_db_connection", Mock(return_value=connection))
     response = app_module.app.test_client().get("/readyz")
     assert response.status_code == 200
-    assert response.get_json() == {"status": "ready", "database": "available"}
-    cursor.execute.assert_called_once_with("SELECT 1")
+    assert response.get_json() == {"status": "ready", "database": "available", "schema": "compatible"}
+    assert [call.args[0] for call in cursor.execute.call_args_list] == [
+        "SELECT 1",
+        "SELECT session_version FROM users LIMIT 0",
+        "SELECT id FROM ops_inventory_movements LIMIT 0",
+    ]
     cursor.close.assert_called_once()
     connection.close.assert_called_once()
 
@@ -368,7 +372,8 @@ def test_operation_routes_use_module_specific_role_policies():
 
 def test_operational_api_errors_do_not_return_database_exception_details():
     routes = (ROOT / "routes" / "operational_overview_routes.py").read_text(encoding="utf-8")
-    assert 'jsonify({"ok": False, "error": str(exc)})' not in routes
+    assert 'jsonify({"ok": False, "error": str(exc)}), 500' not in routes
+    assert 'jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500' in routes
     assert "Operational database operation failed." in routes
 
 
@@ -822,3 +827,15 @@ def test_schedule_and_workflow_statuses_are_server_controlled_and_transition_gua
     assert 'id="pStatus"' not in scheduling
     assert "elif st == 'approved'" in procurement
     assert "vst == 'pending'" in contracts
+
+
+
+def test_session_version_revocation_is_checked_and_updated_for_security_events():
+    helpers = (ROOT / "utils" / "auth_helpers.py").read_text(encoding="utf-8")
+    auth = (ROOT / "routes" / "auth_routes.py").read_text(encoding="utf-8")
+    admin = (ROOT / "routes" / "admin_routes.py").read_text(encoding="utf-8")
+    schema = (ROOT / "database" / "schema.sql").read_text(encoding="utf-8")
+    assert "database_version" in helpers and "cookie_version" in helpers
+    assert "session_version = session_version + 1" in auth
+    assert "session_version = session_version + 1" in admin
+    assert "`session_version` int unsigned NOT NULL DEFAULT '0'" in schema

@@ -17,9 +17,10 @@ The clean-install snapshot includes the operational project status enum and inve
 ```bash
 mysql -u erp_migrator -p integrated_erp < database/migrations/0002_ops_project_statuses.sql
 mysql -u erp_migrator -p integrated_erp < database/migrations/0003_inventory_movement_ledger.sql
+mysql -u erp_migrator -p integrated_erp < database/migrations/0004_session_version_revocation.sql
 ```
 
-Migration 0003 creates the inventory movement table and carries forward every existing non-zero on-hand balance as an opening entry. This is an additive, re-runnable migration. The repository does not yet have a general-purpose migration tracking/runner; record applied migration numbers in the deployment change log. Review future migrations against the exact production MySQL version in staging.
+Migration 0003 creates the inventory movement table and carries forward every existing non-zero on-hand balance as an opening entry. Migration 0004 adds the database-backed session version used to revoke older signed browser sessions after a password reset/change, role change, lockout or account status/security change. Both migrations are additive and safe to re-run. The repository does not yet have a general-purpose migration tracking/runner; record applied migration numbers in the deployment change log. Review future migrations against the exact production MySQL version in staging. The readiness endpoint now checks that both required schema additions are present before it reports the application ready.
 
 
 ## Local MySQL setup

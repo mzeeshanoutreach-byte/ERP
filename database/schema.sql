@@ -840,6 +840,7 @@ CREATE TABLE `users` (
   `locked_until` datetime DEFAULT NULL,
   `last_login_at` datetime DEFAULT NULL,
   `must_set_password` tinyint(1) NOT NULL DEFAULT '0',
+  `session_version` int unsigned NOT NULL DEFAULT '0',
   PRIMARY KEY (`id`),
   UNIQUE KEY `email` (`email`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

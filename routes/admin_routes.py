@@ -349,6 +349,8 @@ def user_management():
                 if account_status == "Active" and "locked_until" in u_cols:
                     sets.append("locked_until = NULL")
 
+                if "session_version" in u_cols:
+                    sets.append("session_version = session_version + 1")
                 params.append(user_id)
                 cursor.execute(f"UPDATE users SET {', '.join(sets)} WHERE id = %s", tuple(params))
 
@@ -388,8 +390,16 @@ def user_management():
 
                 if action_type == "reset_password":
                     raw_token, exp = _issue_password_setup_token(cursor, user_id, actor_id)
+                    reset_sets = []
                     if "must_set_password" in u_cols:
-                        cursor.execute("UPDATE users SET must_set_password = 1 WHERE id = %s", (user_id,))
+                        reset_sets.append("must_set_password = 1")
+                    if "session_version" in u_cols:
+                        reset_sets.append("session_version = session_version + 1")
+                    if reset_sets:
+                        cursor.execute(
+                            f"UPDATE users SET {', '.join(reset_sets)} WHERE id = %s",
+                            (user_id,),
+                        )
                     _write_audit(
                         cursor, actor_id, "RESET_PASSWORD_INVITE", user_id,
                         f"Issued reset link for {target['email']}",
@@ -417,6 +427,8 @@ def user_management():
                         sets.append("failed_login_attempts = 0")
                     if "locked_until" in u_cols:
                         sets.append("locked_until = NULL")
+                if "session_version" in u_cols:
+                    sets.append("session_version = session_version + 1")
                 params.append(user_id)
                 cursor.execute(f"UPDATE users SET {', '.join(sets)} WHERE id = %s", tuple(params))
                 _write_audit(

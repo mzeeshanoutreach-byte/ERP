@@ -30,6 +30,7 @@ OPS_ROLES = (
 )
 MAX_FAILED_LOGIN_ATTEMPTS = 5
 LOCK_DURATION_MINUTES = 30
+DUMMY_PASSWORD_HASH = generate_password_hash("constant-time-invalid-account-password")
 
 ALLOWED_ROLES = (
     "System Administrator",
@@ -248,7 +249,7 @@ def approve_password_reset_request(req_id):
             (session.get("user_id"), expires_at, req_id),
         )
         cursor.execute(
-            "UPDATE users SET must_set_password = 1 WHERE id = %s",
+            "UPDATE users SET must_set_password = 1, session_version = session_version + 1 WHERE id = %s",
             (record["user_id"],),
         )
         _safe_audit_log(
@@ -322,28 +323,21 @@ def login():
         try:
             conn = get_db_connection()
             cursor = conn.cursor(dictionary=True)
-            try:
-                cursor.execute(
-                    """
-                    SELECT id, full_name, email, password_hash, role, is_active,
-                           account_status, failed_login_attempts, locked_until, must_set_password
-                    FROM users
-                    WHERE email = %s
-                    """,
-                    (email,),
-                )
-            except Exception:
-                cursor.execute(
-                    """
-                    SELECT id, full_name, email, password_hash, role, is_active
-                    FROM users
-                    WHERE email = %s
-                    """,
-                    (email,),
-                )
+            cursor.execute(
+                """
+                SELECT id, full_name, email, password_hash, role, is_active,
+                       account_status, failed_login_attempts, locked_until, must_set_password,
+                       session_version
+                FROM users
+                WHERE email = %s
+                FOR UPDATE
+                """,
+                (email,),
+            )
             user = cursor.fetchone()
 
             if not user:
+                check_password_hash(DUMMY_PASSWORD_HASH, password)
                 flash("Unable to sign in with those credentials or the account is temporarily unavailable.")
                 return render_template("login.html", company=company)
 
@@ -363,19 +357,17 @@ def login():
                 attempts = int(user.get("failed_login_attempts") or 0) + 1
                 if attempts >= MAX_FAILED_LOGIN_ATTEMPTS:
                     lock_until = now + timedelta(minutes=LOCK_DURATION_MINUTES)
-                    try:
-                        cursor.execute(
-                            """
-                            UPDATE users
-                            SET failed_login_attempts = %s,
-                                locked_until = %s,
-                                account_status = 'Locked'
-                            WHERE id = %s
-                            """,
-                            (attempts, lock_until, user["id"]),
-                        )
-                    except Exception:
-                        pass
+                    cursor.execute(
+                        """
+                        UPDATE users
+                        SET failed_login_attempts = %s,
+                            locked_until = %s,
+                            account_status = 'Locked',
+                            session_version = session_version + 1
+                        WHERE id = %s
+                        """,
+                        (attempts, lock_until, user["id"]),
+                    )
                     _safe_audit_log(
                         cursor,
                         user["id"],
@@ -387,35 +379,29 @@ def login():
                     conn.commit()
                     flash("Too many failed attempts. Account locked for 30 minutes.")
                 else:
-                    try:
-                        cursor.execute(
-                            """
-                            UPDATE users
-                            SET failed_login_attempts = %s
-                            WHERE id = %s
-                            """,
-                            (attempts, user["id"]),
-                        )
-                        conn.commit()
-                    except Exception:
-                        pass
+                    cursor.execute(
+                        """
+                        UPDATE users
+                        SET failed_login_attempts = %s
+                        WHERE id = %s
+                        """,
+                        (attempts, user["id"]),
+                    )
+                    conn.commit()
                     flash("Unable to sign in with those credentials or the account is temporarily unavailable.")
                 return render_template("login.html", company=company)
 
-            try:
-                cursor.execute(
-                    """
-                    UPDATE users
-                    SET failed_login_attempts = 0,
-                        locked_until = NULL,
-                        account_status = COALESCE(NULLIF(account_status, 'Locked'), 'Active'),
-                        last_login_at = %s
-                    WHERE id = %s
-                    """,
-                    (now, user["id"]),
-                )
-            except Exception:
-                pass
+            cursor.execute(
+                """
+                UPDATE users
+                SET failed_login_attempts = 0,
+                    locked_until = NULL,
+                    account_status = COALESCE(NULLIF(account_status, 'Locked'), 'Active'),
+                    last_login_at = %s
+                WHERE id = %s
+                """,
+                (now, user["id"]),
+            )
 
             # Rotate the signed session payload at login and expose the email as
             # the stable username used by project-assignment checks.
@@ -425,6 +411,7 @@ def login():
             session["email"] = user["email"]
             session["username"] = user["email"]
             session["role"] = user["role"]
+            session["session_version"] = int(user.get("session_version") or 0)
 
             if request.form.get("remember_me"):
                 session.permanent = True
@@ -575,7 +562,8 @@ def change_password():
             cursor.execute(
                 """
                 UPDATE users
-                SET password_hash = %s, must_change_password = 0, must_set_password = 0
+                SET password_hash = %s, must_change_password = 0, must_set_password = 0,
+                    session_version = session_version + 1
                 WHERE id = %s
                 """,
                 (generate_password_hash(new_password), session.get("user_id")),
@@ -589,6 +577,7 @@ def change_password():
                 "User changed their password.",
             )
             conn.commit()
+            session["session_version"] = int(session.get("session_version") or 0) + 1
             flash("Your password has been updated.", "success")
             return redirect(url_for("auth.dashboard"))
         except Exception:
@@ -674,7 +663,8 @@ def set_password_with_token(token):
                 UPDATE users
                 SET password_hash = %s,
                     must_set_password = 0,
-                    must_change_password = 0
+                    must_change_password = 0,
+                    session_version = session_version + 1
                 WHERE id = %s AND is_active = 1
                 """,
                 (generate_password_hash(password), record["user_id"]),
@@ -1129,7 +1119,7 @@ def update_user_role(user_id):
             return redirect(url_for("auth.admin_users"))
 
         cursor.execute(
-            "UPDATE users SET role = %s WHERE id = %s",
+            "UPDATE users SET role = %s, session_version = session_version + 1 WHERE id = %s",
             (role, user_id),
         )
         _safe_audit_log(
@@ -1190,14 +1180,15 @@ def toggle_user_status(user_id):
                 SET is_active = %s,
                     account_status = CASE WHEN %s = 1 THEN 'Active' ELSE 'Inactive' END,
                     locked_until = CASE WHEN %s = 1 THEN NULL ELSE locked_until END,
-                    failed_login_attempts = CASE WHEN %s = 1 THEN 0 ELSE failed_login_attempts END
+                    failed_login_attempts = CASE WHEN %s = 1 THEN 0 ELSE failed_login_attempts END,
+                    session_version = session_version + 1
                 WHERE id = %s
                 """,
                 (new_status, new_status, new_status, new_status, user_id),
             )
         except Exception:
             cursor.execute(
-                "UPDATE users SET is_active = %s WHERE id = %s",
+                "UPDATE users SET is_active = %s, session_version = session_version + 1 WHERE id = %s",
                 (new_status, user_id),
             )
         _safe_audit_log(
@@ -1262,7 +1253,8 @@ def edit_user(user_id):
             cursor.execute(
                 """
                 UPDATE users
-                SET full_name = %s, email = %s, role = %s, phone = %s, emergency_contact = %s, address = %s
+                SET full_name = %s, email = %s, role = %s, phone = %s, emergency_contact = %s, address = %s,
+                    session_version = session_version + 1
                 WHERE id = %s
                 """,
                 (full_name, email, role, phone, emergency_contact, address, user_id),
@@ -1271,7 +1263,8 @@ def edit_user(user_id):
             cursor.execute(
                 """
                 UPDATE users
-                SET full_name = %s, email = %s, role = %s
+                SET full_name = %s, email = %s, role = %s,
+                    session_version = session_version + 1
                 WHERE id = %s
                 """,
                 (full_name, email, role, user_id),

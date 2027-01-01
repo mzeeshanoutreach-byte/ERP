@@ -63,7 +63,7 @@ def mysql_case(monkeypatch):
                     role,
                 ),
             )
-            user = {"id": cursor.lastrowid, "email": email, "role": role}
+            user = {"id": cursor.lastrowid, "email": email, "role": role, "session_version": 0}
             users[key] = user
             identities.append(user["id"])
 
@@ -220,6 +220,7 @@ def _client(case, user_key):
         flask_session["username"] = user["email"]
         flask_session["full_name"] = f"Acceptance {user_key}"
         flask_session["role"] = user["role"]
+        flask_session["session_version"] = user["session_version"]
         flask_session["_csrf_token"] = token
     return client, {"X-CSRFToken": token}
 
@@ -904,3 +905,24 @@ def test_schedule_status_is_derived_from_progress_and_due_date(mysql_case):
     assert updated.status_code == 200, updated.get_data(as_text=True)
     assert updated.get_json()["status"] == "In Progress"
     assert _db_row("SELECT status FROM ops_schedule_tasks WHERE id=%s", (task["id"],))["status"] == "In Progress"
+
+
+
+def test_administrator_role_change_revokes_existing_user_session(mysql_case):
+    admin_client, admin_headers = _client(mysql_case, "admin")
+    old_user_client, _ = _client(mysql_case, "pm_a")
+    target_id = mysql_case["users"]["pm_a"]["id"]
+
+    changed = admin_client.post(
+        f"/admin/users/{target_id}/role",
+        data={"role": "Planning Engineer"},
+        headers=admin_headers,
+    )
+    assert changed.status_code == 302
+    assert _db_row(
+        "SELECT role, session_version FROM users WHERE id=%s", (target_id,)
+    ) == {"role": "Planning Engineer", "session_version": 1}
+
+    stale_request = old_user_client.get("/operations/scheduling")
+    assert stale_request.status_code == 302
+    assert "/login" in stale_request.headers["Location"]

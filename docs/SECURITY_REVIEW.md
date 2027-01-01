@@ -6,10 +6,10 @@ The changes below are prepared on `audit/vercel-deployment-readiness` and must p
 
 - **Project isolation:** every operational page now resolves the current user's project list from the database. Contract/variation, schedule, procurement, inventory and quality/safety pages filter all rows by that assignment set; selected project query parameters are checked against it. Create APIs validate submitted project codes. Status/progress/stock mutation APIs resolve each target record's project before mutation.
 - **Module access:** operational routes now apply both the broad authenticated operations guard and a module-specific role policy. Managing Director aliases and quality/safety roles are recognized. This is role mapping, not yet full permission-key enforcement.
-- **Privilege freshness:** cached `session.permissions` and `session.is_admin` flags are not accepted as administrator/permission bypasses. `login_required` reloads current user state and role from MySQL on each protected request.
+- **Privilege freshness and revocation:** cached permission/admin flags are not trusted. `login_required` reloads current user state and role and compares a database-backed session version on each protected request. Password, role, account and reset security changes increment the version and invalidate older sessions.
 - **CSRF:** unsafe HTTP methods are protected by a session synchronizer token. Full templates expose the token and include the fetch helper; POST forms include a hidden field; AJAX mutations send `X-CSRFToken`. Logout is POST-only.
 - **Password setup:** setup links are locked during redemption, account state is checked, and token consumption is conditional on unused/unexpired state with a row-count check inside the same transaction.
-- **Input integrity:** project/contract/task dates are validated; progress percentages must be finite and between 0 and 100; finance/quantity fields reject non-finite or invalid values. Inventory changes use a row lock and cannot issue more stock than is available.
+- **Input integrity:** project/contract/task dates are validated; progress percentages must be finite and between 0 and 100; finance/quantity fields reject non-finite or invalid values. Inventory changes use exact decimal quantities and row locks, cannot issue more stock than is available, and record movement history.
 - **Error disclosure:** authentication, administrator and operations handlers log server-side details and return generic client-facing errors rather than raw database exception text.
 - **Deployment defaults:** Vercel runtime markers force the production application mode. Production requires a stable `FLASK_SECRET_KEY` and verified MySQL TLS.
 - **Backup safety:** metadata-only create/restore actions are disabled with HTTP 501. The page labels historical entries as unverified metadata; they are not actual snapshots.
@@ -48,3 +48,10 @@ This is a source-level engineering audit with automated CI checks, not a penetra
 - Security events can be flagged for monitoring; the application does not block IPs at a firewall or network layer.
 - System settings are stored preferences; unsupported security/integration controls are labelled as not enforced/connected.
 - MySQL CI acceptance tests cover selected business flows. The test suite does not yet provide a complete route matrix or a production traffic profile.
+
+
+## Session revocation implementation
+
+Existing installations must apply migration 0004 before deploying this version. `/readyz` now fails closed when the required `session_version` column or `ops_inventory_movements` table is absent. New logins capture the current database version. Password changes and password-token redemption, reset approval, role changes, administrator account edits/status actions and account lockout increment it. The shared login wrapper rejects cookies whose version no longer matches. A MySQL acceptance test changes a user's role and verifies that the already-issued test-client session is redirected to sign in again.
+
+This is application-level revocation on protected routes, not a central session store. Signed cookies can remain in the browser but are unusable for routes using the shared login wrapper after the version changes. Routes must continue to use that wrapper; unprotected or incorrectly decorated routes remain a review risk.
