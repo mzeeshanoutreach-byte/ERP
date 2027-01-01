@@ -1,5 +1,6 @@
 from datetime import date, datetime
 import math
+from decimal import Decimal, InvalidOperation
 from functools import wraps
 from flask import (
     abort,
@@ -18,7 +19,6 @@ from routes.admin_routes import (
     get_db_connection,
     get_company_settings,
     login_required,
-    log_audit_event,
 )
 from utils.ops_access_guard import get_allowed_projects, module_required
 from werkzeug.exceptions import HTTPException
@@ -77,6 +77,43 @@ def ops_access_required(fn):
         return redirect(url_for("auth.login"))
 
     return wrapper
+
+
+def _write_ops_audit(cursor, action, module_name, target_record="", details=""):
+    """Insert the audit event on the same connection as the business change."""
+    cursor.execute(
+        """
+        INSERT INTO audit_logs (
+            actor_user_id, action, module_name, target_record, details, ip_address
+        )
+        VALUES (%s, %s, %s, %s, %s, %s)
+        """,
+        (
+            session.get("user_id"),
+            str(action or "")[:120],
+            str(module_name or "Operations")[:60],
+            str(target_record or "")[:120],
+            str(details or ""),
+            (request.remote_addr or "")[:64],
+        ),
+    )
+
+
+def _inventory_decimal(raw_value, default="0"):
+    """Parse a quantity exactly as DECIMAL(12,2), without binary float rounding."""
+    try:
+        value = Decimal(str(default if raw_value is None or raw_value == "" else raw_value))
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValueError("Quantity must be a valid number with no more than two decimal places.")
+    if not value.is_finite() or value < 0 or value > Decimal("9999999999.99"):
+        raise ValueError("Quantity must be finite, non-negative and within the supported range.")
+    try:
+        rounded = value.quantize(Decimal("0.01"))
+    except InvalidOperation:
+        raise ValueError("Quantity must fit the supported two-decimal-place format.")
+    if value != rounded:
+        raise ValueError("Quantity must use no more than two decimal places.")
+    return rounded
 
 
 def _parse_date_or_default(raw_val, default_val):
@@ -477,18 +514,8 @@ def ops_overview_request_api():
             """,
             (project_code, f"{request_type}: {summary[:180]}"),
         )
+        _write_ops_audit(cursor, "OPS_OVERVIEW_REQUEST", "Operational Overview", project_code or "GENERAL", f"{request_type} - {summary[:180]}")
         conn.commit()
-        try:
-            log_audit_event(
-                action="OPS_OVERVIEW_REQUEST",
-                module_name="Operational Overview",
-                target_record=project_code or "GENERAL",
-                details=f"{request_type} - {summary[:180]}",
-            )
-        except HTTPException:
-            raise
-        except Exception:
-            pass
         return jsonify({"ok": True})
     except HTTPException:
         raise
@@ -525,18 +552,8 @@ def ops_overview_alerts_read_all_api():
             "WHERE is_read = 0 AND (target_role IS NULL OR LOWER(target_role) = %s)",
             (role_name,),
         )
+        _write_ops_audit(cursor, "OPS_OVERVIEW_ALERTS_READ", "Operational Overview", "ops_overview_alerts", "Marked all operational alerts as read")
         conn.commit()
-        try:
-            log_audit_event(
-                action="OPS_OVERVIEW_ALERTS_READ",
-                module_name="Operational Overview",
-                target_record="ops_overview_alerts",
-                details="Marked all operational alerts as read",
-            )
-        except HTTPException:
-            raise
-        except Exception:
-            pass
         return jsonify({"ok": True})
     except HTTPException:
         raise
@@ -692,18 +709,8 @@ def ops_contracts_create_api():
                 contract_value, start_date, end_date, status, actor,
             ),
         )
+        _write_ops_audit(cursor, "OPS_CONTRACT_CREATE", "Contracts & VOs", contract_no, f"{project_code} - {contractor_name}")
         conn.commit()
-        try:
-            log_audit_event(
-                action="OPS_CONTRACT_CREATE",
-                module_name="Contracts & VOs",
-                target_record=contract_no,
-                details=f"{project_code} - {contractor_name}",
-            )
-        except HTTPException:
-            raise
-        except Exception:
-            pass
         return jsonify({"ok": True})
     except HTTPException:
         raise
@@ -760,18 +767,8 @@ def ops_vo_create_api():
             """,
             (vo_no, contract_id, title, reason, amount_impact, days_impact, actor),
         )
+        _write_ops_audit(cursor, "OPS_VO_CREATE", "Contracts & VOs", vo_no, f"Contract #{contract_id} - {title}")
         conn.commit()
-        try:
-            log_audit_event(
-                action="OPS_VO_CREATE",
-                module_name="Contracts & VOs",
-                target_record=vo_no,
-                details=f"Contract #{contract_id} - {title}",
-            )
-        except HTTPException:
-            raise
-        except Exception:
-            pass
         return jsonify({"ok": True})
     except HTTPException:
         raise
@@ -812,18 +809,8 @@ def ops_vo_status_api(vo_id):
             "UPDATE ops_variation_orders SET status = %s WHERE id = %s",
             (new_status, vo_id),
         )
+        _write_ops_audit(cursor, "OPS_VO_STATUS", "Contracts & VOs", f"VO-{vo_id}", f"Status set to {new_status}")
         conn.commit()
-        try:
-            log_audit_event(
-                action="OPS_VO_STATUS",
-                module_name="Contracts & VOs",
-                target_record=f"VO-{vo_id}",
-                details=f"Status set to {new_status}",
-            )
-        except HTTPException:
-            raise
-        except Exception:
-            pass
         return jsonify({"ok": True})
     except HTTPException:
         raise
@@ -968,18 +955,8 @@ def ops_schedule_task_create_api():
                 start_date, due_date, planned_pct, actual_pct, status, actor,
             ),
         )
+        _write_ops_audit(cursor, "OPS_SCHEDULE_CREATE", "Planning & Scheduling", task_code, f"{project_code} - {task_title}")
         conn.commit()
-        try:
-            log_audit_event(
-                action="OPS_SCHEDULE_CREATE",
-                module_name="Planning & Scheduling",
-                target_record=task_code,
-                details=f"{project_code} - {task_title}",
-            )
-        except HTTPException:
-            raise
-        except Exception:
-            pass
         return jsonify({"ok": True})
     except HTTPException:
         raise
@@ -1031,18 +1008,8 @@ def ops_schedule_task_progress_api(task_id):
             """,
             (actual_pct, status, task_id),
         )
+        _write_ops_audit(cursor, "OPS_SCHEDULE_PROGRESS", "Planning & Scheduling", f"TASK-{task_id}", f"{actual_pct}% ({status})")
         conn.commit()
-        try:
-            log_audit_event(
-                action="OPS_SCHEDULE_PROGRESS",
-                module_name="Planning & Scheduling",
-                target_record=f"TASK-{task_id}",
-                details=f"{actual_pct}% ({status})",
-            )
-        except HTTPException:
-            raise
-        except Exception:
-            pass
         return jsonify({"ok": True})
     except HTTPException:
         raise
@@ -1168,18 +1135,8 @@ def ops_mr_create_api():
             """,
             (mr_no, project_code, item_name, unit, qty, estimated_cost, priority, actor),
         )
+        _write_ops_audit(cursor, "OPS_MR_CREATE", "Procurement", mr_no, f"{project_code} - {item_name}")
         conn.commit()
-        try:
-            log_audit_event(
-                action="OPS_MR_CREATE",
-                module_name="Procurement",
-                target_record=mr_no,
-                details=f"{project_code} - {item_name}",
-            )
-        except HTTPException:
-            raise
-        except Exception:
-            pass
         return jsonify({"ok": True})
     except HTTPException:
         raise
@@ -1228,18 +1185,8 @@ def ops_mr_status_api(mr_id):
                 "UPDATE ops_material_requests SET status = %s WHERE id = %s",
                 (new_status, mr_id),
             )
+        _write_ops_audit(cursor, "OPS_MR_STATUS", "Procurement", f"MR-{mr_id}", f"Status: {new_status}, PO: {po_ref or '-'}")
         conn.commit()
-        try:
-            log_audit_event(
-                action="OPS_MR_STATUS",
-                module_name="Procurement",
-                target_record=f"MR-{mr_id}",
-                details=f"Status: {new_status}, PO: {po_ref or '-'}",
-            )
-        except HTTPException:
-            raise
-        except Exception:
-            pass
         return jsonify({"ok": True})
     except HTTPException:
         raise
@@ -1268,6 +1215,7 @@ def ops_inventory_page():
     cursor = None
     db_connected = False
     items = []
+    movements = []
     projects = []
     unread_alerts_count = 0
 
@@ -1289,6 +1237,24 @@ def ops_inventory_page():
             scope_params,
         )
         items = cursor.fetchall() or []
+
+        movement_scope_sql, movement_scope_params = _project_filter_sql(
+            allowed_codes, column="m.project_code"
+        )
+        cursor.execute(
+            f"""
+            SELECT m.movement_type, m.quantity, m.quantity_before, m.quantity_after,
+                   m.reference_no, m.reason, m.created_by, m.created_at,
+                   i.sku_code, i.item_name, i.unit, m.project_code
+            FROM ops_inventory_movements m
+            JOIN ops_inventory_items i ON i.id = m.item_id
+            WHERE {movement_scope_sql}
+            ORDER BY m.created_at DESC, m.id DESC
+            LIMIT 100
+            """,
+            movement_scope_params,
+        )
+        movements = cursor.fetchall() or []
     except HTTPException:
         raise
     except Exception as exc:
@@ -1315,6 +1281,7 @@ def ops_inventory_page():
         projects=projects,
         selected_project=selected_project,
         items=items,
+        movements=movements,
         unread_alerts_count=unread_alerts_count,
         inventory_summary={
             "total_skus": total_items,
@@ -1340,21 +1307,18 @@ def ops_inventory_create_api():
 
     if not all([sku_code, project_code, item_name]):
         return jsonify({"ok": False, "error": "SKU code, project, and item name are required."}), 400
-
-    try:
-        stock_qty = float(data.get("stock_qty") or 0)
-        reorder_level = float(data.get("reorder_level") or 0)
-    except (TypeError, ValueError):
-        return jsonify({"ok": False, "error": "Invalid stock or reorder quantity."}), 400
     if (
-        not math.isfinite(stock_qty)
-        or not math.isfinite(reorder_level)
-        or stock_qty < 0
-        or reorder_level < 0
+        len(sku_code) > 40 or len(project_code) > 40 or len(item_name) > 200
+        or len(category) > 80 or len(unit) > 24 or len(warehouse_loc) > 100
     ):
-        return jsonify({"ok": False, "error": "Stock and reorder quantities must be finite and non-negative."}), 400
+        return jsonify({"ok": False, "error": "One or more inventory fields exceed the permitted length."}), 400
+    try:
+        stock_qty = _inventory_decimal(data.get("stock_qty"), default="0")
+        reorder_level = _inventory_decimal(data.get("reorder_level"), default="0")
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
 
-    actor = (session.get("username") or session.get("full_name") or "user").strip()
+    actor = str(session.get("username") or session.get("full_name") or "user").strip()[:120] or "system"
     conn = None
     cursor = None
     try:
@@ -1373,19 +1337,26 @@ def ops_inventory_create_api():
                 stock_qty, reorder_level, warehouse_loc, actor,
             ),
         )
-        conn.commit()
-        try:
-            log_audit_event(
-                action="OPS_INV_CREATE",
-                module_name="Inventory",
-                target_record=sku_code,
-                details=f"{project_code} - {item_name}",
+        item_id = cursor.lastrowid
+        if stock_qty > 0:
+            cursor.execute(
+                """
+                INSERT INTO ops_inventory_movements
+                    (item_id, project_code, movement_type, quantity,
+                     quantity_before, quantity_after, reason, actor_user_id, created_by)
+                VALUES (%s, %s, 'Opening', %s, 0, %s, %s, %s, %s)
+                """,
+                (
+                    item_id, project_code, stock_qty, stock_qty,
+                    "Opening balance at SKU creation", session.get("user_id"), actor,
+                ),
             )
-        except HTTPException:
-            raise
-        except Exception:
-            pass
-        return jsonify({"ok": True})
+        _write_ops_audit(
+            cursor, "OPS_INV_CREATE", "Inventory", sku_code,
+            f"{project_code} - {item_name}; opening quantity {stock_qty}",
+        )
+        conn.commit()
+        return jsonify({"ok": True, "item_id": item_id})
     except HTTPException:
         raise
     except Exception:
@@ -1393,8 +1364,6 @@ def ops_inventory_create_api():
         if conn:
             try:
                 conn.rollback()
-            except HTTPException:
-                raise
             except Exception:
                 pass
         return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
@@ -1412,16 +1381,24 @@ def ops_inventory_create_api():
 def ops_inventory_adjust_api(item_id):
     data = request.get_json(silent=True) or {}
     mode = (data.get("mode") or "set").strip()  # set | issue | receive
-    actor = (session.get("username") or session.get("full_name") or "user").strip()
+    reason = " ".join(str(data.get("reason") or "").strip().split())
+    reference_no = (data.get("reference_no") or "").strip() or None
+    actor = str(session.get("username") or session.get("full_name") or "user").strip()[:120] or "system"
 
-    try:
-        qty = float(data.get("qty"))
-    except (TypeError, ValueError):
-        return jsonify({"ok": False, "error": "Invalid quantity."}), 400
     if mode not in {"set", "issue", "receive"}:
         return jsonify({"ok": False, "error": "Invalid inventory adjustment mode."}), 400
-    if not math.isfinite(qty) or qty < 0 or (mode in {"issue", "receive"} and qty == 0):
-        return jsonify({"ok": False, "error": "Quantity must be finite and non-negative; issue/receive must be greater than zero."}), 400
+    try:
+        qty = _inventory_decimal(data.get("qty"))
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    if mode in {"issue", "receive"} and qty == 0:
+        return jsonify({"ok": False, "error": "Issue and receipt quantities must be greater than zero."}), 400
+    if mode == "set" and len(reason) < 5:
+        return jsonify({"ok": False, "error": "Enter a reason of at least five characters for a stock count adjustment."}), 400
+    if len(reason) > 255 or (reference_no and len(reference_no) > 80):
+        return jsonify({"ok": False, "error": "Reason or reference exceeds the permitted length."}), 400
+    if not reason:
+        reason = "Stock receipt" if mode == "receive" else "Material issued to site"
 
     conn = None
     cursor = None
@@ -1437,19 +1414,30 @@ def ops_inventory_adjust_api(item_id):
         if not row:
             return jsonify({"ok": False, "error": "Item not found."}), 404
 
-        current_qty = float(row.get("stock_qty") or 0)
+        current_qty = _inventory_decimal(row.get("stock_qty"))
         if mode == "issue":
             if qty > current_qty:
                 conn.rollback()
                 return jsonify({"ok": False, "error": "Issued quantity exceeds available stock."}), 409
             new_qty = current_qty - qty
-            activity_msg = f"Site Issue ({row['sku_code']}): -{qty:g}"
+            movement_type = "Issue"
+            activity_msg = f"Site issue ({row['sku_code']}): -{qty}"
         elif mode == "receive":
             new_qty = current_qty + qty
-            activity_msg = f"Stock Receive ({row['sku_code']}): +{qty:g}"
+            movement_type = "Receipt"
+            activity_msg = f"Stock receipt ({row['sku_code']}): +{qty}"
         else:
             new_qty = qty
-            activity_msg = f"Stock Check ({row['sku_code']}): set to {new_qty:g}"
+            movement_type = "Adjustment"
+            activity_msg = f"Stock count adjustment ({row['sku_code']}): {current_qty} -> {new_qty}"
+
+        if new_qty > Decimal("9999999999.99"):
+            conn.rollback()
+            return jsonify({"ok": False, "error": "The resulting stock exceeds the supported quantity range."}), 400
+        movement_qty = abs(new_qty - current_qty)
+        if movement_qty == 0:
+            conn.rollback()
+            return jsonify({"ok": False, "error": "The counted quantity is unchanged; no adjustment was recorded."}), 409
 
         cursor.execute(
             """
@@ -1461,24 +1449,36 @@ def ops_inventory_adjust_api(item_id):
         )
         cursor.execute(
             """
+            INSERT INTO ops_inventory_movements
+                (item_id, project_code, movement_type, quantity,
+                 quantity_before, quantity_after, reference_no, reason,
+                 actor_user_id, created_by)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                item_id, row["project_code"], movement_type, movement_qty,
+                current_qty, new_qty, reference_no, reason,
+                session.get("user_id"), actor,
+            ),
+        )
+        cursor.execute(
+            """
             INSERT INTO ops_overview_activities (project_code, module_tag, activity_text, tone)
             VALUES (%s, 'Inventory', %s, 'info')
             """,
             (row["project_code"], activity_msg[:180]),
         )
+        _write_ops_audit(
+            cursor, "OPS_INV_ADJUST", "Inventory", row["sku_code"],
+            f"{movement_type}: {current_qty} -> {new_qty}; {reason}; reference={reference_no or '-'}",
+        )
         conn.commit()
-        try:
-            log_audit_event(
-                action="OPS_INV_ADJUST",
-                module_name="Inventory",
-                target_record=row["sku_code"],
-                details=activity_msg,
-            )
-        except HTTPException:
-            raise
-        except Exception:
-            pass
-        return jsonify({"ok": True})
+        return jsonify({
+            "ok": True,
+            "movement_type": movement_type,
+            "quantity_before": str(current_qty),
+            "quantity_after": str(new_qty),
+        })
     except HTTPException:
         raise
     except Exception:
@@ -1486,8 +1486,6 @@ def ops_inventory_adjust_api(item_id):
         if conn:
             try:
                 conn.rollback()
-            except HTTPException:
-                raise
             except Exception:
                 pass
         return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
@@ -1496,6 +1494,8 @@ def ops_inventory_adjust_api(item_id):
             cursor.close()
         if conn and conn.is_connected():
             conn.close()
+
+
 @ops_overview_bp.route("/quality-safety", methods=["GET"])
 @login_required
 @ops_access_required
@@ -1614,18 +1614,8 @@ def ops_qs_create_api():
                 "warn" if severity in ("High", "Critical") else "info",
             ),
         )
+        _write_ops_audit(cursor, "OPS_QS_CREATE", "Quality & Safety", log_no, f"{log_type} ({severity}) - {title}")
         conn.commit()
-        try:
-            log_audit_event(
-                action="OPS_QS_CREATE",
-                module_name="Quality & Safety",
-                target_record=log_no,
-                details=f"{log_type} ({severity}) - {title}",
-            )
-        except HTTPException:
-            raise
-        except Exception:
-            pass
         return jsonify({"ok": True})
     except HTTPException:
         raise
@@ -1666,18 +1656,8 @@ def ops_qs_status_api(log_id):
             "UPDATE ops_quality_safety_logs SET status = %s WHERE id = %s",
             (new_status, log_id),
         )
+        _write_ops_audit(cursor, "OPS_QS_STATUS", "Quality & Safety", f"QSL-{log_id}", f"Status set to {new_status}")
         conn.commit()
-        try:
-            log_audit_event(
-                action="OPS_QS_STATUS",
-                module_name="Quality & Safety",
-                target_record=f"QSL-{log_id}",
-                details=f"Status set to {new_status}",
-            )
-        except HTTPException:
-            raise
-        except Exception:
-            pass
         return jsonify({"ok": True})
     except HTTPException:
         raise
