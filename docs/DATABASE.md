@@ -6,19 +6,20 @@ The supplied dump identifies MySQL 8.0.46. The schema uses InnoDB, `utf8mb4`, My
 
 ## Schema snapshot
 
-`database/schema.sql` defines 35 tables and contains **no INSERT statements or application records**. This is deliberate: the uploaded database dump included user names, email addresses, phone numbers and password hashes. Those records are not safe to publish as part of a public repository. Create the first System Administrator locally with `python -m scripts.bootstrap_admin` after importing the schema.
+`database/schema.sql` defines 36 tables and contains **no INSERT statements or application records**. This is deliberate: the uploaded database dump included user names, email addresses, phone numbers and password hashes. Those records are not safe to publish as part of a public repository. Create the first System Administrator locally with `python -m scripts.bootstrap_admin` after importing the schema.
 
 The schema file is a baseline for a fresh, empty database. It deliberately does not issue `CREATE DATABASE` or `USE`; the caller/import tool must select the target database first. This allows hosted providers to import into the configured database without requiring database-creation privileges. The local example selects `integrated_erp` on the mysql command line, and Docker selects `MYSQL_DATABASE` for init scripts. It is not a migration for an existing installation. Back up an existing database before applying future schema changes.
 
 ## Incremental migrations
 
-The clean-install snapshot includes the current operational project status enum, including `Planned` and `On Hold`. Existing installations created from the earlier snapshot need the corresponding incremental change. **Do not re-import the clean-install schema into an existing database.** Take a database backup first, then run:
+The clean-install snapshot includes the operational project status enum and inventory movement ledger. Existing installations created from the earlier snapshot must apply numbered migrations in order. **Do not re-import the clean-install schema into an existing database.** Take and verify a database backup first, then run:
 
 ```bash
 mysql -u erp_migrator -p integrated_erp < database/migrations/0002_ops_project_statuses.sql
+mysql -u erp_migrator -p integrated_erp < database/migrations/0003_inventory_movement_ledger.sql
 ```
 
-The migration is designed to be safe to re-run. Future schema changes must add a new numbered migration, be reviewed against the exact production MySQL version, and run in staging before Production. The repository does not yet have a general-purpose migration tracking/runner; record applied migration numbers in the deployment change log until that system is added.
+Migration 0003 creates the inventory movement table and carries forward every existing non-zero on-hand balance as an opening entry. This is an additive, re-runnable migration. The repository does not yet have a general-purpose migration tracking/runner; record applied migration numbers in the deployment change log. Review future migrations against the exact production MySQL version in staging.
 
 
 ## Local MySQL setup

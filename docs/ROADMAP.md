@@ -81,3 +81,16 @@
 - [x] Describe security IP actions as monitoring workflow only, not real network enforcement.
 - [x] Label system settings that are preferences only and not currently applied by runtime controls.
 - [ ] Complete canonical project/procurement/store integration and the remaining WBS, P6, certified billing and BI workflows.
+
+
+## Completed in this audit branch
+
+- Transactional audit insertion across all 13 operational mutation handlers.
+- An operational inventory movement ledger for opening balances, receipts, issues and physical count adjustments, including reason/reference and before/after quantity.
+- Project-scoped movement history on the inventory page and MySQL acceptance coverage for initial balance, parallel issue and count-adjustment flows.
+
+## Remaining inventory and procurement work
+
+- Unify the legacy administration inventory table and project-scoped operations inventory through a controlled data migration.
+- Complete request-to-RFQ-to-PO-to-goods-receipt-to-inspection-to-issue/return workflows and supplier invoice matching.
+- Add inter-store transfers, stock reservations/allocations, and lot/batch or serial tracking where the business requires it.

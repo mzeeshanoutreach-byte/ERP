@@ -139,3 +139,12 @@ The current review branch additionally:
 - adds a MySQL 8 CI service and database-backed acceptance tests for admin CRUD, project synchronization and dependency-safe deletion, finance/report behavior, project isolation, operational workflow status transitions and concurrent stock issuing.
 
 The MySQL-backed suite is an automated staging-style verification target. Its result must be checked on the latest branch commit. It is not a substitute for a live Vercel Preview, a production-like traffic test, or business-user acceptance.
+
+
+## Third-pass operational integrity
+
+The review branch adds an inventory movement ledger for opening stock, receipts, issues and stock-count adjustments. A count adjustment requires a reason; the ledger stores the quantity before and after, reference, actor and time. Inventory balance, movement, activity and audit records are now written in one transaction. The inventory page displays the latest 100 movements within the signed-in user's assigned project scope.
+
+Operational write audit events are inserted before commit on the business connection. The previous pattern of committing a business change and attempting its audit entry on a separate connection has been removed from all 13 operational write handlers. An audit insert failure now aborts the business transaction rather than silently losing the audit record.
+
+The ledger does not yet replace the duplicate legacy administration inventory model or implement purchase-order receiving, returns, inter-store transfers or reservations. Existing installations must take a verified backup and apply migration 0003 before deploying the new inventory workflows. The repository still requires managed Preview/Production testing, browser acceptance, observability and representative load tests.

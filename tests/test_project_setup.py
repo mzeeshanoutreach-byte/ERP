@@ -458,7 +458,8 @@ def test_project_and_financial_inputs_reject_non_finite_values():
     assert "math.isfinite(contract_value)" in routes
     assert "math.isfinite(planned_pct)" in routes
     assert "math.isfinite(estimated_cost)" in routes
-    assert "math.isfinite(stock_qty)" in routes
+    assert "_inventory_decimal(data.get(\"stock_qty\")" in routes
+    assert "_inventory_decimal(data.get(\"reorder_level\")" in routes
 
 
 def test_password_setup_token_redemption_is_single_use_and_locked():
@@ -791,3 +792,18 @@ def test_system_status_preferences_are_not_mislabelled_as_live_security_controls
     assert "These are saved preferences, not live deployment controls." in template
     assert "Two-Factor Policy Preference (not enforced)" in template
     assert "Backup Destination Preference (not connected)" in template
+
+
+
+def test_operational_inventory_ledger_and_atomic_audit_are_wired_end_to_end():
+    routes = (ROOT / "routes" / "operational_overview_routes.py").read_text(encoding="utf-8")
+    schema = (ROOT / "database" / "schema.sql").read_text(encoding="utf-8")
+    template = (ROOT / "templates" / "operations" / "inventory.html").read_text(encoding="utf-8")
+    assert "CREATE TABLE `ops_inventory_movements`" in schema
+    assert "INSERT INTO ops_inventory_movements" in routes
+    assert "Recent Stock Movements" in template
+    assert "reference_no" in routes
+    assert "_write_ops_audit(cursor" in routes
+    assert "log_audit_event(" not in routes
+    assert "WHERE id = %s FOR UPDATE" in routes
+    assert 'mode not in {"set", "issue", "receive"}' in routes

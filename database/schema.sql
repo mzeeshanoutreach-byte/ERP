@@ -318,6 +318,36 @@ CREATE TABLE `ops_inventory_items` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
+-- Table structure for table `ops_inventory_movements`
+
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET NAMES utf8mb4 */;
+CREATE TABLE `ops_inventory_movements` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+  `item_id` int unsigned NOT NULL,
+  `project_code` varchar(40) NOT NULL,
+  `movement_type` enum('Opening','Receipt','Issue','Adjustment','Return') NOT NULL,
+  `quantity` decimal(12,2) NOT NULL,
+  `quantity_before` decimal(12,2) NOT NULL,
+  `quantity_after` decimal(12,2) NOT NULL,
+  `reference_no` varchar(80) DEFAULT NULL,
+  `reason` varchar(255) NOT NULL,
+  `actor_user_id` int DEFAULT NULL,
+  `created_by` varchar(120) NOT NULL,
+  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_ops_inv_movements_item_created` (`item_id`,`created_at`,`id`),
+  KEY `idx_ops_inv_movements_project_created` (`project_code`,`created_at`),
+  CONSTRAINT `fk_ops_inv_movement_item`
+    FOREIGN KEY (`item_id`) REFERENCES `ops_inventory_items` (`id`) ON DELETE RESTRICT,
+  CONSTRAINT `fk_ops_inv_movement_actor`
+    FOREIGN KEY (`actor_user_id`) REFERENCES `users` (`id`) ON DELETE SET NULL,
+  CONSTRAINT `chk_ops_inv_movement_qty` CHECK (`quantity` > 0),
+  CONSTRAINT `chk_ops_inv_movement_before` CHECK (`quantity_before` >= 0),
+  CONSTRAINT `chk_ops_inv_movement_after` CHECK (`quantity_after` >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
 -- Table structure for table `ops_material_requests`
 --
 

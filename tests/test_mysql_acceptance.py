@@ -119,6 +119,10 @@ def mysql_case(monkeypatch):
                 codes,
             )
             clean.execute("DELETE FROM ops_contracts WHERE project_code IN (%s, %s)", codes)
+            clean.execute(
+                "DELETE FROM ops_inventory_movements WHERE project_code IN (%s, %s)",
+                codes,
+            )
             for table in (
                 "ops_schedule_tasks",
                 "ops_material_requests",
@@ -662,6 +666,15 @@ def test_concurrent_inventory_issues_are_serialized_and_never_go_negative(mysql_
     assert all(response.status_code == 200 for response in responses), [
         (response.status_code, response.get_data(as_text=True)) for response in responses
     ]
+    opening = _db_row(
+        "SELECT movement_type, quantity, quantity_before, quantity_after FROM ops_inventory_movements WHERE item_id=%s ORDER BY id LIMIT 1",
+        (item_id,),
+    )
+    assert opening["movement_type"] == "Opening"
+    assert float(opening["quantity"]) == 12
+    assert float(opening["quantity_before"]) == 0
+    assert float(opening["quantity_after"]) == 12
+
     final_stock = _db_row("SELECT stock_qty FROM ops_inventory_items WHERE id=%s", (item_id,))["stock_qty"]
     assert float(final_stock) == 0
 
@@ -673,6 +686,77 @@ def test_concurrent_inventory_issues_are_serialized_and_never_go_negative(mysql_
     )
     assert over_issue.status_code == 409
     assert float(_db_row("SELECT stock_qty FROM ops_inventory_items WHERE id=%s", (item_id,))["stock_qty"]) == 0
+    movement_summary = _db_row(
+        """
+        SELECT COUNT(*) AS movement_count,
+               SUM(CASE WHEN movement_type='Issue' THEN 1 ELSE 0 END) AS issue_count
+        FROM ops_inventory_movements WHERE item_id=%s
+        """,
+        (item_id,),
+    )
+    last_issue = _db_row(
+        "SELECT quantity_after FROM ops_inventory_movements WHERE item_id=%s AND movement_type='Issue' ORDER BY id DESC LIMIT 1",
+        (item_id,),
+    )
+    assert movement_summary["movement_count"] == 13
+    assert movement_summary["issue_count"] == 12
+    assert float(last_issue["quantity_after"]) == 0
+    audit_count = _db_row(
+        "SELECT COUNT(*) AS cnt FROM audit_logs WHERE target_record=%s AND action IN ('OPS_INV_CREATE','OPS_INV_ADJUST')",
+        (sku_code,),
+    )["cnt"]
+    assert audit_count == 13
+
+
+def test_inventory_count_adjustment_requires_reason_and_is_audited(mysql_case):
+    client, headers = _client(mysql_case, "pm_a")
+    suffix = mysql_case["suffix"]
+    project_code = mysql_case["projects"]["pm_a"]["code"]
+    sku_code = f"COUNT-{suffix}"
+    create = client.post(
+        "/operations/api/inventory",
+        json={
+            "sku_code": sku_code, "project_code": project_code,
+            "item_name": "Count adjustment material", "stock_qty": "10.00",
+            "reorder_level": "1.00",
+        },
+        headers=headers,
+    )
+    assert create.status_code == 200, create.get_data(as_text=True)
+    item_id = create.get_json()["item_id"]
+
+    missing_reason = client.post(
+        f"/operations/api/inventory/{item_id}/adjust",
+        json={"mode": "set", "qty": "8.00"},
+        headers=headers,
+    )
+    assert missing_reason.status_code == 400
+
+    adjustment = client.post(
+        f"/operations/api/inventory/{item_id}/adjust",
+        json={
+            "mode": "set", "qty": "8.00",
+            "reason": "Physical cycle count confirmed by the store officer",
+            "reference_no": f"CC-{suffix}",
+        },
+        headers=headers,
+    )
+    assert adjustment.status_code == 200, adjustment.get_data(as_text=True)
+    ledger = _db_row(
+        "SELECT movement_type, quantity, quantity_before, quantity_after, reason, reference_no "
+        "FROM ops_inventory_movements WHERE item_id=%s ORDER BY id DESC LIMIT 1",
+        (item_id,),
+    )
+    assert ledger["movement_type"] == "Adjustment"
+    assert float(ledger["quantity"]) == 2
+    assert float(ledger["quantity_before"]) == 10
+    assert float(ledger["quantity_after"]) == 8
+    assert ledger["reference_no"] == f"CC-{suffix}"
+    assert ledger["reason"].startswith("Physical cycle count")
+    page = client.get(f"/operations/inventory?project={project_code}")
+    assert page.status_code == 200
+    assert "Recent Stock Movements" in page.get_data(as_text=True)
+    assert sku_code in page.get_data(as_text=True)
 
 
 def test_security_flag_is_a_review_state_not_a_network_block(mysql_case):
