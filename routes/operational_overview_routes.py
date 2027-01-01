@@ -99,6 +99,21 @@ def _write_ops_audit(cursor, action, module_name, target_record="", details=""):
     )
 
 
+def _derive_schedule_status(actual_pct, due_date):
+    """Derive status from actual progress and the contractual due date."""
+    if isinstance(due_date, datetime):
+        due_date = due_date.date()
+    elif isinstance(due_date, str):
+        due_date = datetime.strptime(due_date, "%Y-%m-%d").date()
+    if float(actual_pct) >= 100:
+        return "Completed"
+    if due_date < date.today():
+        return "Delayed"
+    if float(actual_pct) <= 0:
+        return "Not Started"
+    return "In Progress"
+
+
 def _inventory_decimal(raw_value, default="0"):
     """Parse a quantity exactly as DECIMAL(12,2), without binary float rounding."""
     try:
@@ -796,8 +811,8 @@ def ops_vo_create_api():
 def ops_vo_status_api(vo_id):
     data = request.get_json(silent=True) or {}
     new_status = (data.get("status") or "").strip()
-    if new_status not in {"Pending", "Approved", "Rejected"}:
-        return jsonify({"ok": False, "error": "Invalid status."}), 400
+    if new_status not in {"Approved", "Rejected"}:
+        return jsonify({"ok": False, "error": "A variation order can only be approved or rejected while it is pending."}), 400
 
     conn = None
     cursor = None
@@ -806,12 +821,24 @@ def ops_vo_status_api(vo_id):
         cursor = conn.cursor(dictionary=True)
         _require_record_project(cursor, "variation_order", vo_id)
         cursor.execute(
-            "UPDATE ops_variation_orders SET status = %s WHERE id = %s",
+            "SELECT vo_no, status FROM ops_variation_orders WHERE id = %s FOR UPDATE",
+            (vo_id,),
+        )
+        record = cursor.fetchone()
+        if not record:
+            return jsonify({"ok": False, "error": "Variation order not found."}), 404
+        if record["status"] != "Pending":
+            return jsonify({"ok": False, "error": "This variation order has already been decided."}), 409
+        cursor.execute(
+            "UPDATE ops_variation_orders SET status = %s WHERE id = %s AND status = 'Pending'",
             (new_status, vo_id),
         )
-        _write_ops_audit(cursor, "OPS_VO_STATUS", "Contracts & VOs", f"VO-{vo_id}", f"Status set to {new_status}")
+        if cursor.rowcount != 1:
+            conn.rollback()
+            return jsonify({"ok": False, "error": "The variation order changed concurrently. Refresh and try again."}), 409
+        _write_ops_audit(cursor, "OPS_VO_STATUS", "Contracts & VOs", record["vo_no"], f"Pending -> {new_status}")
         conn.commit()
-        return jsonify({"ok": True})
+        return jsonify({"ok": True, "status": new_status})
     except HTTPException:
         raise
     except Exception:
@@ -819,8 +846,6 @@ def ops_vo_status_api(vo_id):
         if conn:
             try:
                 conn.rollback()
-            except HTTPException:
-                raise
             except Exception:
                 pass
         return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
@@ -829,6 +854,8 @@ def ops_vo_status_api(vo_id):
             cursor.close()
         if conn and conn.is_connected():
             conn.close()
+
+
 @ops_overview_bp.route("/scheduling", methods=["GET"])
 @login_required
 @ops_access_required
@@ -909,23 +936,19 @@ def ops_schedule_task_create_api():
     owner_role = (data.get("owner_role") or "Planning Engineer").strip()
     start_date = (data.get("start_date") or "").strip()
     due_date = (data.get("due_date") or "").strip()
-    status = (data.get("status") or "Not Started").strip()
 
     if not all([task_code, project_code, task_title, start_date, due_date]):
         return jsonify({"ok": False, "error": "Task code, project, title, and dates are required."}), 400
-    if status not in {"Not Started", "In Progress", "Delayed", "Completed"}:
-        status = "Not Started"
-
+    if len(task_code) > 40 or len(project_code) > 40 or len(wbs_code) > 40 or len(task_title) > 200 or len(owner_role) > 80:
+        return jsonify({"ok": False, "error": "One or more schedule fields exceed the permitted length."}), 400
     try:
         planned_pct = float(data.get("planned_pct") or 0)
         actual_pct = float(data.get("actual_pct") or 0)
     except (TypeError, ValueError):
         return jsonify({"ok": False, "error": "Invalid progress percentage."}), 400
     if (
-        not math.isfinite(planned_pct)
-        or not math.isfinite(actual_pct)
-        or not 0 <= planned_pct <= 100
-        or not 0 <= actual_pct <= 100
+        not math.isfinite(planned_pct) or not math.isfinite(actual_pct)
+        or not 0 <= planned_pct <= 100 or not 0 <= actual_pct <= 100
     ):
         return jsonify({"ok": False, "error": "Progress percentages must be between 0 and 100."}), 400
     try:
@@ -935,6 +958,7 @@ def ops_schedule_task_create_api():
         return jsonify({"ok": False, "error": "Task dates must use YYYY-MM-DD."}), 400
     if parsed_start > parsed_due:
         return jsonify({"ok": False, "error": "Task due date cannot be before its start date."}), 400
+    status = _derive_schedule_status(actual_pct, parsed_due)
 
     actor = (session.get("username") or session.get("full_name") or "user").strip()
     conn = None
@@ -950,14 +974,15 @@ def ops_schedule_task_create_api():
              start_date, due_date, planned_pct, actual_pct, status, created_by)
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
-            (
-                task_code, project_code, wbs_code, task_title, owner_role,
-                start_date, due_date, planned_pct, actual_pct, status, actor,
-            ),
+            (task_code, project_code, wbs_code, task_title, owner_role,
+             start_date, due_date, planned_pct, actual_pct, status, actor),
         )
-        _write_ops_audit(cursor, "OPS_SCHEDULE_CREATE", "Planning & Scheduling", task_code, f"{project_code} - {task_title}")
+        _write_ops_audit(
+            cursor, "OPS_SCHEDULE_CREATE", "Planning & Scheduling", task_code,
+            f"{project_code} - {task_title}; {actual_pct}% ({status})",
+        )
         conn.commit()
-        return jsonify({"ok": True})
+        return jsonify({"ok": True, "status": status})
     except HTTPException:
         raise
     except Exception:
@@ -965,8 +990,6 @@ def ops_schedule_task_create_api():
         if conn:
             try:
                 conn.rollback()
-            except HTTPException:
-                raise
             except Exception:
                 pass
         return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
@@ -983,10 +1006,6 @@ def ops_schedule_task_create_api():
 @module_required("schedule")
 def ops_schedule_task_progress_api(task_id):
     data = request.get_json(silent=True) or {}
-    status = (data.get("status") or "In Progress").strip()
-    if status not in {"Not Started", "In Progress", "Delayed", "Completed"}:
-        return jsonify({"ok": False, "error": "Invalid status."}), 400
-
     try:
         actual_pct = float(data.get("actual_pct"))
     except (TypeError, ValueError):
@@ -1001,16 +1020,23 @@ def ops_schedule_task_progress_api(task_id):
         cursor = conn.cursor(dictionary=True)
         _require_record_project(cursor, "schedule_task", task_id)
         cursor.execute(
-            """
-            UPDATE ops_schedule_tasks
-            SET actual_pct = %s, status = %s
-            WHERE id = %s
-            """,
+            "SELECT task_code, due_date, actual_pct FROM ops_schedule_tasks WHERE id = %s FOR UPDATE",
+            (task_id,),
+        )
+        task = cursor.fetchone()
+        if not task:
+            return jsonify({"ok": False, "error": "Schedule task not found."}), 404
+        status = _derive_schedule_status(actual_pct, task["due_date"])
+        cursor.execute(
+            "UPDATE ops_schedule_tasks SET actual_pct = %s, status = %s WHERE id = %s",
             (actual_pct, status, task_id),
         )
-        _write_ops_audit(cursor, "OPS_SCHEDULE_PROGRESS", "Planning & Scheduling", f"TASK-{task_id}", f"{actual_pct}% ({status})")
+        _write_ops_audit(
+            cursor, "OPS_SCHEDULE_PROGRESS", "Planning & Scheduling",
+            task["task_code"], f"{task.get('actual_pct')}% -> {actual_pct}% ({status})",
+        )
         conn.commit()
-        return jsonify({"ok": True})
+        return jsonify({"ok": True, "status": status})
     except HTTPException:
         raise
     except Exception:
@@ -1018,8 +1044,6 @@ def ops_schedule_task_progress_api(task_id):
         if conn:
             try:
                 conn.rollback()
-            except HTTPException:
-                raise
             except Exception:
                 pass
         return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
@@ -1028,6 +1052,7 @@ def ops_schedule_task_progress_api(task_id):
             cursor.close()
         if conn and conn.is_connected():
             conn.close()
+
 
 @ops_overview_bp.route("/procurement", methods=["GET"])
 @login_required
@@ -1166,8 +1191,10 @@ def ops_mr_status_api(mr_id):
     new_status = (data.get("status") or "").strip()
     po_ref = (data.get("po_ref") or "").strip() or None
 
-    if new_status not in {"Pending", "Approved", "PO Issued", "Rejected"}:
-        return jsonify({"ok": False, "error": "Invalid status."}), 400
+    if new_status not in {"Approved", "PO Issued", "Rejected"}:
+        return jsonify({"ok": False, "error": "Invalid material request decision."}), 400
+    if po_ref and len(po_ref) > 60:
+        return jsonify({"ok": False, "error": "Purchase order reference must be 60 characters or fewer."}), 400
 
     conn = None
     cursor = None
@@ -1175,19 +1202,42 @@ def ops_mr_status_api(mr_id):
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
         _require_record_project(cursor, "material_request", mr_id)
-        if po_ref is not None:
-            cursor.execute(
-                "UPDATE ops_material_requests SET status = %s, po_ref = %s WHERE id = %s",
-                (new_status, po_ref, mr_id),
-            )
-        else:
-            cursor.execute(
-                "UPDATE ops_material_requests SET status = %s WHERE id = %s",
-                (new_status, mr_id),
-            )
-        _write_ops_audit(cursor, "OPS_MR_STATUS", "Procurement", f"MR-{mr_id}", f"Status: {new_status}, PO: {po_ref or '-'}")
+        cursor.execute(
+            "SELECT mr_no, status, po_ref FROM ops_material_requests WHERE id = %s FOR UPDATE",
+            (mr_id,),
+        )
+        record = cursor.fetchone()
+        if not record:
+            return jsonify({"ok": False, "error": "Material request not found."}), 404
+        previous = record["status"]
+        allowed = {
+            "Pending": {"Approved", "Rejected"},
+            "Approved": {"PO Issued", "Rejected"},
+            "PO Issued": set(),
+            "Rejected": set(),
+        }
+        if new_status not in allowed.get(previous, set()):
+            return jsonify({"ok": False, "error": f"Cannot change a {previous} request to {new_status}."}), 409
+        effective_po_ref = po_ref or record.get("po_ref")
+        if new_status == "PO Issued" and not effective_po_ref:
+            return jsonify({"ok": False, "error": "Enter the purchase order reference before issuing the order."}), 400
+
+        cursor.execute(
+            """
+            UPDATE ops_material_requests SET status = %s, po_ref = %s
+            WHERE id = %s AND status = %s
+            """,
+            (new_status, effective_po_ref, mr_id, previous),
+        )
+        if cursor.rowcount != 1:
+            conn.rollback()
+            return jsonify({"ok": False, "error": "The material request changed concurrently. Refresh and try again."}), 409
+        _write_ops_audit(
+            cursor, "OPS_MR_STATUS", "Procurement", record["mr_no"],
+            f"{previous} -> {new_status}; PO: {effective_po_ref or '-'}",
+        )
         conn.commit()
-        return jsonify({"ok": True})
+        return jsonify({"ok": True, "status": new_status, "po_ref": effective_po_ref})
     except HTTPException:
         raise
     except Exception:
@@ -1195,8 +1245,6 @@ def ops_mr_status_api(mr_id):
         if conn:
             try:
                 conn.rollback()
-            except HTTPException:
-                raise
             except Exception:
                 pass
         return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
@@ -1205,6 +1253,8 @@ def ops_mr_status_api(mr_id):
             cursor.close()
         if conn and conn.is_connected():
             conn.close()
+
+
 @ops_overview_bp.route("/inventory", methods=["GET"])
 @login_required
 @ops_access_required
