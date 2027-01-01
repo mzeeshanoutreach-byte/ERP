@@ -22,6 +22,8 @@
     .badge-done { background: #dcfce7; color: #166534; }
     .badge-pending { background: #fef3c7; color: #92400e; }
   </style>
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <script defer src="{{ url_for('static', filename='js/csrf.js') }}"></script>
 </head>
 <body>
   <div class="topbar">
@@ -56,6 +58,7 @@
       </p>
 
       <form method="POST" action="{{ url_for('auth.profile') }}">
+          {{ csrf_field() }}
         <div class="field">
           <label for="full_name">Full Name</label>
           <input id="full_name" type="text" name="full_name" value="{{ user.full_name or '' }}" required />

@@ -59,6 +59,7 @@ def test_schema_is_schema_only_and_has_expected_tables():
     assert not re.search(r"\bINSERT\s+INTO\b", schema, re.IGNORECASE)
     assert "scrypt:" not in schema
     assert "DROP TABLE" not in schema.upper()
+    assert not re.search(r"^\s*(CREATE\s+DATABASE|USE\s+integrated_erp)", schema, re.IGNORECASE | re.MULTILINE)
 
 
 def test_all_rendered_templates_exist():
@@ -245,3 +246,363 @@ def test_vercel_bundle_keeps_runtime_templates():
     config = json.loads((ROOT / "vercel.json").read_text(encoding="utf-8"))
     assert config["functions"]["app.py"]["includeFiles"] == "templates/**"
     assert "static/**" in config["functions"]["app.py"]["excludeFiles"]
+
+
+def test_csrf_guard_rejects_state_changes_without_a_session_token(monkeypatch):
+    app_module = _load_test_app(monkeypatch)
+
+    endpoint = "test_csrf_only"
+    if endpoint not in app_module.app.view_functions:
+        app_module.app.add_url_rule(
+            "/__test/csrf-only",
+            endpoint=endpoint,
+            view_func=lambda: {"ok": True},
+            methods=["POST"],
+        )
+
+    client = app_module.app.test_client()
+    rejected = client.post("/__test/csrf-only", json={"value": 1})
+    assert rejected.status_code == 400
+    assert rejected.get_json()["error"] == "CSRF validation failed. Refresh the page and try again."
+
+
+def test_csrf_guard_accepts_the_session_token_for_ajax(monkeypatch):
+    app_module = _load_test_app(monkeypatch)
+
+    endpoint = "test_csrf_ajax"
+    if endpoint not in app_module.app.view_functions:
+        app_module.app.add_url_rule(
+            "/__test/csrf-ajax",
+            endpoint=endpoint,
+            view_func=lambda: {"ok": True},
+            methods=["POST"],
+        )
+
+    client = app_module.app.test_client()
+    page = client.get("/login")
+    assert page.status_code == 200
+    with client.session_transaction() as flask_session:
+        token = flask_session.get("_csrf_token")
+    assert token
+
+    accepted = client.post(
+        "/__test/csrf-ajax",
+        json={"value": 1},
+        headers={"X-CSRFToken": token},
+    )
+    assert accepted.status_code == 200
+    assert accepted.get_json() == {"ok": True}
+
+
+def test_post_forms_and_pages_wire_the_csrf_token():
+    for path in (ROOT / "templates").rglob("*.html"):
+        if "partials" in path.parts:
+            continue
+        source = path.read_text(encoding="utf-8")
+        assert 'name="csrf-token"' in source, f"Missing CSRF meta tag: {path}"
+        assert "static/js/csrf.js" in source, f"Missing CSRF fetch helper: {path}"
+        for match in re.finditer(r"<form\b(?=[^>]*\bmethod\s*=\s*[^>]*post)[^>]*>", source, re.IGNORECASE):
+            following = source[match.end():match.end() + 240]
+            assert "csrf_field()" in following, f"Missing CSRF field in POST form: {path}"
+
+
+def test_logout_is_not_a_state_changing_get():
+    auth = (ROOT / "routes" / "auth_routes.py").read_text(encoding="utf-8")
+    assert '@auth_bp.route("/logout", methods=["POST"])' in auth
+    assert '@auth_bp.route("/logout")' not in auth
+    for path in (ROOT / "templates").rglob("*.html"):
+        assert "url_for('auth.logout')" not in path.read_text(encoding="utf-8") or (
+            "method=\"POST\"" in path.read_text(encoding="utf-8")
+        )
+
+
+def test_cached_session_permissions_and_admin_flags_are_not_authoritative():
+    helpers = (ROOT / "utils" / "auth_helpers.py").read_text(encoding="utf-8")
+    admin = (ROOT / "routes" / "admin_routes.py").read_text(encoding="utf-8")
+    ops_guard = (ROOT / "utils" / "ops_access_guard.py").read_text(encoding="utf-8")
+    assert 'session.get("permissions")' not in helpers
+    assert 'session.get("is_admin") is True' not in admin
+    assert 'bool(session.get("is_admin"))' not in ops_guard
+
+
+def test_operational_pages_and_mutations_enforce_project_scope():
+    routes = (ROOT / "routes" / "operational_overview_routes.py").read_text(encoding="utf-8")
+    for record_kind in (
+        "variation_order",
+        "schedule_task",
+        "material_request",
+        "inventory_item",
+        "quality_safety_log",
+    ):
+        assert f'"{record_kind}"' in routes
+    for fn in (
+        "ops_vo_status_api",
+        "ops_schedule_task_progress_api",
+        "ops_mr_status_api",
+        "ops_inventory_adjust_api",
+        "ops_qs_status_api",
+    ):
+        start = routes.index(f"def {fn}(")
+        next_route = routes.find("@ops_overview_bp.route(", start + 1)
+        block = routes[start:next_route if next_route != -1 else len(routes)]
+        assert "_require_record_project" in block, f"{fn} is missing record-level project authorization"
+    for fn in (
+        "ops_contracts_page",
+        "ops_scheduling_page",
+        "ops_procurement_page",
+        "ops_inventory_page",
+        "ops_quality_safety_page",
+    ):
+        start = routes.index(f"def {fn}(")
+        next_route = routes.find("@ops_overview_bp.route(", start + 1)
+        block = routes[start:next_route if next_route != -1 else len(routes)]
+        assert "_project_scope(cursor, selected_project)" in block, f"{fn} is missing assignment filtering"
+
+
+def test_operation_routes_use_module_specific_role_policies():
+    routes = (ROOT / "routes" / "operational_overview_routes.py").read_text(encoding="utf-8")
+    assert 'from utils.ops_access_guard import get_allowed_projects, module_required' in routes
+    assert '@module_required("contracts")' in routes
+    assert '@module_required("schedule")' in routes
+    assert '@module_required("procurement")' in routes
+    assert '@module_required("store")' in routes
+    assert '@module_required("quality_safety")' in routes
+
+
+def test_operational_api_errors_do_not_return_database_exception_details():
+    routes = (ROOT / "routes" / "operational_overview_routes.py").read_text(encoding="utf-8")
+    assert 'jsonify({"ok": False, "error": str(exc)})' not in routes
+    assert "Operational database operation failed." in routes
+
+
+def test_project_scope_helper_rejects_unassigned_codes(monkeypatch):
+    import pytest
+    import routes.operational_overview_routes as ops
+    app_module = _load_test_app(monkeypatch)
+    monkeypatch.setattr(
+        ops,
+        "get_allowed_projects",
+        lambda cursor: ([{"project_code": "PRJ-ALLOWED"}], False),
+    )
+    with app_module.app.test_request_context("/operations/api/test"):
+        assert ops._require_project_code(object(), "PRJ-ALLOWED") == "PRJ-ALLOWED"
+        with pytest.raises(Exception) as exc:
+            ops._require_project_code(object(), "PRJ-OTHER")
+        assert getattr(exc.value, "code", None) == 403
+
+
+def test_record_scope_checks_the_database_project_before_mutation(monkeypatch):
+    import pytest
+    import routes.operational_overview_routes as ops
+    app_module = _load_test_app(monkeypatch)
+    class Cursor:
+        def __init__(self, row):
+            self.row = row
+            self.query = None
+        def execute(self, query, params):
+            self.query = (query, params)
+        def fetchone(self):
+            return self.row
+
+    monkeypatch.setattr(
+        ops,
+        "get_allowed_projects",
+        lambda cursor: ([{"project_code": "PRJ-A"}], False),
+    )
+    with app_module.app.test_request_context("/operations/api/test"):
+        cursor = Cursor({"project_code": "PRJ-A"})
+        assert ops._require_record_project(cursor, "schedule_task", 17) == "PRJ-A"
+        assert cursor.query[1] == (17,)
+        denied = Cursor({"project_code": "PRJ-B"})
+        with pytest.raises(Exception) as exc:
+            ops._require_record_project(denied, "schedule_task", 18)
+        assert getattr(exc.value, "code", None) == 403
+
+
+def test_all_project_creating_operational_apis_validate_assignments():
+    routes = (ROOT / "routes" / "operational_overview_routes.py").read_text(encoding="utf-8")
+    project_creators = (
+        "ops_contracts_create_api",
+        "ops_schedule_task_create_api",
+        "ops_mr_create_api",
+        "ops_inventory_create_api",
+        "ops_qs_create_api",
+    )
+    for name in project_creators:
+        start = routes.index(f"def {name}(")
+        end = routes.find("@ops_overview_bp.route(", start + 1)
+        block = routes[start:end if end >= 0 else len(routes)]
+        assert "_require_project_code(cursor, project_code)" in block, f"{name} does not validate assigned project"
+
+
+def test_variation_order_creation_checks_contract_project_scope():
+    routes = (ROOT / "routes" / "operational_overview_routes.py").read_text(encoding="utf-8")
+    start = routes.index("def ops_vo_create_api(")
+    end = routes.find("@ops_overview_bp.route(", start + 1)
+    block = routes[start:end]
+    assert '_require_record_project(cursor, "contract", contract_id)' in block
+
+
+def test_scoped_forbidden_errors_are_not_converted_to_internal_server_errors():
+    routes = (ROOT / "routes" / "operational_overview_routes.py").read_text(encoding="utf-8")
+    assert "except HTTPException:\n        raise\n    except Exception:" in routes
+    assert "except HTTPException:\n        raise\n    except Exception as exc:" in routes
+
+
+def test_inventory_adjustment_is_transactionally_locked_and_rejects_over_issue():
+    routes = (ROOT / "routes" / "operational_overview_routes.py").read_text(encoding="utf-8")
+    assert "WHERE id = %s FOR UPDATE" in routes
+    assert "Issued quantity exceeds available stock." in routes
+    assert 'mode not in {"set", "issue", "receive"}' in routes
+
+
+def test_project_and_financial_inputs_reject_non_finite_values():
+    routes = (ROOT / "routes" / "operational_overview_routes.py").read_text(encoding="utf-8")
+    assert "math.isfinite(contract_value)" in routes
+    assert "math.isfinite(planned_pct)" in routes
+    assert "math.isfinite(estimated_cost)" in routes
+    assert "math.isfinite(stock_qty)" in routes
+
+
+def test_password_setup_token_redemption_is_single_use_and_locked():
+    auth = (ROOT / "routes" / "auth_routes.py").read_text(encoding="utf-8")
+    assert "LIMIT 1\n            FOR UPDATE" in auth
+    assert "SET used_at = %s" in auth
+    assert "if cursor.rowcount != 1:" in auth
+    assert "must_change_password = 0" in auth
+
+
+def test_local_app_runner_is_registered_after_security_hooks():
+    app_source = (ROOT / "app.py").read_text(encoding="utf-8")
+    runner = app_source.index('if __name__ == "__main__":')
+    csrf = app_source.index("@app.before_request")
+    headers = app_source.index("@app.after_request")
+    assert csrf < headers < runner
+
+
+def test_admin_and_auth_api_errors_do_not_return_database_exceptions():
+    admin = (ROOT / "routes" / "admin_routes.py").read_text(encoding="utf-8")
+    auth = (ROOT / "routes" / "auth_routes.py").read_text(encoding="utf-8")
+    assert 'jsonify({"ok": False, "error": str(exc)})' not in admin
+    assert "Database error: {err}" not in auth
+    assert "Could not update role: {err}" not in auth
+
+
+def test_user_password_fields_preserve_whitespace():
+    auth = (ROOT / "routes" / "auth_routes.py").read_text(encoding="utf-8")
+    admin = (ROOT / "routes" / "admin_routes.py").read_text(encoding="utf-8")
+    assert 'password = request.form.get("password") or ""' in auth or 'password = request.form.get("password", "")' in auth
+    assert 'password = request.form.get("password") or ""' in admin
+
+
+def test_vercel_runtime_forces_production_database_tls(monkeypatch):
+    import pytest
+    import db
+
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.setenv("VERCEL_ENV", "preview")
+    monkeypatch.setenv("DB_HOST", "mysql.example.invalid")
+    monkeypatch.setenv("DB_USER", "erp_app")
+    monkeypatch.setenv("DB_PASSWORD", "not-a-real-password")
+    monkeypatch.setenv("DB_NAME", "integrated_erp")
+    monkeypatch.setenv("DB_SSL_ENABLED", "false")
+
+    with pytest.raises(RuntimeError, match="DB_SSL_ENABLED must be true in production"):
+        db.get_db_connection()
+
+
+def test_vercel_environment_markers_are_documented():
+    guide = (ROOT / "docs" / "VERCEL_DEPLOYMENT.md").read_text(encoding="utf-8")
+    assert "VERCEL_ENV" in guide
+    assert "Enable Vercel System Environment Variables" in guide
+    assert "separate database" in guide.lower()
+
+
+def test_security_and_architecture_audit_documents_match_review_branch():
+    security = (ROOT / "docs" / "SECURITY_REVIEW.md").read_text(encoding="utf-8")
+    audit = (ROOT / "docs" / "PRODUCTION_AUDIT.md").read_text(encoding="utf-8")
+    traceability = (ROOT / "docs" / "REQUIREMENTS_TRACEABILITY.md").read_text(encoding="utf-8")
+    assert "Project isolation" in security
+    assert "Do not expose the application" in security
+    assert "cross-project" in audit.lower()
+    assert "weighted" in traceability.lower()
+
+
+def test_operational_http_exceptions_return_json(monkeypatch):
+    app_module = _load_test_app(monkeypatch)
+    response = app_module.app.test_client().get("/operations/api/not-a-real-route")
+    assert response.status_code == 404
+    assert response.is_json
+    assert response.get_json()["ok"] is False
+
+
+def test_authenticated_responses_are_not_cached(monkeypatch):
+    app_module = _load_test_app(monkeypatch)
+    client = app_module.app.test_client()
+    with client.session_transaction() as flask_session:
+        flask_session["user_id"] = 123
+    response = client.get("/healthz")
+    assert response.headers["Cache-Control"] == "no-store"
+
+
+def test_csrf_fetch_helper_does_not_send_tokens_to_external_origins():
+    script = (ROOT / "static" / "js" / "csrf.js").read_text(encoding="utf-8")
+    assert "url.origin !== window.location.origin" in script
+    assert "X-CSRFToken" in script
+
+
+def test_compose_stack_uses_local_mode_with_local_mysql():
+    compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
+    env_example = (ROOT / ".env.example").read_text(encoding="utf-8")
+    assert "APP_ENV: development" in compose
+    assert "DB_SSL_ENABLED=false" in env_example
+
+
+def test_admin_api_not_found_uses_json_error_response(monkeypatch):
+    app_module = _load_test_app(monkeypatch)
+    response = app_module.app.test_client().get("/admin/api/not-a-real-route")
+    assert response.status_code == 404
+    assert response.is_json
+    assert response.get_json()["ok"] is False
+
+
+def test_auth_helper_and_admin_guards_recognize_bodyless_api_requests():
+    helper = (ROOT / "utils" / "auth_helpers.py").read_text(encoding="utf-8")
+    admin = (ROOT / "routes" / "admin_routes.py").read_text(encoding="utf-8")
+    assert '"/admin/api/"' in helper
+    assert '"/admin/api/"' in admin
+
+
+def test_vercel_cli_development_mode_does_not_force_production_tls(monkeypatch):
+    from unittest.mock import Mock
+    import db
+
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.setenv("VERCEL_ENV", "development")
+    monkeypatch.setenv("DB_HOST", "localhost")
+    monkeypatch.setenv("DB_USER", "erp_app")
+    monkeypatch.setenv("DB_PASSWORD", "local-password")
+    monkeypatch.setenv("DB_NAME", "integrated_erp")
+    monkeypatch.setenv("DB_SSL_ENABLED", "false")
+    connector = Mock(return_value=object())
+    monkeypatch.setattr(db.mysql.connector, "connect", connector)
+
+    db.get_db_connection()
+    config = connector.call_args.kwargs
+    assert "ssl_verify_cert" not in config
+
+
+def test_schema_import_does_not_switch_away_from_the_selected_database():
+    schema = (ROOT / "database" / "schema.sql").read_text(encoding="utf-8")
+    assert not re.search(r"^\s*USE\s+", schema, re.IGNORECASE | re.MULTILINE)
+    assert not re.search(r"^\s*CREATE\s+DATABASE\b", schema, re.IGNORECASE | re.MULTILINE)
+
+
+def test_docker_mysql_init_imports_schema_into_configured_database():
+    compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
+    init_script = (ROOT / "database" / "init_schema.sh").read_text(encoding="utf-8")
+    assert "./database/schema.sql:/tmp/erp-schema.sql:ro" in compose
+    assert "./database/init_schema.sh:/docker-entrypoint-initdb.d/001-schema.sh:ro" in compose
+    assert '"${MYSQL_DATABASE}" < /tmp/erp-schema.sql' in init_script

@@ -23,7 +23,11 @@ def _env_bool(name: str, default: bool = False) -> bool:
 
 
 def get_db_connection():
-    app_env = os.getenv("APP_ENV", "development").strip().lower()
+    vercel_env = os.getenv("VERCEL_ENV", "").strip().lower()
+    is_vercel_deployment = vercel_env in {"production", "preview"} or (
+        os.getenv("VERCEL") == "1" and vercel_env != "development"
+    )
+    app_env = "production" if is_vercel_deployment else os.getenv("APP_ENV", "development").strip().lower()
     required = ("DB_HOST", "DB_USER", "DB_PASSWORD", "DB_NAME")
     missing = [name for name in required if not os.getenv(name)]
 

@@ -1,0 +1,124 @@
+# Production audit — system-wide findings and delivery gates
+
+**Repository:** `mzeeshanoutreach-byte/ERP`  
+**Product basis:** Project 1, Integrated ERP for civil, mechanical and electrical construction/engineering contractor  
+**Audit type:** source review, schema/route/template inspection and automated CI regression checks  
+**Deployment target:** Vercel native Python runtime + externally hosted MySQL 8-compatible database  
+**Status:** review branch; not production acceptance
+
+## Executive assessment
+
+The repository is a substantial semi-developed Flask/Jinja application with administration screens and operational workflows. It is not yet a complete ERP and is not cleared for real business data. The most important issues are not styling or raw speed: they are consistent authorization, canonical data relationships, workflow integrity, persistent infrastructure and verifiable accounting/planning behavior.
+
+The current review branch closes several foundational defects: cross-project operational reads/writes, stale session privilege shortcuts, missing CSRF coverage, non-atomic password setup token redemption, invalid numeric/date inputs and unsafe stock adjustments. A Vercel deployment baseline exists. All changes must pass CI and review before merge; a live MySQL and Vercel staging deployment remains necessary.
+
+## System map
+
+| Layer | Current implementation | Main limitation |
+|---|---|---|
+| Web runtime | Flask 3, root `app.py`, WSGI export, Gunicorn for containers | Large module-oriented route files; no app factory/service layer |
+| User interface | Jinja server-rendered HTML; admin and operations page families | Repeated templates and inline scripts; browser e2e coverage absent |
+| Authentication | Signed Flask session cookie, Werkzeug password hashes, DB account/role revalidation | No server-side session revocation/version, shared IP rate limits or end-to-end mail delivery |
+| Authorization | Role checks, DB permission rows, project assignment helpers | DB permission catalogue and route role maps are not one authoritative policy |
+| Database | MySQL 8 schema snapshot, 35 tables | Duplicate project/inventory concepts, sparse foreign keys, no migrations framework |
+| Operational domain | Contracts, variations, schedules, material requests, stock and quality/safety rows | Workflow state machines, audit/ledger and engineering planning depth incomplete |
+| Finance | Transaction, invoice, account tables and screens | No verified contract-to-bill-to-certified-to-paid ledger or profit calculation |
+| Integrations | Vercel config and SMTP helper foundation | No P6, Power BI, object storage, backup provider or verified import/export pipeline |
+| CI | GitHub Actions for Python compile and pytest | No MySQL service, browser tests, SAST/DAST, dependency audit or performance suite |
+
+## Detailed code and schema findings
+
+### 1. Authentication and access control
+
+The protected-request wrapper reads the current user from MySQL, rejects inactive/deleted/locked accounts and refreshes role/identity in the signed session. The review branch removes authorization shortcuts based on cached `session.permissions` or `session.is_admin`.
+
+The review branch also adds a synchronizer-token CSRF guard for POST/PUT/PATCH/DELETE, hidden fields for HTML POST forms, a fetch wrapper for AJAX mutations and POST-only logout. The token is generated per browser session. These controls require browser automation and negative tests on every mutation surface before acceptance.
+
+Password setup tokens are hashed in the database. The review branch locks the token record, checks account state, conditionally marks an unused/unexpired token consumed and verifies the affected row count before changing the password. This prevents two concurrent requests from successfully redeeming the same setup link.
+
+**Still required:** shared IP/email throttles, uniform login failure messaging, recovery email delivery, session revocation after password/role change, a session-version strategy, CSP rollout and login/reset abuse tests.
+
+### 2. Authorization and project isolation
+
+The operations overview originally scoped project rows, but several other operations pages and record-ID mutation APIs did not. The review branch centralizes the project assignment check and applies it to contracts/variations, scheduling, procurement, inventory and quality/safety pages. Create APIs validate the chosen project, and update/status APIs resolve the target record's project before modifying it. Role-specific module gates are also added.
+
+The scope uses the current data model: PM ownership by `pm_username`, legacy `ops_project_assignments` username assignments and `user_project_assignments` links to operational project IDs. This is a containment measure, not the final relational design.
+
+**Still required:** MySQL integration tests with two users and two projects, including read/list, forged IDs, project-code substitution, status changes, creation and delete paths. All administrator data routes need a final action-by-action permission matrix. The role-map system and the seeded DB permission rows need to be unified.
+
+### 3. Data integrity and transaction behavior
+
+The review branch:
+- rejects non-finite/negative contract values, invalid dates and reversed contract/task date ranges;
+- requires percentages to be finite and between 0 and 100 instead of silently clamping them;
+- requires positive material quantities and finite non-negative estimates;
+- validates stock/reorder quantities and inventory adjustment modes;
+- locks the inventory row with `SELECT ... FOR UPDATE` and refuses to issue more than current stock;
+- returns generic errors to browsers and writes exception details to application logs.
+
+These controls improve the current routes but do not replace a formal inventory ledger or state machine. Existing status endpoints still allow broad transitions rather than validating a workflow graph (for example, procurement approval/PO lifecycle and variation approval authority).
+
+### 4. Database model
+
+The schema defines 35 tables. It has only a small number of explicit foreign-key relationships, primarily around users, roles/permissions and variation orders.
+
+The highest-impact modeling gaps:
+- `projects_contracts` and `ops_overview_projects` represent overlapping project concepts without one canonical project identity;
+- `user_project_assignments.project_id` points to operational project IDs without a declared project foreign key;
+- `ops_schedule_tasks.wbs_code` is a string, not a WBS tree;
+- `store_inventory` and `ops_inventory_items` are separate inventory representations;
+- finance, invoices, procurement and operational work are not consistently linked to a single project/cost-code/contract identity;
+- `ops_overview_alerts` lacks user and project recipient keys;
+- no versioned migration tool or baseline migration history exists.
+
+**Do not add major modules by extending these parallel models.** Design a canonical project/contract/party/cost-code model and migrate existing rows through versioned, testable migrations first.
+
+### 5. Vercel and runtime readiness
+
+The app exports a Flask WSGI object from root `app.py`; `vercel.json` configures the native Python function and templates are bundled. Static CSS/JS are mapped under `public/static/`. Vercel runtime markers force production mode; production requires a stable secret and TLS verification for the MySQL connector.
+
+The database is external. The app makes direct MySQL connections per operation and does not use a shared serverless connection pool. Production must use a provider-supported connection proxy/pool where available, a region near the DB, an application user with appropriate grants and a separate Preview database.
+
+The function filesystem is not durable. The backup UI/API only contained metadata behavior and create/restore operations are disabled. Use the managed database's backup/PITR product and external object storage for durable documents/reports. Run a restore drill before launch.
+
+**Not yet done:** no Vercel project, domain, secrets, hosted database, migration/bootstrap or live deployment was provisioned in this audit.
+
+### 6. Performance and maintainability
+
+The current implementation is database-heavy server-rendered routes with repeated per-request connections and large route modules. No profiling data or load test exists, so claims of measured speed improvement would be false.
+
+Next optimization work:
+- introduce a connection strategy supported by the selected MySQL provider and set explicit timeouts/connection budgets;
+- add indexes for common project/date/status foreign-key filters after query-plan review;
+- paginate large user, audit, procurement, invoice and inventory tables server-side;
+- reduce repeated `get_company_settings` and metrics reads per request without caching sensitive access decisions;
+- move business logic from route handlers to testable services and use shared validation/permission utilities;
+- add structured logs, correlation IDs, query timing and monitored error rates;
+- replace multiple one-off audit connections with transactional audit writes/outbox;
+- remove unbounded `SELECT *` reads and define response/data projections.
+
+## Release gate checklist
+
+| Gate | Required evidence | State |
+|---|---|---|
+| Source compile and static tests | GitHub Actions green on the final PR head | Verify after latest commit |
+| CSRF | All POST forms and AJAX mutations pass token tests; browser negative tests reject missing token | Code/test foundation added; full browser validation pending |
+| Project isolation | MySQL two-user/two-project suite passes all read/write/ID-tampering cases | Code foundation added; MySQL suite pending |
+| Role matrix | Per-role/per-module/action test matrix passes | Partial |
+| Database install | Clean MySQL 8 import + RBAC + first-admin bootstrap succeeds | Pending hosted MySQL |
+| Transactions | Concurrent stock issue, VO approval and invoice/payment tests pass | Partial |
+| Vercel Preview | Runtime, health/readiness, static files, session cookies and DB TLS verified | Not deployed |
+| Backup/restore | Provider PITR enabled and restore drill completed | Not integrated here |
+| ERP workflows | P6/WBS/procurement/billing/profitability/Power BI/export acceptance tests pass | Incomplete |
+| Operations | Monitoring, alerts, incident and rotation runbooks | Pending |
+
+## Recommended delivery sequence
+
+1. Merge only after current PR CI is green and the diff is reviewed.
+2. Provision an isolated MySQL staging database and run clean-install plus DB-backed authorization/transaction tests.
+3. Deploy a private Vercel Preview with independent credentials; verify all route/static/session/TLS behavior.
+4. Finalize canonical project/contract migration and RBAC design.
+5. Build WBS, planning/P6, procurement/store ledger, certified billing and finance ledgers as separate tested domain phases.
+6. Implement Power BI and real import/export, then finish backup/object storage, monitoring, security scanning, performance and restore acceptance.
+
+For feature status by Project 1 requirement, see [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md). For known security gates, see [SECURITY_REVIEW.md](SECURITY_REVIEW.md).

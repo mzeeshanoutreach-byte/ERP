@@ -661,6 +661,8 @@
 
     /* === [CSS: NEW MODULES APPEND HERE — DO NOT EDIT ABOVE] === */
   </style>
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <script defer src="{{ url_for('static', filename='js/csrf.js') }}"></script>
 </head>
 <body>
 <!-- === [HTML: JINJA CONTEXT] === -->
@@ -798,6 +800,7 @@
               {% endfor %}
               <div class="p-2 border-top bg-light">
                 <form method="POST" action="{{ url_for('admin.roles_permissions') }}" onsubmit="return confirm('Add missing default ERP role templates?');">
+          {{ csrf_field() }}
                   <input type="hidden" name="form_type" value="seed_default_roles" />
                   <button type="submit" class="btn-erp-light w-100 py-1">Load Default ERP Roles</button>
                 </form>
@@ -814,6 +817,7 @@
             </div>
             {% if selected_role %}
               <form method="POST" action="{{ url_for('admin.update_role_permissions', role_id=selected_role.id) }}" id="matrixForm">
+          {{ csrf_field() }}
                 <div class="p-2 border-bottom bg-light d-flex flex-wrap gap-2 align-items-center justify-content-between">
                   <input type="text" id="permFilter" class="form-control form-control-sm" style="max-width: 220px;" placeholder="Filter permissions..." />
                   <div class="d-flex gap-1">
@@ -919,6 +923,7 @@
                 <div class="mb-3"><div class="text-muted" style="font-size:11.2px;">Assigned Permissions</div><div class="fw-semibold" style="color:var(--navy);">{{ selected_perms|length }} / {{ perm_list|length }}</div></div>
                 {% if not selected_role.is_system_role %}
                   <form method="POST" action="{{ url_for('admin.roles_permissions') }}" onsubmit="return confirm('Delete custom role?');">
+          {{ csrf_field() }}
                     <input type="hidden" name="form_type" value="delete_role" />
                     <input type="hidden" name="role_id" value="{{ selected_role.id }}" />
                     <button type="submit" class="btn btn-sm btn-outline-danger w-100" {% if sel_users > 0 %}disabled{% endif %}>Delete Role</button>
@@ -966,6 +971,7 @@
     <div class="modal-card-custom">
       <h5 class="mb-3" style="font-size:15px; font-weight:700;">Edit Role</h5>
       <form method="POST" action="{{ url_for('admin.roles_permissions') }}">
+          {{ csrf_field() }}
         <input type="hidden" name="form_type" value="edit_role" />
         <input type="hidden" name="role_id" value="{{ selected_role.id }}" />
         <div class="mb-3"><label class="form-label">Role Name</label><input type="text" class="form-control" name="role_name" value="{{ selected_role.role_name }}" {% if selected_role.is_system_role %}readonly{% endif %} required /></div>
@@ -984,6 +990,7 @@
 <div class="modal fade" id="addRoleModal" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog">
     <form class="modal-content" method="POST" action="{{ url_for('admin.create_role') }}">
+          {{ csrf_field() }}
       <div class="modal-header"><h5 class="modal-title" style="font-size:15px; font-weight:700;">Add Role</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
       <div class="modal-body">
         <div class="mb-3"><label class="form-label">Role Name</label><input type="text" class="form-control" name="role_name" required /></div>

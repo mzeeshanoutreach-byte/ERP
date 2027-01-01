@@ -46,7 +46,7 @@ def current_username() -> str:
 
 
 def is_global_ops_user() -> bool:
-    return norm_role() in GLOBAL_OPS_ROLES or bool(session.get("is_admin"))
+    return norm_role() in GLOBAL_OPS_ROLES
 
 
 def _wants_json_error() -> bool:
@@ -69,7 +69,7 @@ def module_required(module_key: str):
         @wraps(fn)
         def wrapper(*args, **kwargs):
             role = norm_role()
-            if not current_username() and not role:
+            if not session.get("user_id") or (not current_username() and not role):
                 return deny_access()
             if role in FINANCE_ONLY_ROLES and not is_global_ops_user():
                 return deny_access()

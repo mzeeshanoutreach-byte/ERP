@@ -217,6 +217,8 @@
       .setting-row { grid-template-columns: 1fr; gap: 6px; }
     }
   </style>
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <script defer src="{{ url_for('static', filename='js/csrf.js') }}"></script>
 </head>
 <body>
   <div class="erp-shell">

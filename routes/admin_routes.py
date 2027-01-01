@@ -6,6 +6,7 @@ from functools import wraps
 
 from flask import (
     Blueprint,
+    current_app,
     flash,
     jsonify,
     redirect,
@@ -39,18 +40,26 @@ ALLOWED_ROLES = (
 ALLOWED_STATUSES = {"Active", "Inactive", "Locked"}
 
 
+def _wants_json_response():
+    return (
+        request.is_json
+        or request.path.startswith(("/api/", "/admin/api/"))
+        or "application/json" in (request.headers.get("Accept") or "").lower()
+    )
+
+
 def admin_required(fn):
     @wraps(fn)
     def wrapper(*args, **kwargs):
         if "user_id" not in session:
-            if request.path.startswith("/api") or request.is_json:
+            if _wants_json_response():
                 return jsonify({"ok": False, "message": "Authentication required."}), 401
             flash("Please log in to access this page.", "warning")
             return redirect(url_for("auth.login"))
 
         role = (session.get("role") or "").strip().lower().replace("_", " ")
-        if role not in ADMIN_ROLES and session.get("is_admin") is not True:
-            if request.path.startswith("/api") or request.is_json:
+        if role not in ADMIN_ROLES:
+            if _wants_json_response():
                 return jsonify({"ok": False, "message": "Administrator access required."}), 403
             flash("Access denied: Administrator privileges required.", "danger")
             return redirect(url_for("auth.dashboard"))
@@ -105,6 +114,7 @@ def _write_audit(cursor, actor_id, action, entity_id, details):
             (actor_id, action, str(entity_id or ""), details, request.remote_addr or ""),
         )
     except Exception:
+        current_app.logger.exception("Administrator route operation failed.")
         pass
 
 
@@ -203,7 +213,7 @@ def user_management():
                 employee_id = request.form.get("employee_id", type=int) or None
                 project_ids = request.form.getlist("assigned_projects")
                 send_invite = request.form.get("send_invite") in {"1", "on", "true"}
-                password = (request.form.get("password") or "").strip()
+                password = request.form.get("password") or ""
 
                 if not full_name or not email or role not in ALLOWED_ROLES:
                     flash("Full Name, valid Email, and Role are required.", "danger")
@@ -558,12 +568,14 @@ def user_management():
             },
         )
     except Exception as exc:
+        current_app.logger.exception("Administrator route operation failed.")
         if conn:
             try:
                 conn.rollback()
             except Exception:
+                current_app.logger.exception("Administrator route operation failed.")
                 pass
-        flash(f"Database error loading User Management: {exc}", "danger")
+        flash("Unable to load user-management data. Please try again.", "danger")
         return redirect(url_for("auth.dashboard"))
     finally:
         if cursor:
@@ -826,12 +838,14 @@ def employees_management():
             status_filter=status_filter,
         )
     except Exception as exc:
+        current_app.logger.exception("Administrator route operation failed.")
         if conn:
             try:
                 conn.rollback()
             except Exception:
+                current_app.logger.exception("Administrator route operation failed.")
                 pass
-        flash(f"Database error: {exc}", "danger")
+        flash("The operation could not be completed. Please try again.", "danger")
         return render_template(
             "admin/employees.html",
             employees=[],
@@ -891,6 +905,7 @@ def roles_permissions():
                     details=f"Created role '{role_name}'",
                 )
             except Exception:
+                current_app.logger.exception("Administrator route operation failed.")
                 pass
             flash(f"Role '{role_name}' created successfully.", "success")
             return redirect(url_for("admin.roles_permissions", role_id=new_role_id))
@@ -964,6 +979,7 @@ def roles_permissions():
             )
             recent_changes = cursor.fetchall()
         except Exception:
+            current_app.logger.exception("Administrator route operation failed.")
             recent_changes = []
 
         return render_template(
@@ -982,12 +998,14 @@ def roles_permissions():
             recent_changes=recent_changes,
         )
     except Exception as exc:
+        current_app.logger.exception("Administrator route operation failed.")
         if conn:
             try:
                 conn.rollback()
             except Exception:
+                current_app.logger.exception("Administrator route operation failed.")
                 pass
-        flash(f"Database error: {exc}", "danger")
+        flash("The operation could not be completed. Please try again.", "danger")
         return render_template(
             "admin/roles.html",
             roles=[],
@@ -1047,16 +1065,19 @@ def create_role():
                 details=f"Created role '{role_name}'",
             )
         except Exception:
+            current_app.logger.exception("Administrator route operation failed.")
             pass
         flash(f"Role '{role_name}' created successfully.", "success")
         return redirect(url_for("admin.roles_permissions", role_id=new_role_id))
     except Exception as exc:
+        current_app.logger.exception("Administrator route operation failed.")
         if conn:
             try:
                 conn.rollback()
             except Exception:
+                current_app.logger.exception("Administrator route operation failed.")
                 pass
-        flash(f"Could not create role: {exc}", "danger")
+        flash("Unable to create the role. Please try again.", "danger")
         return redirect(url_for("admin.roles_permissions"))
     finally:
         if cursor:
@@ -1099,15 +1120,18 @@ def update_role_permissions(role_id):
                 details=f"Updated {len(selected_ids)} permissions for '{role_label}'",
             )
         except Exception:
+            current_app.logger.exception("Administrator route operation failed.")
             pass
         flash(f"Permissions updated for '{role_label}'.", "success")
     except Exception as exc:
+        current_app.logger.exception("Administrator route operation failed.")
         if conn:
             try:
                 conn.rollback()
             except Exception:
+                current_app.logger.exception("Administrator route operation failed.")
                 pass
-        flash(f"Could not update permissions: {exc}", "danger")
+        flash("Unable to update permissions. Please try again.", "danger")
     finally:
         if cursor:
             cursor.close()
@@ -1214,7 +1238,8 @@ def clients_consultants():
         )
         rows = cursor.fetchall()
     except Exception as exc:
-        flash(f"Could not load clients & consultants: {exc}", "danger")
+        current_app.logger.exception("Administrator route operation failed.")
+        flash("Unable to load clients and consultants. Please try again.", "danger")
         rows = []
     finally:
         if cursor:
@@ -1283,15 +1308,18 @@ def save_client_consultant_api():
                 details=f"Saved {rec_type} '{name}' ({status})",
             )
         except Exception:
+            current_app.logger.exception("Administrator route operation failed.")
             pass
         return jsonify({"ok": True, "id": rec_id})
     except Exception as exc:
+        current_app.logger.exception("Administrator route operation failed.")
         if conn:
             try:
                 conn.rollback()
             except Exception:
+                current_app.logger.exception("Administrator route operation failed.")
                 pass
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -1319,15 +1347,18 @@ def delete_client_consultant_api(rec_id):
                 details=f"Deleted record id={rec_id}",
             )
         except Exception:
+            current_app.logger.exception("Administrator route operation failed.")
             pass
         return jsonify({"ok": True})
     except Exception as exc:
+        current_app.logger.exception("Administrator route operation failed.")
         if conn:
             try:
                 conn.rollback()
             except Exception:
+                current_app.logger.exception("Administrator route operation failed.")
                 pass
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -1391,7 +1422,8 @@ def contractors_suppliers():
         cursor.execute(sql, tuple(params))
         rows = cursor.fetchall()
     except Exception as exc:
-        flash(f"Could not load contractors & suppliers: {exc}", "danger")
+        current_app.logger.exception("Administrator route operation failed.")
+        flash("Unable to load contractors and suppliers. Please try again.", "danger")
         rows = []
     finally:
         if cursor:
@@ -1464,15 +1496,18 @@ def save_contractor_supplier_api():
                 details=f"Saved {rec_type} '{name}' ({status})",
             )
         except Exception:
+            current_app.logger.exception("Administrator route operation failed.")
             pass
         return jsonify({"ok": True, "id": rec_id})
     except Exception as exc:
+        current_app.logger.exception("Administrator route operation failed.")
         if conn:
             try:
                 conn.rollback()
             except Exception:
+                current_app.logger.exception("Administrator route operation failed.")
                 pass
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -1500,15 +1535,18 @@ def delete_contractor_supplier_api(rec_id):
                 details=f"Deleted partner id={rec_id}",
             )
         except Exception:
+            current_app.logger.exception("Administrator route operation failed.")
             pass
         return jsonify({"ok": True})
     except Exception as exc:
+        current_app.logger.exception("Administrator route operation failed.")
         if conn:
             try:
                 conn.rollback()
             except Exception:
+                current_app.logger.exception("Administrator route operation failed.")
                 pass
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -1572,7 +1610,8 @@ def projects_contracts():
         cursor.execute(sql, tuple(params))
         rows = cursor.fetchall()
     except Exception as exc:
-        flash(f"Could not load projects & contracts: {exc}", "danger")
+        current_app.logger.exception("Administrator route operation failed.")
+        flash("Unable to load projects and contracts. Please try again.", "danger")
         rows = []
     finally:
         if cursor:
@@ -1656,17 +1695,20 @@ def save_project_contract_api():
                 details=f"Saved project '{project_code} - {name}' ({status}, {progress}%)",
             )
         except Exception:
+            current_app.logger.exception("Administrator route operation failed.")
             pass
         return jsonify({"ok": True, "id": rec_id})
     except Exception as exc:
+        current_app.logger.exception("Administrator route operation failed.")
         if conn:
             try:
                 conn.rollback()
             except Exception:
+                current_app.logger.exception("Administrator route operation failed.")
                 pass
         if "Duplicate entry" in str(exc) or getattr(exc, "errno", None) == 1062:
             return jsonify({"ok": False, "error": "Project ID already exists."}), 409
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -1697,15 +1739,18 @@ def delete_project_contract_api(rec_id):
                 details=f"Deleted project id={rec_id}",
             )
         except Exception:
+            current_app.logger.exception("Administrator route operation failed.")
             pass
         return jsonify({"ok": True})
     except Exception as exc:
+        current_app.logger.exception("Administrator route operation failed.")
         if conn:
             try:
                 conn.rollback()
             except Exception:
+                current_app.logger.exception("Administrator route operation failed.")
                 pass
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -1803,7 +1848,8 @@ def finance_management():
         revenue_series = [month_map.get((m, "Revenue"), 0.0) for m in chart_labels]
         expense_series = [month_map.get((m, "Expense"), 0.0) for m in chart_labels]
     except Exception as exc:
-        flash(f"Could not load finance records: {exc}", "danger")
+        current_app.logger.exception("Administrator route operation failed.")
+        flash("Unable to load finance records. Please try again.", "danger")
     finally:
         if cursor:
             cursor.close()
@@ -1878,15 +1924,18 @@ def save_finance_transaction_api():
                 details=f"Added {entry_type} '{title}' ({amount})",
             )
         except Exception:
+            current_app.logger.exception("Administrator route operation failed.")
             pass
         return jsonify({"ok": True, "id": new_id})
     except Exception as exc:
+        current_app.logger.exception("Administrator route operation failed.")
         if conn:
             try:
                 conn.rollback()
             except Exception:
+                current_app.logger.exception("Administrator route operation failed.")
                 pass
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -1953,7 +2002,8 @@ def invoices_billing():
         cursor.execute(sql, tuple(params))
         invoices_data = cursor.fetchall() or []
     except Exception as exc:
-        flash(f"Could not load invoices & billing: {exc}", "danger")
+        current_app.logger.exception("Administrator route operation failed.")
+        flash("Unable to load invoices and billing. Please try again.", "danger")
         invoices_data = []
     finally:
         if cursor:
@@ -2033,17 +2083,20 @@ def save_invoice_billing_api():
                 details=f"Saved invoice {invoice_no} for {client_name} ({status}, {amount})",
             )
         except Exception:
+            current_app.logger.exception("Administrator route operation failed.")
             pass
         return jsonify({"ok": True, "id": rec_id})
     except Exception as exc:
+        current_app.logger.exception("Administrator route operation failed.")
         if conn:
             try:
                 conn.rollback()
             except Exception:
+                current_app.logger.exception("Administrator route operation failed.")
                 pass
         if "Duplicate entry" in str(exc) or getattr(exc, "errno", None) == 1062:
             return jsonify({"ok": False, "error": "Invoice No. already exists."}), 409
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -2074,15 +2127,18 @@ def delete_invoice_billing_api(rec_id):
                 details=f"Deleted invoice id={rec_id}",
             )
         except Exception:
+            current_app.logger.exception("Administrator route operation failed.")
             pass
         return jsonify({"ok": True})
     except Exception as exc:
+        current_app.logger.exception("Administrator route operation failed.")
         if conn:
             try:
                 conn.rollback()
             except Exception:
+                current_app.logger.exception("Administrator route operation failed.")
                 pass
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -2153,7 +2209,8 @@ def accounts_management():
         cursor.execute(sql, tuple(params))
         accounts_data = cursor.fetchall() or []
     except Exception as exc:
-        flash(f"Could not load accounts management: {exc}", "danger")
+        current_app.logger.exception("Administrator route operation failed.")
+        flash("Unable to load account records. Please try again.", "danger")
         accounts_data = []
     finally:
         if cursor:
@@ -2233,17 +2290,20 @@ def save_account_management_api():
                 details=f"Saved account {account_code} - {account_name} ({account_type}, {balance})",
             )
         except Exception:
+            current_app.logger.exception("Administrator route operation failed.")
             pass
         return jsonify({"ok": True, "id": rec_id})
     except Exception as exc:
+        current_app.logger.exception("Administrator route operation failed.")
         if conn:
             try:
                 conn.rollback()
             except Exception:
+                current_app.logger.exception("Administrator route operation failed.")
                 pass
         if "Duplicate entry" in str(exc) or getattr(exc, "errno", None) == 1062:
             return jsonify({"ok": False, "error": "Account code already exists."}), 409
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -2274,15 +2334,18 @@ def delete_account_management_api(rec_id):
                 details=f"Deleted account id={rec_id}",
             )
         except Exception:
+            current_app.logger.exception("Administrator route operation failed.")
             pass
         return jsonify({"ok": True})
     except Exception as exc:
+        current_app.logger.exception("Administrator route operation failed.")
         if conn:
             try:
                 conn.rollback()
             except Exception:
+                current_app.logger.exception("Administrator route operation failed.")
                 pass
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -2348,7 +2411,8 @@ def procurement_management():
         cursor.execute(sql, tuple(params))
         procurement_data = cursor.fetchall() or []
     except Exception as exc:
-        flash(f"Could not load procurement requests: {exc}", "danger")
+        current_app.logger.exception("Administrator route operation failed.")
+        flash("Unable to load procurement requests. Please try again.", "danger")
         procurement_data = []
     finally:
         if cursor:
@@ -2431,17 +2495,20 @@ def save_procurement_api():
                 details=f"Saved request {request_no} - {item_name} ({quantity} {unit}, {status})",
             )
         except Exception:
+            current_app.logger.exception("Administrator route operation failed.")
             pass
         return jsonify({"ok": True, "id": rec_id})
     except Exception as exc:
+        current_app.logger.exception("Administrator route operation failed.")
         if conn:
             try:
                 conn.rollback()
             except Exception:
+                current_app.logger.exception("Administrator route operation failed.")
                 pass
         if "Duplicate entry" in str(exc) or getattr(exc, "errno", None) == 1062:
             return jsonify({"ok": False, "error": "Request No. already exists."}), 409
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -2472,15 +2539,18 @@ def delete_procurement_api(rec_id):
                 details=f"Deleted procurement request id={rec_id}",
             )
         except Exception:
+            current_app.logger.exception("Administrator route operation failed.")
             pass
         return jsonify({"ok": True})
     except Exception as exc:
+        current_app.logger.exception("Administrator route operation failed.")
         if conn:
             try:
                 conn.rollback()
             except Exception:
+                current_app.logger.exception("Administrator route operation failed.")
                 pass
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -2556,7 +2626,8 @@ def store_management():
         cursor.execute(sql, tuple(params))
         store_data = cursor.fetchall() or []
     except Exception as exc:
-        flash(f"Could not load store inventory: {exc}", "danger")
+        current_app.logger.exception("Administrator route operation failed.")
+        flash("Unable to load store inventory. Please try again.", "danger")
         store_data = []
     finally:
         if cursor:
@@ -2647,17 +2718,20 @@ def save_store_item_api():
                 details=f"Saved item {item_code} - {item_name} ({quantity} {unit}, {status})",
             )
         except Exception:
+            current_app.logger.exception("Administrator route operation failed.")
             pass
         return jsonify({"ok": True, "id": rec_id})
     except Exception as exc:
+        current_app.logger.exception("Administrator route operation failed.")
         if conn:
             try:
                 conn.rollback()
             except Exception:
+                current_app.logger.exception("Administrator route operation failed.")
                 pass
         if "Duplicate entry" in str(exc) or getattr(exc, "errno", None) == 1062:
             return jsonify({"ok": False, "error": "Item code already exists."}), 409
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -2688,15 +2762,18 @@ def delete_store_item_api(rec_id):
                 details=f"Deleted store item id={rec_id}",
             )
         except Exception:
+            current_app.logger.exception("Administrator route operation failed.")
             pass
         return jsonify({"ok": True})
     except Exception as exc:
+        current_app.logger.exception("Administrator route operation failed.")
         if conn:
             try:
                 conn.rollback()
             except Exception:
+                current_app.logger.exception("Administrator route operation failed.")
                 pass
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -2762,6 +2839,7 @@ def reports_analytics():
                 if st in project_status_counts:
                     project_status_counts[st] = int(r.get("cnt") or 0)
         except Exception:
+            current_app.logger.exception("Administrator route operation failed.")
             project_status_counts = {"Planned": 3, "In Progress": 6, "Completed": 5, "On Hold": 2}
 
         try:
@@ -2787,6 +2865,7 @@ def reports_analytics():
                     "Others": max(0, 100 - round((m_amt / total_exp) * 100) - round((l_amt / total_exp) * 100)),
                 }
         except Exception:
+            current_app.logger.exception("Administrator route operation failed.")
             pass
 
         sql = """
@@ -2808,7 +2887,8 @@ def reports_analytics():
         cursor.execute(sql, tuple(params))
         reports_data = cursor.fetchall() or []
     except Exception as exc:
-        flash(f"Could not load reports & analytics: {exc}", "danger")
+        current_app.logger.exception("Administrator route operation failed.")
+        flash("Unable to load reports and analytics. Please try again.", "danger")
         reports_data = []
     finally:
         if cursor:
@@ -2892,17 +2972,20 @@ def save_report_analytics_api():
                 details=f"Saved report {report_code} - {report_title} ({category}, {status})",
             )
         except Exception:
+            current_app.logger.exception("Administrator route operation failed.")
             pass
         return jsonify({"ok": True, "id": rec_id})
     except Exception as exc:
+        current_app.logger.exception("Administrator route operation failed.")
         if conn:
             try:
                 conn.rollback()
             except Exception:
+                current_app.logger.exception("Administrator route operation failed.")
                 pass
         if "Duplicate entry" in str(exc) or getattr(exc, "errno", None) == 1062:
             return jsonify({"ok": False, "error": "Report code already exists."}), 409
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -2930,12 +3013,14 @@ def track_report_download_api(rec_id):
             return jsonify({"ok": False, "error": "Report not found."}), 404
         return jsonify({"ok": True})
     except Exception as exc:
+        current_app.logger.exception("Administrator route operation failed.")
         if conn:
             try:
                 conn.rollback()
             except Exception:
+                current_app.logger.exception("Administrator route operation failed.")
                 pass
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -2966,15 +3051,18 @@ def delete_report_analytics_api(rec_id):
                 details=f"Deleted report id={rec_id}",
             )
         except Exception:
+            current_app.logger.exception("Administrator route operation failed.")
             pass
         return jsonify({"ok": True})
     except Exception as exc:
+        current_app.logger.exception("Administrator route operation failed.")
         if conn:
             try:
                 conn.rollback()
             except Exception:
+                current_app.logger.exception("Administrator route operation failed.")
                 pass
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -3069,7 +3157,8 @@ def audit_logs():
         cursor.execute(sql, tuple(params))
         logs_data = cursor.fetchall() or []
     except Exception as exc:
-        flash(f"Could not load audit logs: {exc}", "danger")
+        current_app.logger.exception("Administrator route operation failed.")
+        flash("Unable to load audit logs. Please try again.", "danger")
         logs_data = []
     finally:
         if cursor:
@@ -3128,12 +3217,14 @@ def create_audit_log_api():
         conn.commit()
         return jsonify({"ok": True, "id": rec_id})
     except Exception as exc:
+        current_app.logger.exception("Administrator route operation failed.")
         if conn:
             try:
                 conn.rollback()
             except Exception:
+                current_app.logger.exception("Administrator route operation failed.")
                 pass
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -3158,12 +3249,14 @@ def delete_audit_log_api(rec_id):
             return jsonify({"ok": False, "error": "Audit log not found."}), 404
         return jsonify({"ok": True})
     except Exception as exc:
+        current_app.logger.exception("Administrator route operation failed.")
         if conn:
             try:
                 conn.rollback()
             except Exception:
+                current_app.logger.exception("Administrator route operation failed.")
                 pass
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -3234,7 +3327,8 @@ def security_access():
         cursor.execute(sql, tuple(params))
         events_data = cursor.fetchall() or []
     except Exception as exc:
-        flash(f"Could not load security & access monitoring: {exc}", "danger")
+        current_app.logger.exception("Administrator route operation failed.")
+        flash("Unable to load security and access monitoring. Please try again.", "danger")
         events_data = []
     finally:
         if cursor:
@@ -3335,17 +3429,20 @@ def save_security_event_api():
                 details=f"{event_code} ({event_type}, {ip_address}, {status})",
             )
         except Exception:
+            current_app.logger.exception("Administrator route operation failed.")
             pass
         return jsonify({"ok": True, "id": rec_id})
     except Exception as exc:
+        current_app.logger.exception("Administrator route operation failed.")
         if conn:
             try:
                 conn.rollback()
             except Exception:
+                current_app.logger.exception("Administrator route operation failed.")
                 pass
         if "Duplicate entry" in str(exc) or getattr(exc, "errno", None) == 1062:
             return jsonify({"ok": False, "error": "Event code already exists."}), 409
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -3383,15 +3480,18 @@ def block_security_ip_api(rec_id):
                 details=f"Blocked IP for security event id={rec_id}",
             )
         except Exception:
+            current_app.logger.exception("Administrator route operation failed.")
             pass
         return jsonify({"ok": True})
     except Exception as exc:
+        current_app.logger.exception("Administrator route operation failed.")
         if conn:
             try:
                 conn.rollback()
             except Exception:
+                current_app.logger.exception("Administrator route operation failed.")
                 pass
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -3422,15 +3522,18 @@ def delete_security_event_api(rec_id):
                 details=f"Deleted security event id={rec_id}",
             )
         except Exception:
+            current_app.logger.exception("Administrator route operation failed.")
             pass
         return jsonify({"ok": True})
     except Exception as exc:
+        current_app.logger.exception("Administrator route operation failed.")
         if conn:
             try:
                 conn.rollback()
             except Exception:
+                current_app.logger.exception("Administrator route operation failed.")
                 pass
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -3509,7 +3612,8 @@ def backup_restore():
         cursor.execute(sql, tuple(params))
         backups_data = cursor.fetchall() or []
     except Exception as exc:
-        flash(f"Could not load backup & restore history: {exc}", "danger")
+        current_app.logger.exception("Administrator route operation failed.")
+        flash("Unable to load backup metadata. Please try again.", "danger")
         backups_data = []
     finally:
         if cursor:
@@ -3574,15 +3678,18 @@ def delete_backup_api(rec_id):
                 details=f"Deleted backup record id={rec_id}",
             )
         except Exception:
+            current_app.logger.exception("Administrator route operation failed.")
             pass
         return jsonify({"ok": True})
     except Exception as exc:
+        current_app.logger.exception("Administrator route operation failed.")
         if conn:
             try:
                 conn.rollback()
             except Exception:
+                current_app.logger.exception("Administrator route operation failed.")
                 pass
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -3641,7 +3748,8 @@ def system_settings():
             "active_tab_count": len(settings_by_cat.get(active_tab, {})),
         }
     except Exception as exc:
-        flash(f"Could not load system settings: {exc}", "danger")
+        current_app.logger.exception("Administrator route operation failed.")
+        flash("Unable to load system settings. Please try again.", "danger")
     finally:
         if cursor:
             cursor.close()
@@ -3707,15 +3815,18 @@ def save_system_settings_api():
                 details=f"Saved {saved_count} setting(s) in {category}",
             )
         except Exception:
+            current_app.logger.exception("Administrator route operation failed.")
             pass
         return jsonify({"ok": True, "saved": saved_count})
     except Exception as exc:
+        current_app.logger.exception("Administrator route operation failed.")
         if conn:
             try:
                 conn.rollback()
             except Exception:
+                current_app.logger.exception("Administrator route operation failed.")
                 pass
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()

@@ -10,6 +10,7 @@ A Flask + MySQL foundation for Project 1: an ERP for a contractor executing civi
 - [Database schema and setup](docs/DATABASE.md)
 - [Security review and deployment gates](docs/SECURITY_REVIEW.md)
 - [Development roadmap](docs/ROADMAP.md)
+- [Production audit and release gates](docs/PRODUCTION_AUDIT.md)
 - [Vercel deployment guide](docs/VERCEL_DEPLOYMENT.md)
 
 ## Stack
@@ -96,6 +97,6 @@ Static assets are copied to `public/static/` and served at `/static/`; Flask tem
 
 ## Important status warning
 
-**Do not deploy with operational users yet.** Project scoping is applied to the operations dashboard, but other operations pages and mutation APIs still need record-level authorization checks. See [Security review](docs/SECURITY_REVIEW.md) for the release blocker.
+**Do not deploy real operational data yet.** The review branch adds project-level filters and record ownership checks across operational pages/mutations, CSRF protection, module role gates and safer transaction/input handling. These changes still need a MySQL-backed cross-project integration suite and live Vercel Preview validation. Module permissions, session revocation, rate limiting and several core ERP workflows remain incomplete. See [Security review](docs/SECURITY_REVIEW.md) and [Production audit](docs/PRODUCTION_AUDIT.md).
 
 The initial code already contains administration and operational screens, but the core differentiators in the reference - hierarchical weighted WBS/progress, Primavera P6 exchange, Power BI integration, end-to-end procurement, certified billing/profitability and real Excel/CSV/PDF data transfer - still need implementation. The [traceability matrix](docs/REQUIREMENTS_TRACEABILITY.md) is the handoff point for development.

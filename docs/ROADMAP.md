@@ -1,47 +1,71 @@
 # Development roadmap
 
-## Phase 0 - Stabilize the foundation
+## Phase 0 — Secure and prove the foundation
 
 - [x] Establish a clean repository baseline from the supplied source files.
-- [x] Add dependency manifests, safe environment configuration, MySQL schema bootstrap, WSGI/container setup and CI.
-- [x] Add setup guidance and a no-default-password administrator bootstrap.
-- [x] Repair missing password setup template/route linkage, stale user-management pagination endpoint, audit-column mismatches and project-assignment lookup against the current project table.
-- [ ] Provision MySQL 8 and run the full web app; add integration fixtures and automated role/access tests.
-- [ ] Add CSRF and complete the security gates in `SECURITY_REVIEW.md`.
+- [x] Add Flask dependencies, WSGI entry, Docker local stack, schema-only database snapshot and no-default-password admin bootstrap.
+- [x] Add environment sample, ignore files, GitHub Actions CI, Dependabot and Vercel deployment configuration.
+- [x] Add Vercel static asset mapping, database TLS requirements and liveness/readiness endpoints.
+- [x] Disable metadata-only backup/restore actions and label history as unverified metadata.
+- [x] Add server-enforced CSRF for unsafe requests and make logout POST-only.
+- [x] Apply project assignment scope across operational pages and record-ID mutation endpoints on the current review branch.
+- [x] Remove cached session permission/admin bypasses and add module role guards for operational routes.
+- [x] Add validation for dates, progress, financial amounts and stock movement; lock inventory rows before adjustment.
+- [ ] Merge the review branch after CI and code review.
+- [ ] Provision isolated MySQL 8 staging and run schema, login, role, project-isolation, transaction and concurrency integration tests.
+- [ ] Create the Vercel project, set Production/Preview variables and deploy a private Preview; verify health/readiness/static assets and end-to-end login.
 
-## Phase 1 - Canonical project and contract data
+## Phase 1 — Canonical project and contract domain
 
-- [ ] Design one canonical `projects` table and migrate `projects_contracts` and `ops_overview_projects` data into it.
-- [ ] Link clients, consultants, project managers, contracts, variations, departments, employees and assignments by stable IDs.
-- [ ] Add transaction boundaries and database constraints for variation approval and revised contract value.
+- [ ] Define a canonical `projects` table, stable project IDs/codes and versioned migrations.
+- [ ] Reconcile `projects_contracts` and `ops_overview_projects` without dropping legacy data or audit trails.
+- [ ] Link clients, consultants, project managers, users, departments, contracts and assignments using foreign keys.
+- [ ] Define contract value, approved variation, retention, advance and defects-liability rules.
+- [ ] Add constraints, indexes, decimal precision and concurrency tests.
 
-## Phase 2 - WBS, scheduling and progress
+## Phase 2 — WBS, schedule and progress control
 
-- [ ] Add hierarchical WBS nodes and activity/WBS relationships.
-- [ ] Add calendars, dependencies, baseline schedule dates, milestones and critical-path metadata.
-- [ ] Add phase weights and validate total project weights; calculate weighted actual and planned progress.
-- [ ] Add planned-vs-actual curve and schedule variance reporting.
+- [ ] Add hierarchical WBS nodes and discipline/work-package definitions.
+- [ ] Add activity/WBS mapping, calendars, dependencies, baselines, milestones and critical-path fields.
+- [ ] Add phase weights and enforce the sum-of-weights rule.
+- [ ] Calculate planned/actual weighted progress and preserve dated progress snapshots.
+- [ ] Add schedule variance, delay, float and planned-vs-actual curves.
 
-## Phase 3 - Primavera P6 data exchange
+## Phase 3 — Primavera P6 exchange
 
-- [ ] Define supported XER/XML/CSV scope and mapping documentation.
-- [ ] Build parser/import validation, preview, row-level errors and transactional commit.
-- [ ] Build export mappings and fixtures that can be round-tripped through the supported format.
+- [ ] Document the supported XER/XML/CSV formats and field mappings.
+- [ ] Build parser validation, import preview, row-level errors and transactional commit.
+- [ ] Export to supported Primavera-compatible formats.
+- [ ] Test import/export round trips with sanitized real-world project fixtures.
 
-## Phase 4 - Procurement and stores
+## Phase 4 — Procurement and stores
 
-- [ ] Connect requisitions, RFQs, quotations, vendor evaluation, PO approvals and goods receipts.
-- [ ] Track accepted/rejected quantities, stock ledger movements, reservations, issues and returns.
-- [ ] Reconcile `store_inventory` and `ops_inventory_items` into one stock ledger.
+- [ ] Connect material requisitions, RFQs, supplier quotations, bid comparison and selection.
+- [ ] Implement purchase orders, multi-level approvals, goods receipts, rejected/short quantities and supplier invoices.
+- [ ] Replace quantity-only stock adjustments with an append-only inventory movement ledger.
+- [ ] Add warehouse/bin, lot/serial, reservations, issue/return and valuation rules.
+- [ ] Reconcile `store_inventory` and `ops_inventory_items`.
 
-## Phase 5 - Finance, billing and profitability
+## Phase 5 — Finance, billing and profitability
 
-- [ ] Link costs and revenue to canonical projects and approved contract variations.
-- [ ] Model running bills, certification, deductions, retention, taxes, interim payments, receivables and payables.
-- [ ] Calculate project/company revenue, cost, gross profit, margin and cash flow from transaction-level data.
+- [ ] Link budgets, cost codes, expenses, commitments, invoices and receipts to canonical projects.
+- [ ] Implement running bills, certification, deductions, taxes, retention, advance recovery and interim payments.
+- [ ] Calculate revenue, cost, gross profit, margin, receivables, payables and cash flow from posted ledger entries.
+- [ ] Add approval limits, period close, reversals, reconciliation and audit tests.
 
-## Phase 6 - BI, reporting and release readiness
+## Phase 6 — BI, reporting and integrations
 
-- [ ] Generate actual CSV/XLSX/PDF outputs from authorized database queries.
-- [ ] Define Power BI dataset/report model and implement a real supported integration path.
-- [ ] Add audit/report export tests, backup/restore drills, load/security tests, operational runbooks and deployment monitoring.
+- [ ] Generate real authorized CSV/XLSX/PDF exports.
+- [ ] Add validated import pipelines with preview, idempotency and rollback.
+- [ ] Define and connect a Power BI semantic model/report integration.
+- [ ] Add user/project-targeted notifications and email delivery.
+- [ ] Implement persistent project document storage with type/size/content scanning.
+
+## Phase 7 — Production operations
+
+- [ ] Add a consistent permission service for module/action checks across every route.
+- [ ] Add shared login/reset rate limits, session revocation and Content Security Policy.
+- [ ] Add transactional audit/outbox behavior and durable event delivery.
+- [ ] Integrate managed backup/PITR monitoring and test restore drills.
+- [ ] Add database integration, browser e2e, security, load and disaster-recovery suites.
+- [ ] Add production monitoring, alerting, structured logs, incident response and credential rotation runbooks.

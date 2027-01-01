@@ -1,4 +1,5 @@
 from datetime import date, datetime
+import math
 from functools import wraps
 from flask import (
     abort,
@@ -19,7 +20,7 @@ from routes.admin_routes import (
     login_required,
     log_audit_event,
 )
-from utils.ops_access_guard import get_allowed_projects
+from utils.ops_access_guard import get_allowed_projects, module_required
 from werkzeug.exceptions import HTTPException
 
 ops_overview_bp = Blueprint("ops_overview", __name__, url_prefix="/operations")
@@ -29,6 +30,8 @@ ADMIN_ROLES = {
     "admin",
     "administrator",
     "system administrator",
+    "managing director",
+    "md",
 }
 
 OPS_ONLY_ROLES = {
@@ -38,6 +41,11 @@ OPS_ONLY_ROLES = {
     "planning engineer",
     "procurement officer",
     "store officer",
+    "quality engineer",
+    "safety officer",
+    "qa/hse",
+    "hse",
+    "quality",
 }
 
 ALLOWED_OPS_ROLES = ADMIN_ROLES | OPS_ONLY_ROLES
@@ -54,15 +62,13 @@ def _normalize_role():
 
 
 def is_ops_only_user():
-    if session.get("is_admin") is True:
-        return False
     return _normalize_role() in OPS_ONLY_ROLES
 
 
 def ops_access_required(fn):
     @wraps(fn)
     def wrapper(*args, **kwargs):
-        if session.get("is_admin") is True or _normalize_role() in ALLOWED_OPS_ROLES:
+        if _normalize_role() in ALLOWED_OPS_ROLES:
             return fn(*args, **kwargs)
 
         if request.path.startswith("/operations/api/"):
@@ -80,6 +86,63 @@ def _parse_date_or_default(raw_val, default_val):
         return val
     except ValueError:
         return default_val
+
+
+def _project_scope(cursor, selected_project="ALL"):
+    """Resolve project access from the authenticated user, never from a client list."""
+    projects, is_global = get_allowed_projects(cursor)
+    allowed_codes = sorted({
+        str(project.get("project_code") or "").strip()
+        for project in projects
+        if project.get("project_code")
+    })
+    if selected_project and selected_project != "ALL":
+        if selected_project not in allowed_codes:
+            abort(403)
+        allowed_codes = [selected_project]
+    return projects, allowed_codes, is_global
+
+
+def _require_project_code(cursor, project_code):
+    code = str(project_code or "").strip()
+    if not code:
+        abort(400, description="A project must be selected.")
+    _, allowed_codes, _ = _project_scope(cursor)
+    if code not in allowed_codes:
+        abort(403)
+    return code
+
+
+def _require_record_project(cursor, record_kind, record_id):
+    """Resolve record ownership using a fixed set of trusted SQL statements."""
+    queries = {
+        "contract": "SELECT project_code FROM ops_contracts WHERE id = %s",
+        "variation_order": (
+            "SELECT c.project_code FROM ops_variation_orders vo "
+            "JOIN ops_contracts c ON c.id = vo.contract_id WHERE vo.id = %s"
+        ),
+        "schedule_task": "SELECT project_code FROM ops_schedule_tasks WHERE id = %s",
+        "material_request": "SELECT project_code FROM ops_material_requests WHERE id = %s",
+        "inventory_item": "SELECT project_code FROM ops_inventory_items WHERE id = %s",
+        "quality_safety_log": "SELECT project_code FROM ops_quality_safety_logs WHERE id = %s",
+    }
+    query = queries.get(record_kind)
+    if query is None:
+        raise ValueError("Unsupported record scope type.")
+    cursor.execute(query, (record_id,))
+    record = cursor.fetchone()
+    if not record:
+        abort(404, description="Record not found.")
+    project_code = record.get("project_code") if isinstance(record, dict) else record[0]
+    _require_project_code(cursor, project_code)
+    return project_code
+
+
+def _project_filter_sql(project_codes, column="project_code"):
+    if not project_codes:
+        return "1 = 0", ()
+    placeholders = ", ".join(["%s"] * len(project_codes))
+    return f"{column} IN ({placeholders})", tuple(project_codes)
 
 
 def _fetch_ops_common(
@@ -246,6 +309,7 @@ def _fetch_ops_common(
 @ops_overview_bp.route("/dashboard", methods=["GET"])
 @login_required
 @ops_access_required
+@module_required("overview")
 def operational_overview():
     selected_project = (request.args.get("project") or "ALL").strip()
     # Default to the full available historical range instead of a hard-coded month.
@@ -323,6 +387,8 @@ def operational_overview():
             }
     except HTTPException:
         raise
+    except HTTPException:
+        raise
     except Exception:
         current_app.logger.exception("Could not load the operational overview")
         flash("Could not load the operational overview. Check server logs.", "danger")
@@ -369,6 +435,7 @@ def operational_overview():
 @ops_overview_bp.route("/work-dashboard", methods=["GET"])
 @login_required
 @ops_access_required
+@module_required("work_dashboard")
 def operational_work_dashboard():
     return redirect(url_for("ops_overview.operational_overview"))
 
@@ -376,6 +443,7 @@ def operational_work_dashboard():
 @ops_overview_bp.route("/api/request", methods=["POST"])
 @login_required
 @ops_access_required
+@module_required("procurement")
 def ops_overview_request_api():
     data = request.get_json(silent=True) or {}
     request_type = (data.get("request_type") or "Material Request").strip()
@@ -392,7 +460,9 @@ def ops_overview_request_api():
     cursor = None
     try:
         conn = get_db_connection()
-        cursor = conn.cursor()
+        cursor = conn.cursor(dictionary=True)
+        if project_code:
+            _require_project_code(cursor, project_code)
         cursor.execute(
             """
             INSERT INTO ops_overview_requests (request_type, project_code, summary, status, created_by)
@@ -415,16 +485,23 @@ def ops_overview_request_api():
                 target_record=project_code or "GENERAL",
                 details=f"{request_type} - {summary[:180]}",
             )
+        except HTTPException:
+            raise
         except Exception:
             pass
         return jsonify({"ok": True})
-    except Exception as exc:
+    except HTTPException:
+        raise
+    except Exception:
+        current_app.logger.exception("Operational database operation failed.")
         if conn:
             try:
                 conn.rollback()
+            except HTTPException:
+                raise
             except Exception:
                 pass
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -435,13 +512,19 @@ def ops_overview_request_api():
 @ops_overview_bp.route("/api/alerts/read-all", methods=["POST"])
 @login_required
 @ops_access_required
+@module_required("overview")
 def ops_overview_alerts_read_all_api():
     conn = None
     cursor = None
     try:
         conn = get_db_connection()
-        cursor = conn.cursor()
-        cursor.execute("UPDATE ops_overview_alerts SET is_read = 1 WHERE is_read = 0")
+        cursor = conn.cursor(dictionary=True)
+        role_name = _normalize_role()
+        cursor.execute(
+            "UPDATE ops_overview_alerts SET is_read = 1 "
+            "WHERE is_read = 0 AND (target_role IS NULL OR LOWER(target_role) = %s)",
+            (role_name,),
+        )
         conn.commit()
         try:
             log_audit_event(
@@ -450,16 +533,23 @@ def ops_overview_alerts_read_all_api():
                 target_record="ops_overview_alerts",
                 details="Marked all operational alerts as read",
             )
+        except HTTPException:
+            raise
         except Exception:
             pass
         return jsonify({"ok": True})
-    except Exception as exc:
+    except HTTPException:
+        raise
+    except Exception:
+        current_app.logger.exception("Operational database operation failed.")
         if conn:
             try:
                 conn.rollback()
+            except HTTPException:
+                raise
             except Exception:
                 pass
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -468,6 +558,7 @@ def ops_overview_alerts_read_all_api():
 @ops_overview_bp.route("/contracts", methods=["GET"])
 @login_required
 @ops_access_required
+@module_required("contracts")
 def ops_contracts_page():
     selected_project = (request.args.get("project") or "ALL").strip()
     conn = None
@@ -483,40 +574,37 @@ def ops_contracts_page():
         cursor = conn.cursor(dictionary=True)
         db_connected = True
 
-        cursor.execute(
-            "SELECT project_code, project_name FROM ops_overview_projects ORDER BY project_code ASC"
-        )
-        projects = cursor.fetchall() or []
+        projects, allowed_codes, _ = _project_scope(cursor, selected_project)
 
         cursor.execute(
             "SELECT COUNT(*) AS cnt FROM ops_overview_alerts WHERE is_read = 0"
         )
         unread_alerts_count = int((cursor.fetchone() or {}).get("cnt") or 0)
 
-        if selected_project and selected_project != "ALL":
-            cursor.execute(
-                """
-                SELECT * FROM ops_contracts
-                WHERE project_code = %s
-                ORDER BY id DESC
-                """,
-                (selected_project,),
-            )
-        else:
-            cursor.execute("SELECT * FROM ops_contracts ORDER BY id DESC")
+        scope_sql, scope_params = _project_filter_sql(allowed_codes)
+        cursor.execute(
+            f"SELECT * FROM ops_contracts WHERE {scope_sql} ORDER BY id DESC",
+            scope_params,
+        )
         contracts = cursor.fetchall() or []
 
+        vo_scope, vo_scope_params = _project_filter_sql(allowed_codes, "c.project_code")
         cursor.execute(
-            """
+            f"""
             SELECT vo.*, c.contract_no, c.project_code
             FROM ops_variation_orders vo
             JOIN ops_contracts c ON c.id = vo.contract_id
+            WHERE {vo_scope}
             ORDER BY vo.id DESC
-            """
+            """,
+            vo_scope_params,
         )
         vos = cursor.fetchall() or []
+    except HTTPException:
+        raise
     except Exception as exc:
-        flash(f"Could not load contracts: {exc}", "danger")
+        current_app.logger.exception("Could not load operational contracts.")
+        flash("Could not load contracts. Please try again.", "danger")
     finally:
         if cursor:
             cursor.close()
@@ -554,6 +642,7 @@ def ops_contracts_page():
 @ops_overview_bp.route("/api/contracts", methods=["POST"])
 @login_required
 @ops_access_required
+@module_required("contracts")
 def ops_contracts_create_api():
     data = request.get_json(silent=True) or {}
     contract_no = (data.get("contract_no") or "").strip()
@@ -573,13 +662,24 @@ def ops_contracts_create_api():
         contract_value = float(data.get("contract_value") or 0)
     except (TypeError, ValueError):
         return jsonify({"ok": False, "error": "Invalid contract value."}), 400
+    if not math.isfinite(contract_value) or contract_value < 0:
+        return jsonify({"ok": False, "error": "Contract value must be a finite, non-negative amount."}), 400
+
+    try:
+        start_dt = datetime.strptime(start_date, "%Y-%m-%d").date()
+        end_dt = datetime.strptime(end_date, "%Y-%m-%d").date()
+    except ValueError:
+        return jsonify({"ok": False, "error": "Contract dates must use YYYY-MM-DD."}), 400
+    if start_dt > end_dt:
+        return jsonify({"ok": False, "error": "Contract end date cannot be before its start date."}), 400
 
     actor = (session.get("username") or session.get("full_name") or "user").strip()
     conn = None
     cursor = None
     try:
         conn = get_db_connection()
-        cursor = conn.cursor()
+        cursor = conn.cursor(dictionary=True)
+        _require_project_code(cursor, project_code)
         cursor.execute(
             """
             INSERT INTO ops_contracts
@@ -600,16 +700,23 @@ def ops_contracts_create_api():
                 target_record=contract_no,
                 details=f"{project_code} - {contractor_name}",
             )
+        except HTTPException:
+            raise
         except Exception:
             pass
         return jsonify({"ok": True})
-    except Exception as exc:
+    except HTTPException:
+        raise
+    except Exception:
+        current_app.logger.exception("Operational database operation failed.")
         if conn:
             try:
                 conn.rollback()
+            except HTTPException:
+                raise
             except Exception:
                 pass
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -619,6 +726,7 @@ def ops_contracts_create_api():
 @ops_overview_bp.route("/api/vos", methods=["POST"])
 @login_required
 @ops_access_required
+@module_required("contracts")
 def ops_vo_create_api():
     data = request.get_json(silent=True) or {}
     vo_no = (data.get("vo_no") or "").strip()
@@ -631,6 +739,8 @@ def ops_vo_create_api():
         days_impact = int(data.get("days_impact") or 0)
     except (TypeError, ValueError):
         return jsonify({"ok": False, "error": "Invalid VO numeric values."}), 400
+    if not math.isfinite(amount_impact):
+        return jsonify({"ok": False, "error": "Variation amount must be a finite number."}), 400
 
     if not vo_no or not contract_id or not title:
         return jsonify({"ok": False, "error": "VO number, contract, and title are required."}), 400
@@ -640,7 +750,8 @@ def ops_vo_create_api():
     cursor = None
     try:
         conn = get_db_connection()
-        cursor = conn.cursor()
+        cursor = conn.cursor(dictionary=True)
+        _require_record_project(cursor, "contract", contract_id)
         cursor.execute(
             """
             INSERT INTO ops_variation_orders
@@ -657,16 +768,23 @@ def ops_vo_create_api():
                 target_record=vo_no,
                 details=f"Contract #{contract_id} - {title}",
             )
+        except HTTPException:
+            raise
         except Exception:
             pass
         return jsonify({"ok": True})
-    except Exception as exc:
+    except HTTPException:
+        raise
+    except Exception:
+        current_app.logger.exception("Operational database operation failed.")
         if conn:
             try:
                 conn.rollback()
+            except HTTPException:
+                raise
             except Exception:
                 pass
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -677,6 +795,7 @@ def ops_vo_create_api():
 @ops_overview_bp.route("/api/vos/<int:vo_id>/status", methods=["POST"])
 @login_required
 @ops_access_required
+@module_required("contracts")
 def ops_vo_status_api(vo_id):
     data = request.get_json(silent=True) or {}
     new_status = (data.get("status") or "").strip()
@@ -687,7 +806,8 @@ def ops_vo_status_api(vo_id):
     cursor = None
     try:
         conn = get_db_connection()
-        cursor = conn.cursor()
+        cursor = conn.cursor(dictionary=True)
+        _require_record_project(cursor, "variation_order", vo_id)
         cursor.execute(
             "UPDATE ops_variation_orders SET status = %s WHERE id = %s",
             (new_status, vo_id),
@@ -700,16 +820,23 @@ def ops_vo_status_api(vo_id):
                 target_record=f"VO-{vo_id}",
                 details=f"Status set to {new_status}",
             )
+        except HTTPException:
+            raise
         except Exception:
             pass
         return jsonify({"ok": True})
-    except Exception as exc:
+    except HTTPException:
+        raise
+    except Exception:
+        current_app.logger.exception("Operational database operation failed.")
         if conn:
             try:
                 conn.rollback()
+            except HTTPException:
+                raise
             except Exception:
                 pass
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -718,6 +845,7 @@ def ops_vo_status_api(vo_id):
 @ops_overview_bp.route("/scheduling", methods=["GET"])
 @login_required
 @ops_access_required
+@module_required("schedule")
 def ops_scheduling_page():
     selected_project = (request.args.get("project") or "ALL").strip()
     conn = None
@@ -732,30 +860,24 @@ def ops_scheduling_page():
         cursor = conn.cursor(dictionary=True)
         db_connected = True
 
-        cursor.execute(
-            "SELECT project_code, project_name FROM ops_overview_projects ORDER BY project_code ASC"
-        )
-        projects = cursor.fetchall() or []
+        projects, allowed_codes, _ = _project_scope(cursor, selected_project)
 
         cursor.execute(
             "SELECT COUNT(*) AS cnt FROM ops_overview_alerts WHERE is_read = 0"
         )
         unread_alerts_count = int((cursor.fetchone() or {}).get("cnt") or 0)
 
-        if selected_project and selected_project != "ALL":
-            cursor.execute(
-                """
-                SELECT * FROM ops_schedule_tasks
-                WHERE project_code = %s
-                ORDER BY wbs_code ASC, id DESC
-                """,
-                (selected_project,),
-            )
-        else:
-            cursor.execute("SELECT * FROM ops_schedule_tasks ORDER BY wbs_code ASC, id DESC")
+        scope_sql, scope_params = _project_filter_sql(allowed_codes)
+        cursor.execute(
+            f"SELECT * FROM ops_schedule_tasks WHERE {scope_sql} ORDER BY wbs_code ASC, id DESC",
+            scope_params,
+        )
         tasks = cursor.fetchall() or []
+    except HTTPException:
+        raise
     except Exception as exc:
-        flash(f"Could not load schedule tasks: {exc}", "danger")
+        current_app.logger.exception("Could not load schedule tasks.")
+        flash("Could not load schedule tasks. Please try again.", "danger")
     finally:
         if cursor:
             cursor.close()
@@ -790,6 +912,7 @@ def ops_scheduling_page():
 @ops_overview_bp.route("/api/schedule-tasks", methods=["POST"])
 @login_required
 @ops_access_required
+@module_required("schedule")
 def ops_schedule_task_create_api():
     data = request.get_json(silent=True) or {}
     task_code = (data.get("task_code") or "").strip()
@@ -807,17 +930,32 @@ def ops_schedule_task_create_api():
         status = "Not Started"
 
     try:
-        planned_pct = max(0.0, min(100.0, float(data.get("planned_pct") or 0)))
-        actual_pct = max(0.0, min(100.0, float(data.get("actual_pct") or 0)))
+        planned_pct = float(data.get("planned_pct") or 0)
+        actual_pct = float(data.get("actual_pct") or 0)
     except (TypeError, ValueError):
         return jsonify({"ok": False, "error": "Invalid progress percentage."}), 400
+    if (
+        not math.isfinite(planned_pct)
+        or not math.isfinite(actual_pct)
+        or not 0 <= planned_pct <= 100
+        or not 0 <= actual_pct <= 100
+    ):
+        return jsonify({"ok": False, "error": "Progress percentages must be between 0 and 100."}), 400
+    try:
+        parsed_start = datetime.strptime(start_date, "%Y-%m-%d").date()
+        parsed_due = datetime.strptime(due_date, "%Y-%m-%d").date()
+    except ValueError:
+        return jsonify({"ok": False, "error": "Task dates must use YYYY-MM-DD."}), 400
+    if parsed_start > parsed_due:
+        return jsonify({"ok": False, "error": "Task due date cannot be before its start date."}), 400
 
     actor = (session.get("username") or session.get("full_name") or "user").strip()
     conn = None
     cursor = None
     try:
         conn = get_db_connection()
-        cursor = conn.cursor()
+        cursor = conn.cursor(dictionary=True)
+        _require_project_code(cursor, project_code)
         cursor.execute(
             """
             INSERT INTO ops_schedule_tasks
@@ -838,16 +976,23 @@ def ops_schedule_task_create_api():
                 target_record=task_code,
                 details=f"{project_code} - {task_title}",
             )
+        except HTTPException:
+            raise
         except Exception:
             pass
         return jsonify({"ok": True})
-    except Exception as exc:
+    except HTTPException:
+        raise
+    except Exception:
+        current_app.logger.exception("Operational database operation failed.")
         if conn:
             try:
                 conn.rollback()
+            except HTTPException:
+                raise
             except Exception:
                 pass
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -858,6 +1003,7 @@ def ops_schedule_task_create_api():
 @ops_overview_bp.route("/api/schedule-tasks/<int:task_id>/progress", methods=["POST"])
 @login_required
 @ops_access_required
+@module_required("schedule")
 def ops_schedule_task_progress_api(task_id):
     data = request.get_json(silent=True) or {}
     status = (data.get("status") or "In Progress").strip()
@@ -865,15 +1011,18 @@ def ops_schedule_task_progress_api(task_id):
         return jsonify({"ok": False, "error": "Invalid status."}), 400
 
     try:
-        actual_pct = max(0.0, min(100.0, float(data.get("actual_pct") or 0)))
+        actual_pct = float(data.get("actual_pct"))
     except (TypeError, ValueError):
         return jsonify({"ok": False, "error": "Invalid actual percentage."}), 400
+    if not math.isfinite(actual_pct) or not 0 <= actual_pct <= 100:
+        return jsonify({"ok": False, "error": "Actual percentage must be between 0 and 100."}), 400
 
     conn = None
     cursor = None
     try:
         conn = get_db_connection()
-        cursor = conn.cursor()
+        cursor = conn.cursor(dictionary=True)
+        _require_record_project(cursor, "schedule_task", task_id)
         cursor.execute(
             """
             UPDATE ops_schedule_tasks
@@ -890,16 +1039,23 @@ def ops_schedule_task_progress_api(task_id):
                 target_record=f"TASK-{task_id}",
                 details=f"{actual_pct}% ({status})",
             )
+        except HTTPException:
+            raise
         except Exception:
             pass
         return jsonify({"ok": True})
-    except Exception as exc:
+    except HTTPException:
+        raise
+    except Exception:
+        current_app.logger.exception("Operational database operation failed.")
         if conn:
             try:
                 conn.rollback()
+            except HTTPException:
+                raise
             except Exception:
                 pass
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -909,6 +1065,7 @@ def ops_schedule_task_progress_api(task_id):
 @ops_overview_bp.route("/procurement", methods=["GET"])
 @login_required
 @ops_access_required
+@module_required("procurement")
 def ops_procurement_page():
     selected_project = (request.args.get("project") or "ALL").strip()
     conn = None
@@ -923,30 +1080,24 @@ def ops_procurement_page():
         cursor = conn.cursor(dictionary=True)
         db_connected = True
 
-        cursor.execute(
-            "SELECT project_code, project_name FROM ops_overview_projects ORDER BY project_code ASC"
-        )
-        projects = cursor.fetchall() or []
+        projects, allowed_codes, _ = _project_scope(cursor, selected_project)
 
         cursor.execute(
             "SELECT COUNT(*) AS cnt FROM ops_overview_alerts WHERE is_read = 0"
         )
         unread_alerts_count = int((cursor.fetchone() or {}).get("cnt") or 0)
 
-        if selected_project and selected_project != "ALL":
-            cursor.execute(
-                """
-                SELECT * FROM ops_material_requests
-                WHERE project_code = %s
-                ORDER BY id DESC
-                """,
-                (selected_project,),
-            )
-        else:
-            cursor.execute("SELECT * FROM ops_material_requests ORDER BY id DESC")
+        scope_sql, scope_params = _project_filter_sql(allowed_codes)
+        cursor.execute(
+            f"SELECT * FROM ops_material_requests WHERE {scope_sql} ORDER BY id DESC",
+            scope_params,
+        )
         requests_list = cursor.fetchall() or []
+    except HTTPException:
+        raise
     except Exception as exc:
-        flash(f"Could not load material requests: {exc}", "danger")
+        current_app.logger.exception("Could not load material requests.")
+        flash("Could not load material requests. Please try again.", "danger")
     finally:
         if cursor:
             cursor.close()
@@ -980,6 +1131,7 @@ def ops_procurement_page():
 @ops_overview_bp.route("/api/material-requests", methods=["POST"])
 @login_required
 @ops_access_required
+@module_required("procurement")
 def ops_mr_create_api():
     data = request.get_json(silent=True) or {}
     mr_no = (data.get("mr_no") or "").strip()
@@ -998,13 +1150,16 @@ def ops_mr_create_api():
         estimated_cost = float(data.get("estimated_cost") or 0)
     except (TypeError, ValueError):
         return jsonify({"ok": False, "error": "Invalid quantity or cost."}), 400
+    if not math.isfinite(qty) or qty <= 0 or not math.isfinite(estimated_cost) or estimated_cost < 0:
+        return jsonify({"ok": False, "error": "Quantity must be positive and estimated cost must be finite and non-negative."}), 400
 
     actor = (session.get("username") or session.get("full_name") or "user").strip()
     conn = None
     cursor = None
     try:
         conn = get_db_connection()
-        cursor = conn.cursor()
+        cursor = conn.cursor(dictionary=True)
+        _require_project_code(cursor, project_code)
         cursor.execute(
             """
             INSERT INTO ops_material_requests
@@ -1021,16 +1176,23 @@ def ops_mr_create_api():
                 target_record=mr_no,
                 details=f"{project_code} - {item_name}",
             )
+        except HTTPException:
+            raise
         except Exception:
             pass
         return jsonify({"ok": True})
-    except Exception as exc:
+    except HTTPException:
+        raise
+    except Exception:
+        current_app.logger.exception("Operational database operation failed.")
         if conn:
             try:
                 conn.rollback()
+            except HTTPException:
+                raise
             except Exception:
                 pass
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -1041,6 +1203,7 @@ def ops_mr_create_api():
 @ops_overview_bp.route("/api/material-requests/<int:mr_id>/status", methods=["POST"])
 @login_required
 @ops_access_required
+@module_required("procurement")
 def ops_mr_status_api(mr_id):
     data = request.get_json(silent=True) or {}
     new_status = (data.get("status") or "").strip()
@@ -1053,7 +1216,8 @@ def ops_mr_status_api(mr_id):
     cursor = None
     try:
         conn = get_db_connection()
-        cursor = conn.cursor()
+        cursor = conn.cursor(dictionary=True)
+        _require_record_project(cursor, "material_request", mr_id)
         if po_ref is not None:
             cursor.execute(
                 "UPDATE ops_material_requests SET status = %s, po_ref = %s WHERE id = %s",
@@ -1072,16 +1236,23 @@ def ops_mr_status_api(mr_id):
                 target_record=f"MR-{mr_id}",
                 details=f"Status: {new_status}, PO: {po_ref or '-'}",
             )
+        except HTTPException:
+            raise
         except Exception:
             pass
         return jsonify({"ok": True})
-    except Exception as exc:
+    except HTTPException:
+        raise
+    except Exception:
+        current_app.logger.exception("Operational database operation failed.")
         if conn:
             try:
                 conn.rollback()
+            except HTTPException:
+                raise
             except Exception:
                 pass
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -1090,6 +1261,7 @@ def ops_mr_status_api(mr_id):
 @ops_overview_bp.route("/inventory", methods=["GET"])
 @login_required
 @ops_access_required
+@module_required("store")
 def ops_inventory_page():
     selected_project = (request.args.get("project") or "ALL").strip()
     conn = None
@@ -1104,30 +1276,24 @@ def ops_inventory_page():
         cursor = conn.cursor(dictionary=True)
         db_connected = True
 
-        cursor.execute(
-            "SELECT project_code, project_name FROM ops_overview_projects ORDER BY project_code ASC"
-        )
-        projects = cursor.fetchall() or []
+        projects, allowed_codes, _ = _project_scope(cursor, selected_project)
 
         cursor.execute(
             "SELECT COUNT(*) AS cnt FROM ops_overview_alerts WHERE is_read = 0"
         )
         unread_alerts_count = int((cursor.fetchone() or {}).get("cnt") or 0)
 
-        if selected_project and selected_project != "ALL":
-            cursor.execute(
-                """
-                SELECT * FROM ops_inventory_items
-                WHERE project_code = %s
-                ORDER BY id DESC
-                """,
-                (selected_project,),
-            )
-        else:
-            cursor.execute("SELECT * FROM ops_inventory_items ORDER BY id DESC")
+        scope_sql, scope_params = _project_filter_sql(allowed_codes)
+        cursor.execute(
+            f"SELECT * FROM ops_inventory_items WHERE {scope_sql} ORDER BY id DESC",
+            scope_params,
+        )
         items = cursor.fetchall() or []
+    except HTTPException:
+        raise
     except Exception as exc:
-        flash(f"Could not load inventory items: {exc}", "danger")
+        current_app.logger.exception("Could not load inventory items.")
+        flash("Could not load inventory items. Please try again.", "danger")
     finally:
         if cursor:
             cursor.close()
@@ -1162,6 +1328,7 @@ def ops_inventory_page():
 @ops_overview_bp.route("/api/inventory", methods=["POST"])
 @login_required
 @ops_access_required
+@module_required("store")
 def ops_inventory_create_api():
     data = request.get_json(silent=True) or {}
     sku_code = (data.get("sku_code") or "").strip()
@@ -1179,13 +1346,21 @@ def ops_inventory_create_api():
         reorder_level = float(data.get("reorder_level") or 0)
     except (TypeError, ValueError):
         return jsonify({"ok": False, "error": "Invalid stock or reorder quantity."}), 400
+    if (
+        not math.isfinite(stock_qty)
+        or not math.isfinite(reorder_level)
+        or stock_qty < 0
+        or reorder_level < 0
+    ):
+        return jsonify({"ok": False, "error": "Stock and reorder quantities must be finite and non-negative."}), 400
 
     actor = (session.get("username") or session.get("full_name") or "user").strip()
     conn = None
     cursor = None
     try:
         conn = get_db_connection()
-        cursor = conn.cursor()
+        cursor = conn.cursor(dictionary=True)
+        _require_project_code(cursor, project_code)
         cursor.execute(
             """
             INSERT INTO ops_inventory_items
@@ -1206,16 +1381,23 @@ def ops_inventory_create_api():
                 target_record=sku_code,
                 details=f"{project_code} - {item_name}",
             )
+        except HTTPException:
+            raise
         except Exception:
             pass
         return jsonify({"ok": True})
-    except Exception as exc:
+    except HTTPException:
+        raise
+    except Exception:
+        current_app.logger.exception("Operational database operation failed.")
         if conn:
             try:
                 conn.rollback()
+            except HTTPException:
+                raise
             except Exception:
                 pass
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -1226,35 +1408,47 @@ def ops_inventory_create_api():
 @ops_overview_bp.route("/api/inventory/<int:item_id>/adjust", methods=["POST"])
 @login_required
 @ops_access_required
+@module_required("store")
 def ops_inventory_adjust_api(item_id):
     data = request.get_json(silent=True) or {}
     mode = (data.get("mode") or "set").strip()  # set | issue | receive
     actor = (session.get("username") or session.get("full_name") or "user").strip()
 
     try:
-        qty = float(data.get("qty") or 0)
+        qty = float(data.get("qty"))
     except (TypeError, ValueError):
         return jsonify({"ok": False, "error": "Invalid quantity."}), 400
+    if mode not in {"set", "issue", "receive"}:
+        return jsonify({"ok": False, "error": "Invalid inventory adjustment mode."}), 400
+    if not math.isfinite(qty) or qty < 0 or (mode in {"issue", "receive"} and qty == 0):
+        return jsonify({"ok": False, "error": "Quantity must be finite and non-negative; issue/receive must be greater than zero."}), 400
 
     conn = None
     cursor = None
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
-        cursor.execute("SELECT id, sku_code, project_code, stock_qty FROM ops_inventory_items WHERE id = %s", (item_id,))
+        _require_record_project(cursor, "inventory_item", item_id)
+        cursor.execute(
+            "SELECT id, sku_code, project_code, stock_qty FROM ops_inventory_items WHERE id = %s FOR UPDATE",
+            (item_id,),
+        )
         row = cursor.fetchone()
         if not row:
             return jsonify({"ok": False, "error": "Item not found."}), 404
 
         current_qty = float(row.get("stock_qty") or 0)
         if mode == "issue":
-            new_qty = max(0.0, current_qty - qty)
+            if qty > current_qty:
+                conn.rollback()
+                return jsonify({"ok": False, "error": "Issued quantity exceeds available stock."}), 409
+            new_qty = current_qty - qty
             activity_msg = f"Site Issue ({row['sku_code']}): -{qty:g}"
         elif mode == "receive":
             new_qty = current_qty + qty
             activity_msg = f"Stock Receive ({row['sku_code']}): +{qty:g}"
         else:
-            new_qty = max(0.0, qty)
+            new_qty = qty
             activity_msg = f"Stock Check ({row['sku_code']}): set to {new_qty:g}"
 
         cursor.execute(
@@ -1280,16 +1474,23 @@ def ops_inventory_adjust_api(item_id):
                 target_record=row["sku_code"],
                 details=activity_msg,
             )
+        except HTTPException:
+            raise
         except Exception:
             pass
         return jsonify({"ok": True})
-    except Exception as exc:
+    except HTTPException:
+        raise
+    except Exception:
+        current_app.logger.exception("Operational database operation failed.")
         if conn:
             try:
                 conn.rollback()
+            except HTTPException:
+                raise
             except Exception:
                 pass
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -1298,6 +1499,7 @@ def ops_inventory_adjust_api(item_id):
 @ops_overview_bp.route("/quality-safety", methods=["GET"])
 @login_required
 @ops_access_required
+@module_required("quality_safety")
 def ops_quality_safety_page():
     selected_project = (request.args.get("project") or "ALL").strip()
     conn = None
@@ -1312,30 +1514,24 @@ def ops_quality_safety_page():
         cursor = conn.cursor(dictionary=True)
         db_connected = True
 
-        cursor.execute(
-            "SELECT project_code, project_name FROM ops_overview_projects ORDER BY project_code ASC"
-        )
-        projects = cursor.fetchall() or []
+        projects, allowed_codes, _ = _project_scope(cursor, selected_project)
 
         cursor.execute(
             "SELECT COUNT(*) AS cnt FROM ops_overview_alerts WHERE is_read = 0"
         )
         unread_alerts_count = int((cursor.fetchone() or {}).get("cnt") or 0)
 
-        if selected_project and selected_project != "ALL":
-            cursor.execute(
-                """
-                SELECT * FROM ops_quality_safety_logs
-                WHERE project_code = %s
-                ORDER BY log_date DESC, id DESC
-                """,
-                (selected_project,),
-            )
-        else:
-            cursor.execute("SELECT * FROM ops_quality_safety_logs ORDER BY log_date DESC, id DESC")
+        scope_sql, scope_params = _project_filter_sql(allowed_codes)
+        cursor.execute(
+            f"SELECT * FROM ops_quality_safety_logs WHERE {scope_sql} ORDER BY log_date DESC, id DESC",
+            scope_params,
+        )
         logs = cursor.fetchall() or []
+    except HTTPException:
+        raise
     except Exception as exc:
-        flash(f"Could not load quality & safety logs: {exc}", "danger")
+        current_app.logger.exception("Could not load quality and safety logs.")
+        flash("Could not load quality and safety logs. Please try again.", "danger")
     finally:
         if cursor:
             cursor.close()
@@ -1369,6 +1565,7 @@ def ops_quality_safety_page():
 @ops_overview_bp.route("/api/quality-safety", methods=["POST"])
 @login_required
 @ops_access_required
+@module_required("quality_safety")
 def ops_qs_create_api():
     data = request.get_json(silent=True) or {}
     log_no = (data.get("log_no") or "").strip()
@@ -1377,7 +1574,12 @@ def ops_qs_create_api():
     title = (data.get("title") or "").strip()
     details = (data.get("details") or "").strip()
     severity = (data.get("severity") or "Low").strip()
-    log_date = _parse_date_or_default(data.get("log_date"), datetime.now().strftime("%Y-%m-%d"))
+    raw_log_date = (data.get("log_date") or datetime.now().strftime("%Y-%m-%d")).strip()
+    try:
+        datetime.strptime(raw_log_date, "%Y-%m-%d")
+        log_date = raw_log_date
+    except ValueError:
+        return jsonify({"ok": False, "error": "Log date must use YYYY-MM-DD."}), 400
 
     if log_type not in {"Quality Check", "Safety Incident", "Near Miss", "Site Log"}:
         log_type = "Site Log"
@@ -1391,7 +1593,8 @@ def ops_qs_create_api():
     cursor = None
     try:
         conn = get_db_connection()
-        cursor = conn.cursor()
+        cursor = conn.cursor(dictionary=True)
+        _require_project_code(cursor, project_code)
         cursor.execute(
             """
             INSERT INTO ops_quality_safety_logs
@@ -1419,16 +1622,23 @@ def ops_qs_create_api():
                 target_record=log_no,
                 details=f"{log_type} ({severity}) - {title}",
             )
+        except HTTPException:
+            raise
         except Exception:
             pass
         return jsonify({"ok": True})
-    except Exception as exc:
+    except HTTPException:
+        raise
+    except Exception:
+        current_app.logger.exception("Operational database operation failed.")
         if conn:
             try:
                 conn.rollback()
+            except HTTPException:
+                raise
             except Exception:
                 pass
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -1439,6 +1649,7 @@ def ops_qs_create_api():
 @ops_overview_bp.route("/api/quality-safety/<int:log_id>/status", methods=["POST"])
 @login_required
 @ops_access_required
+@module_required("quality_safety")
 def ops_qs_status_api(log_id):
     data = request.get_json(silent=True) or {}
     new_status = (data.get("status") or "").strip()
@@ -1449,7 +1660,8 @@ def ops_qs_status_api(log_id):
     cursor = None
     try:
         conn = get_db_connection()
-        cursor = conn.cursor()
+        cursor = conn.cursor(dictionary=True)
+        _require_record_project(cursor, "quality_safety_log", log_id)
         cursor.execute(
             "UPDATE ops_quality_safety_logs SET status = %s WHERE id = %s",
             (new_status, log_id),
@@ -1462,16 +1674,23 @@ def ops_qs_status_api(log_id):
                 target_record=f"QSL-{log_id}",
                 details=f"Status set to {new_status}",
             )
+        except HTTPException:
+            raise
         except Exception:
             pass
         return jsonify({"ok": True})
-    except Exception as exc:
+    except HTTPException:
+        raise
+    except Exception:
+        current_app.logger.exception("Operational database operation failed.")
         if conn:
             try:
                 conn.rollback()
+            except HTTPException:
+                raise
             except Exception:
                 pass
-        return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()

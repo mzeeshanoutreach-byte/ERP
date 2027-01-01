@@ -1,5 +1,5 @@
-CREATE DATABASE IF NOT EXISTS integrated_erp CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-USE integrated_erp;
+-- Import this file into the target database selected by the mysql client/managed provider.
+-- Create/select the target database before import; this file does not create or switch databases.
 
 -- Integrated ERP schema-only database snapshot.
 -- MySQL 8.0+ / InnoDB / utf8mb4.

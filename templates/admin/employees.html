@@ -131,6 +131,8 @@
     @media (max-width: 640px) { .grid-2 { grid-template-columns: 1fr; } }
     /* === [CSS: NEW MODULES APPEND HERE — DO NOT EDIT ABOVE] === */
   </style>
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <script defer src="{{ url_for('static', filename='js/csrf.js') }}"></script>
 </head>
 <body>
   {% set full_name = session.get('full_name') or 'System Administrator' %}
@@ -279,6 +281,7 @@
                           <button type="button" class="outline sm" data-emp='{{ e|tojson|forceescape }}' onclick="openViewModal(this)">View</button>
                           <button type="button" class="outline sm" data-emp='{{ e|tojson|forceescape }}' onclick="openEditModal(this)">Edit</button>
                           <form method="POST" style="display:inline;">
+          {{ csrf_field() }}
                             <input type="hidden" name="form_type" value="toggle_status" />
                             <input type="hidden" name="emp_id" value="{{ e.id }}" />
                             <input type="hidden" name="status" value="{{ 'Inactive' if e.status == 'Active' else 'Active' }}" />
@@ -371,6 +374,7 @@
     <div class="modal">
       <div class="modal-header"><h3>Add Employee</h3><button type="button" class="outline sm" onclick="closeModals()">Close</button></div>
       <form method="POST">
+          {{ csrf_field() }}
         <input type="hidden" name="form_type" value="create_employee" />
         <div class="grid-2">
           <div class="field"><label>Employee Code *</label><input type="text" name="employee_code" required placeholder="EMP-001" /></div>
@@ -398,6 +402,7 @@
     <div class="modal">
       <div class="modal-header"><h3>Edit Employee</h3><button type="button" class="outline sm" onclick="closeModals()">Close</button></div>
       <form method="POST" id="editForm">
+          {{ csrf_field() }}
         <input type="hidden" name="form_type" value="update_employee" />
         <input type="hidden" name="emp_id" id="edit_emp_id" />
         <div class="grid-2">

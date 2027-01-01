@@ -46,7 +46,7 @@ The app creates and closes direct MySQL connections for individual operations; i
 
 ## Required environment variables
 
-Add these in Project Settings → Environment Variables. Mark credentials and the Flask signing key as Secret. Apply production values only to Production; use a separate database and signing key for Preview.
+Enable Vercel System Environment Variables so the runtime receives `VERCEL` and `VERCEL_ENV`. The app forces production security mode for deployed `production` and `preview` environments; `vercel dev` with `VERCEL_ENV=development` keeps local mode. Add these in Project Settings → Environment Variables. Mark credentials and the Flask signing key as Secret. Set `APP_ENV=production` for both Production and Preview as an explicit setting. The runtime marker is a second fail-safe. Use a separate database and signing key for Preview.
 
 | Variable | Production value / purpose |
 |---|---|
@@ -66,7 +66,7 @@ Add these in Project Settings → Environment Variables. Mark credentials and th
 | `DB_SSL_CA` | Optional CA bundle path only when required and included in the function bundle |
 | `MAX_CONTENT_LENGTH` | `16777216` (16 MiB request limit) |
 
-Optional SMTP password-reset settings: `MAIL_SERVER`, `MAIL_PORT` (normally `587`), `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_DEFAULT_SENDER`. The reset mail helper uses SMTP STARTTLS. Admin-created invitation/setup links are not automatically emailed; that delivery flow remains incomplete.
+**Email-delivery limitation:** the source contains a legacy SMTP STARTTLS helper, but the current password-reset request/approval flow does not call it. The current flow queues an administrator review request; approval returns a single-use setup URL for the administrator to deliver through a trusted channel. Adding `MAIL_*` variables alone does not enable invitation or reset email. Implement and test a provider-backed delivery workflow, delivery audit, retries, bounce handling and rate limits before relying on email delivery.
 
 Do not add `MYSQL_ROOT_PASSWORD`, `MYSQL_PASSWORD` or other Compose bootstrap variables to Vercel. They belong to the local Docker MySQL service, not the hosted runtime. Vercel applies environment variable changes to new deployments, not deployments already running; redeploy after changing a variable.
 

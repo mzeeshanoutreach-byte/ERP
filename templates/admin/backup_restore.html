@@ -224,6 +224,8 @@
       .kpi-grid { grid-template-columns: 1fr; }
     }
   </style>
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <script defer src="{{ url_for('static', filename='js/csrf.js') }}"></script>
 </head>
 <body>
   <div class="erp-shell">
@@ -286,7 +288,7 @@
                 </svg>
               </div>
               <div>
-                <div class="kpi-label">Total Backups</div>
+                <div class="kpi-label">Historical records</div>
                 <div class="kpi-value">{{ stats.total_backups }}</div>
               </div>
             </div>
@@ -301,7 +303,7 @@
                 </svg>
               </div>
               <div>
-                <div class="kpi-label">Successful</div>
+                <div class="kpi-label">Reported successful (unverified)</div>
                 <div class="kpi-value">{{ stats.successful_count }}</div>
               </div>
             </div>
@@ -316,7 +318,7 @@
                 </svg>
               </div>
               <div>
-                <div class="kpi-label">Restored</div>
+                <div class="kpi-label">Reported restores (unverified)</div>
                 <div class="kpi-value">{{ stats.restored_count }}</div>
               </div>
             </div>
@@ -331,7 +333,7 @@
                 </svg>
               </div>
               <div>
-                <div class="kpi-label">Archive Size (MB)</div>
+                <div class="kpi-label">Recorded size (unverified)</div>
                 <div class="kpi-value">{{ stats.total_size_mb }}</div>
               </div>
             </div>
@@ -347,13 +349,13 @@
               </svg>
             </div>
             <div>
-              <div style="font-size:12.5px; color:#64748b; font-weight:600;">Last Backup</div>
+              <div style="font-size:12.5px; color:#64748b; font-weight:600;">Last metadata record</div>
               {% if latest_backup %}
                 <div style="font-size:20px; font-weight:700; color:#0b2239; font-variant-numeric:tabular-nums;">
                   {{ latest_backup.created_at }}
                 </div>
                 <div style="margin-top:6px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                  <span class="badge-st st-ok">{{ latest_backup.status }}</span>
+                  <span class="badge-st st-wip">Unverified metadata</span>
                   <span style="font-size:12px; color:#475569;">{{ latest_backup.file_name }} · {{ latest_backup.file_size_mb }} MB</span>
                 </div>
               {% else %}
@@ -371,7 +373,7 @@
         <div class="panel-card">
           <div class="panel-head">
             <h2>Backup History</h2>
-            <span class="panel-meta">{{ backups_data|length }} snapshot(s)</span>
+            <span class="panel-meta">{{ backups_data|length }} metadata record(s)</span>
           </div>
           <div class="panel-body">
             <form method="GET" action="{{ url_for('admin.backup_restore') }}" class="toolbar">
@@ -419,13 +421,13 @@
                   </div>
                   <div class="history-right">
                     {% if row.status == 'Restored' %}
-                      <span class="badge-st st-rst">Restored</span>
+                      <span class="badge-st st-wip">Unverified metadata</span>
                     {% elif row.status == 'Failed' %}
-                      <span class="badge-st st-err">Failed</span>
+                      <span class="badge-st st-wip">Unverified metadata</span>
                     {% elif row.status == 'In Progress' %}
-                      <span class="badge-st st-wip">In Progress</span>
+                      <span class="badge-st st-wip">Unverified metadata</span>
                     {% else %}
-                      <span class="badge-st st-ok">Successful</span>
+                      <span class="badge-st st-wip">Unverified metadata</span>
                     {% endif %}
                     <button type="button" class="btn-sm" disabled title="Historical records are metadata only; restore is unavailable.">Restore unavailable</button>
                     <button type="button" class="btn-sm danger" onclick="deleteBackup({{ row.id }})">Delete</button>
@@ -433,7 +435,7 @@
                 </div>
               {% else %}
                 <div style="text-align:center; color:#64748b; padding:24px;">
-                  No backup snapshots found.
+                  No historical metadata records found.
                 </div>
               {% endfor %}
             </div>

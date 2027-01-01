@@ -148,6 +148,8 @@
     @media (max-width: 860px) { body { flex-direction: column; } .sidebar { width: 100%; } .filters-row { grid-template-columns: 1fr 1fr; } }
     /* === [CSS: NEW MODULES APPEND HERE — DO NOT EDIT ABOVE] === */
   </style>
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <script defer src="{{ url_for('static', filename='js/csrf.js') }}"></script>
 </head>
 <body>
   {% set full_name = session.get('full_name') or 'System Administrator' %}
@@ -256,6 +258,7 @@
           <div class="card-head"><span>Add New Department</span><span id="formModeTag">New</span></div>
           <div class="card-body">
             <form id="deptForm" method="POST" onsubmit="return handleDeptSubmit(event)">
+          {{ csrf_field() }}
               <input type="hidden" name="form_type" value="save_department" />
               <input type="hidden" id="deptId" name="dept_id" />
               <div class="field"><label for="deptName">Department Name *</label><input type="text" id="deptName" name="department_name" required placeholder="Enter department name" /></div>

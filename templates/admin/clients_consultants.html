@@ -123,6 +123,8 @@
     @media (max-width: 900px) { .toolbar { grid-template-columns: 1fr 1fr; } .grid-2 { grid-template-columns: 1fr; } }
     @media (max-width: 860px) { body { flex-direction: column; } .sidebar { width: 100%; } }
   </style>
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <script defer src="{{ url_for('static', filename='js/csrf.js') }}"></script>
 </head>
 <body>
   {% set full_name = session.get('full_name') or 'System Administrator' %}

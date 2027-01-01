@@ -44,6 +44,8 @@
     body.sidebar-collapsed .sidebar { width:0; padding:0; overflow:hidden; }
     /* [OPS_MODULE_CSS_SLOT] */
   </style>
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <script defer src="{{ url_for('static', filename='js/csrf.js') }}"></script>
 </head>
 <body>
   {% include "partials/_sidebar.html" %}

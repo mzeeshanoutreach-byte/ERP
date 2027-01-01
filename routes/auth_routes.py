@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 import smtplib
 from email.message import EmailMessage
 from functools import wraps
-from flask import Blueprint, render_template, request, redirect, url_for, session, flash, jsonify
+from flask import Blueprint, render_template, request, redirect, url_for, session, flash, jsonify, current_app
 from werkzeug.security import check_password_hash, generate_password_hash
 from db import get_db_connection
 from utils.auth_helpers import login_required, get_company_settings
@@ -133,6 +133,14 @@ def _fallback_can_modify_admin(cursor, target_user, new_role=None, new_active=No
     return True, ""
 
 
+def _wants_json_response():
+    return (
+        request.is_json
+        or request.path.startswith(("/api/", "/admin/api/"))
+        or "application/json" in (request.headers.get("Accept") or "").lower()
+    )
+
+
 def roles_required(*allowed_roles):
     normalized_roles = {r.strip().lower() for r in allowed_roles if r}
 
@@ -140,14 +148,14 @@ def roles_required(*allowed_roles):
         @wraps(f)
         def decorated_function(*args, **kwargs):
             if "user_id" not in session:
-                if request.path.startswith("/api") or request.is_json:
+                if _wants_json_response():
                     return jsonify({"ok": False, "message": "Authentication required."}), 401
                 flash("Please log in to continue.")
                 return redirect(url_for("auth.login"))
 
             current_role = (session.get("role") or "").strip().lower()
             if current_role not in normalized_roles:
-                if request.path.startswith("/api") or request.is_json:
+                if _wants_json_response():
                     return jsonify({"ok": False, "message": "Access denied for your role."}), 403
                 flash("You do not have permission to access this page.")
                 if _is_ops_role(session.get("role")):
@@ -303,7 +311,7 @@ def login():
 
     if request.method == "POST":
         email = request.form.get("email", "").strip().lower()
-        password = request.form.get("password", "").strip()
+        password = request.form.get("password", "")
 
         if not email or not password:
             flash("Please enter both email and password.")
@@ -336,19 +344,19 @@ def login():
             user = cursor.fetchone()
 
             if not user:
-                flash("Invalid email or password.")
+                flash("Unable to sign in with those credentials or the account is temporarily unavailable.")
                 return render_template("login.html", company=company)
 
             now = datetime.now()
             account_status = (user.get("account_status") or "").strip()
             locked_until = user.get("locked_until")
 
-            if account_status == "Locked" and locked_until and now < locked_until:
-                flash("Account is temporarily locked due to failed login attempts. Try again later.")
+            if account_status == "Locked" and (locked_until is None or now < locked_until):
+                flash("Unable to sign in with those credentials or the account is temporarily unavailable.")
                 return render_template("login.html", company=company)
 
             if not user.get("is_active") or account_status in ("Inactive", "Disabled"):
-                flash("Your account is inactive. Contact the Admin.")
+                flash("Unable to sign in with those credentials or the account is temporarily unavailable.")
                 return render_template("login.html", company=company)
 
             if not check_password_hash(user["password_hash"], password):
@@ -391,7 +399,7 @@ def login():
                         conn.commit()
                     except Exception:
                         pass
-                    flash("Invalid email or password.")
+                    flash("Unable to sign in with those credentials or the account is temporarily unavailable.")
                 return render_template("login.html", company=company)
 
             try:
@@ -435,8 +443,9 @@ def login():
                 return redirect(url_for("ops_overview.operational_overview"))
             return redirect(url_for("auth.dashboard"))
 
-        except Exception as err:
-            flash(f"Database error: {err}")
+        except Exception:
+            current_app.logger.exception("Login request failed.")
+            flash("Unable to sign in at this time. Please try again.")
             return render_template("login.html", company=company)
 
         finally:
@@ -523,7 +532,8 @@ def profile():
         return render_template("profile.html", company=company, user=user)
 
     except Exception as err:
-        flash(f"Database error: {err}")
+        current_app.logger.exception("Authentication or user-administration operation failed.")
+        flash("The operation could not be completed. Please try again.")
         return redirect(url_for("auth.dashboard"))
 
     finally:
@@ -607,18 +617,25 @@ def set_password_with_token(token):
         cursor = conn.cursor(dictionary=True)
         cursor.execute(
             """
-            SELECT pst.id, pst.user_id, pst.expires_at, pst.used_at, u.email, u.full_name
+            SELECT pst.id, pst.user_id, pst.expires_at, pst.used_at,
+                   u.email, u.full_name, u.is_active, u.account_status
             FROM password_setup_tokens pst
             JOIN users u ON u.id = pst.user_id
             WHERE pst.token_hash = %s
             ORDER BY pst.id DESC
             LIMIT 1
+            FOR UPDATE
             """,
             (token_hash,),
         )
         record = cursor.fetchone()
 
-        if not record or record.get("used_at") is not None:
+        if (
+            not record
+            or record.get("used_at") is not None
+            or not record.get("is_active")
+            or (record.get("account_status") or "").strip() in {"Inactive", "Disabled", "Locked"}
+        ):
             flash("This password setup link is invalid or has already been used.")
             return redirect(url_for("auth.login"))
 
@@ -627,8 +644,8 @@ def set_password_with_token(token):
             return redirect(url_for("auth.login"))
 
         if request.method == "POST":
-            password = (request.form.get("password") or "").strip()
-            confirm_password = (request.form.get("confirm_password") or "").strip()
+            password = request.form.get("password") or ""
+            confirm_password = request.form.get("confirm_password") or ""
 
             if len(password) < 12:
                 flash("Password must be at least 12 characters long.")
@@ -641,17 +658,31 @@ def set_password_with_token(token):
             now = datetime.now()
             cursor.execute(
                 """
+                UPDATE password_setup_tokens
+                SET used_at = %s
+                WHERE id = %s AND used_at IS NULL AND expires_at >= %s
+                """,
+                (now, record["id"], now),
+            )
+            if cursor.rowcount != 1:
+                conn.rollback()
+                flash("This password setup link is invalid or has expired.")
+                return redirect(url_for("auth.login"))
+
+            cursor.execute(
+                """
                 UPDATE users
                 SET password_hash = %s,
-                    must_set_password = 0
-                WHERE id = %s
+                    must_set_password = 0,
+                    must_change_password = 0
+                WHERE id = %s AND is_active = 1
                 """,
                 (generate_password_hash(password), record["user_id"]),
             )
-            cursor.execute(
-                "UPDATE password_setup_tokens SET used_at = %s WHERE id = %s",
-                (now, record["id"]),
-            )
+            if cursor.rowcount != 1:
+                conn.rollback()
+                flash("This account is no longer available. Contact an Administrator.")
+                return redirect(url_for("auth.login"))
             _safe_audit_log(
                 cursor,
                 record["user_id"],
@@ -666,8 +697,9 @@ def set_password_with_token(token):
 
         return render_template("set_password.html", company=company, user=record)
 
-    except Exception as err:
-        flash(f"Unable to process setup link: {err}")
+    except Exception:
+        current_app.logger.exception("Password setup link processing failed.")
+        flash("Unable to process this setup link. Request a new link from an Administrator.")
         return redirect(url_for("auth.login"))
 
     finally:
@@ -923,7 +955,8 @@ def dashboard():
 
         except Exception as err:
             query_failed = True
-            flash(f"Could not load dashboard metrics: {err}")
+            current_app.logger.exception("Could not load dashboard metrics.")
+            flash("Could not load dashboard metrics. Please try again.")
         finally:
             if cursor:
                 cursor.close()
@@ -962,7 +995,7 @@ def dashboard():
     )
 
 
-@auth_bp.route("/logout")
+@auth_bp.route("/logout", methods=["POST"])
 @login_required
 def logout():
     actor_id = session.get("user_id")
@@ -987,7 +1020,7 @@ def admin_users():
             full_name = (request.form.get("full_name") or "").strip()
             email = (request.form.get("email") or "").strip().lower()
             role = (request.form.get("role") or "").strip()
-            password = (request.form.get("password") or "").strip()
+            password = request.form.get("password") or ""
             is_active = 1 if request.form.get("is_active") in ("1", "on", "true", "True") else 0
 
             if not full_name or not email or not role or not password:
@@ -1054,7 +1087,8 @@ def admin_users():
         )
 
     except Exception as err:
-        flash(f"Database error: {err}")
+        current_app.logger.exception("Authentication or user-administration operation failed.")
+        flash("The operation could not be completed. Please try again.")
         return redirect(url_for("auth.dashboard"))
 
     finally:
@@ -1109,7 +1143,8 @@ def update_user_role(user_id):
         conn.commit()
         flash("User role updated successfully.")
     except Exception as err:
-        flash(f"Could not update role: {err}")
+        current_app.logger.exception("Could not update user role.")
+        flash("Could not update role. Please try again.")
     finally:
         if cursor:
             cursor.close()
@@ -1176,7 +1211,8 @@ def toggle_user_status(user_id):
         conn.commit()
         flash("User status updated.")
     except Exception as err:
-        flash(f"Could not update status: {err}")
+        current_app.logger.exception("Could not update account status.")
+        flash("Could not update status. Please try again.")
     finally:
         if cursor:
             cursor.close()
@@ -1252,7 +1288,8 @@ def edit_user(user_id):
         conn.commit()
         flash("User details updated successfully.")
     except Exception as err:
-        flash(f"Could not update user: {err}")
+        current_app.logger.exception("Could not update user profile.")
+        flash("Could not update user. Please try again.")
     finally:
         if cursor:
             cursor.close()

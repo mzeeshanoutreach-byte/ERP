@@ -107,6 +107,8 @@
 
     /* === [CSS: NEW MODULES APPEND HERE — DO NOT EDIT ABOVE] === */
   </style>
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <script defer src="{{ url_for('static', filename='js/csrf.js') }}"></script>
 </head>
 <body>
   <!-- === [HTML: JINJA CONTEXT] === -->
@@ -246,6 +248,7 @@
                 <td style="display:flex; gap:5px; flex-wrap:wrap;">
                   <button type="button" class="btn btn-ghost btn-sm" data-user='{{ u|tojson|forceescape }}' onclick="fillEditFormFromBtn(this)">Edit</button>
                   <form method="POST" style="display:inline;">
+          {{ csrf_field() }}
                     <input type="hidden" name="user_id" value="{{ u.id }}" />
                     {% if st == 'Active' %}
                       <button class="btn btn-ghost btn-sm" name="action_type" value="deactivate">Deactivate</button>
@@ -285,6 +288,7 @@
           <div class="panel-head"><span id="formTitle">Add New User</span><span>Admin Provisioning</span></div>
           <div class="panel-body">
             <form method="POST" id="userForm">
+          {{ csrf_field() }}
               <input type="hidden" name="action_type" id="actionType" value="create" />
               <input type="hidden" name="user_id" id="userId" value="" />
               <div class="form-grid">

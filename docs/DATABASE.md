@@ -8,7 +8,7 @@ The supplied dump identifies MySQL 8.0.46. The schema uses InnoDB, `utf8mb4`, My
 
 `database/schema.sql` defines 35 tables and contains **no INSERT statements or application records**. This is deliberate: the uploaded database dump included user names, email addresses, phone numbers and password hashes. Those records are not safe to publish as part of a public repository. Create the first System Administrator locally with `python -m scripts.bootstrap_admin` after importing the schema.
 
-The schema file is a baseline for a fresh, empty `integrated_erp` database. It is not a migration for an existing installation. Back up an existing database before applying future schema changes.
+The schema file is a baseline for a fresh, empty database. It deliberately does not issue `CREATE DATABASE` or `USE`; the caller/import tool must select the target database first. This allows hosted providers to import into the configured database without requiring database-creation privileges. The local example selects `integrated_erp` on the mysql command line, and Docker selects `MYSQL_DATABASE` for init scripts. It is not a migration for an existing installation. Back up an existing database before applying future schema changes.
 
 ## Local MySQL setup
 
