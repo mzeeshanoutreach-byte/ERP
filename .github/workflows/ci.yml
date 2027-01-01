@@ -129,6 +129,8 @@ jobs:
                   for statement in sql.split(";"):
                       if statement.strip():
                           cursor.execute(statement.strip())
+                          if cursor.with_rows:
+                              cursor.fetchall()
                   connection.commit()
 
               # Running the additive migrations a second time must not duplicate
@@ -141,6 +143,8 @@ jobs:
                   for statement in sql.split(";"):
                       if statement.strip():
                           cursor.execute(statement.strip())
+                          if cursor.with_rows:
+                              cursor.fetchall()
                   connection.commit()
 
               cursor.execute(
@@ -163,6 +167,7 @@ jobs:
               )
               assert cursor.fetchone()["movement_count"] == 1
               cursor.execute("SELECT session_version FROM users LIMIT 0")
+              cursor.fetchall()
 
               cursor.execute("DELETE FROM ops_inventory_movements WHERE item_id = %s", (item_id,))
               cursor.execute("DELETE FROM ops_inventory_items WHERE id = %s", (item_id,))
