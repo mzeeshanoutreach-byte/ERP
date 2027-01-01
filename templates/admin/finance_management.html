@@ -160,6 +160,7 @@
   </style>
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <script defer src="{{ url_for('static', filename='js/csrf.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/erp-refinement.css') }}">
 </head>
 <body>
   <div class="erp-shell">
@@ -196,22 +197,23 @@
           {% endif %}
         {% endwith %}
 
+        <p class="data-note" role="note">Financial KPIs and the trend chart include Cleared transactions only. Pending and Draft entries remain visible in the ledger but are excluded from totals.</p>
         <div class="kpi-grid">
           <div class="kpi-card">
-            <div class="kpi-label">Total Revenue</div>
+            <div class="kpi-label">Cleared Revenue</div>
             <div class="kpi-value">PKR {{ "{:,.0f}".format(stats.total_revenue) }}</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">Total Expenses</div>
+            <div class="kpi-label">Cleared Expenses</div>
             <div class="kpi-value">PKR {{ "{:,.0f}".format(stats.total_expenses) }}</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">Profit</div>
+            <div class="kpi-label">Net Profit</div>
             <div class="kpi-value">PKR {{ "{:,.0f}".format(stats.profit) }}</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">Growth</div>
-            <div class="kpi-value">{{ stats.growth_pct }}%</div>
+            <div class="kpi-label">Profit Margin</div>
+            <div class="kpi-value">{{ stats.profit_margin }}%</div>
           </div>
         </div>
 
@@ -233,7 +235,11 @@
                 <span><i class="dot-rev"></i>Revenue</span>
                 <span><i class="dot-exp"></i>Expenses</span>
               </div>
-              <svg id="financeChart" viewBox="0 0 760 220" width="100%" height="220"></svg>
+              {% if chart_labels %}
+                <svg id="financeChart" viewBox="0 0 760 220" width="100%" height="220"></svg>
+              {% else %}
+                <p class="empty-state" role="status">No cleared financial entries in the last six months.</p>
+              {% endif %}
             </div>
 
             <div style="overflow-x:auto;">
@@ -270,6 +276,20 @@
                 </tbody>
               </table>
             </div>
+            {% if total_pages > 1 %}
+              <nav class="pagination" aria-label="Finance ledger pages">
+                <span>Showing {{ ((page - 1) * page_size) + 1 }}–{{ ((page - 1) * page_size) + entries|length }} of {{ total_entries }} entries</span>
+                <div class="pagination-actions">
+                  {% if page > 1 %}
+                    <a class="btn-sm" href="{{ url_for('admin.finance_management', tab=active_tab, q=q, page=page - 1) }}">Previous</a>
+                  {% endif %}
+                  <span>Page {{ page }} of {{ total_pages }}</span>
+                  {% if page < total_pages %}
+                    <a class="btn-sm" href="{{ url_for('admin.finance_management', tab=active_tab, q=q, page=page + 1) }}">Next</a>
+                  {% endif %}
+                </div>
+              </nav>
+            {% endif %}
           </div>
         </div>
       </main>
@@ -293,6 +313,7 @@
   <div class="modal-backdrop-erp" id="financeModal">
     <div class="modal-card-erp">
       <h3 style="margin-top:0;">Add Finance Entry</h3>
+      <p class="form-help">Ledger entries are append-only. Pending and Draft entries do not affect cleared financial KPIs.</p>
       <form id="financeForm" onsubmit="submitFinanceForm(event)">
         <div class="form-group">
           <label for="finDate">Date</label>
@@ -346,7 +367,7 @@
       const rev = {{ revenue_series | tojson }};
       const exp = {{ expense_series | tojson }};
       const svg = document.getElementById("financeChart");
-      if (!svg) return;
+      if (!svg || !labels.length) return;
 
       const maxVal = Math.max(1, ...rev, ...exp);
       const padL = 44, padR = 20, padT = 16, padB = 34;

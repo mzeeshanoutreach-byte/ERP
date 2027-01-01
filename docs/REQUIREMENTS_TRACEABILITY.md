@@ -27,9 +27,9 @@ This matrix reflects the current review branch, not necessarily `main` until its
 | Project/company profitability | Basic dashboard metrics and finance transaction rows | Missing as a verified accounting calculation. Define recognition rules and calculate revenue/cost/profit/margin from transaction-level source data. |
 | Power BI | Report metadata/dashboard pages | Missing. Define semantic model and implement a real supported dataset/report integration. |
 | Excel/CSV/PDF import/export | Report metadata and download-related routes | Missing as specified. Implement authorization-aware exports/imports, validation, PDF generation and reproducible fixtures. |
-| Audit and security monitoring | Audit tables and helper calls | Present (partial). Make audit writes transactionally reliable, cover all high-risk changes and test immutable history/retention. |
-| Backup and restore | Backup metadata UI/table; create/restore APIs disabled | Not implemented. Use managed DB backups/PITR immediately; add external backup integration and restore drills before enabling controls. |
-| Vercel hosting | Native Flask entrypoint config, Python pin, public static copy, environment guide, readiness/liveness | Foundation added. Requires Vercel project, managed MySQL, environment variables, domain/TLS, Preview isolation and a live deployment smoke test. |
+| Audit and security monitoring | System-generated audit entries, read-only history, review-only security event flagging | Present (partial). Core project/finance/report/admin audit writes now share their business transaction; migrate remaining helpers and validate event coverage in MySQL. |
+| Backup and restore | Historical metadata UI, create/restore APIs disabled and false modal actions removed | Not implemented. Use managed DB backups/PITR immediately; add external backup integration and restore drills before enabling controls. |
+| Vercel hosting | Native Flask entrypoint config, Python pin, public static copy, environment guide, readiness/liveness, MySQL 8 CI acceptance service | Foundation added. CI can verify the MySQL-backed test suite; production still requires a Vercel project, managed MySQL, environment variables, domain/TLS, Preview isolation and a live deployment smoke test. |
 
 ## Prioritized development order
 
@@ -39,3 +39,10 @@ This matrix reflects the current review branch, not necessarily `main` until its
 4. **Supply chain and stores:** requisitions → RFQ → quotations → PO → goods receipt → inventory ledger → invoice/payment.
 5. **Financial control:** cost codes/budgets, running bills, certification, deductions, retention, payment allocation, cash flow and profitability.
 6. **BI and release features:** Power BI, CSV/XLSX/PDF, documents, notifications, external backup/restore, observability and load testing.
+
+
+## Second-pass functional verification targets
+
+The new MySQL acceptance file covers create/update/read/delete for client/supplier/invoice/procurement/store records; project create/update synchronization to the operational register and deletion dependency protection; finance validation and cleared-only KPIs; category-specific CSV export and export counts; two-project isolation for page reads and record mutations; material request, quality/safety and variation-order transitions; concurrent stock issue serialization; and read-only audit/disabled backup flows.
+
+A green CI result on the exact latest commit is the evidence gate. The concurrency test is a bounded 12-worker transaction test, not a 500/1,000-user production load test.

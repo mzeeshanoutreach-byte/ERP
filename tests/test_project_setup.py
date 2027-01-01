@@ -603,3 +603,187 @@ def test_docker_mysql_init_imports_schema_into_configured_database():
     assert "./database/schema.sql:/tmp/erp-schema.sql:ro" in compose
     assert "./database/init_schema.sh:/docker-entrypoint-initdb.d/001-schema.sh:ro" in compose
     assert '"${MYSQL_DATABASE}" < /tmp/erp-schema.sql' in init_script
+
+
+def test_shared_visual_refinement_is_loaded_by_every_full_page_template():
+    css = (ROOT / "static" / "css" / "erp-refinement.css").read_text(encoding="utf-8")
+    public_css = (ROOT / "public" / "static" / "css" / "erp-refinement.css").read_text(encoding="utf-8")
+    assert css == public_css
+    assert ":focus-visible" in css
+    assert "prefers-reduced-motion" in css
+    for path in (ROOT / "templates").rglob("*.html"):
+        if "partials" in path.parts:
+            continue
+        source = path.read_text(encoding="utf-8")
+        assert "css/erp-refinement.css" in source, f"Missing shared refinement layer: {path}"
+
+
+def test_project_register_updates_operational_register_transactionally():
+    routes = (ROOT / "routes" / "admin_routes.py").read_text(encoding="utf-8")
+    start = routes.index("def save_project_contract_api(")
+    end = routes.find("@admin_bp.route(", start + 1)
+    block = routes[start:end]
+    assert "INSERT INTO ops_overview_projects" in block
+    assert "UPDATE ops_overview_projects" in block
+    assert "conn.commit()" in block
+    assert "status_map" in block
+
+
+def test_report_export_is_real_csv_and_protects_spreadsheet_formulas():
+    routes = (ROOT / "routes" / "admin_routes.py").read_text(encoding="utf-8")
+    start = routes.index("def track_report_download_api(")
+    end = routes.find("@admin_bp.route(", start + 1)
+    block = routes[start:end]
+    assert "csv.writer" in block
+    assert "text/csv" in block
+    assert "Content-Disposition" in block
+    assert "X-Export-Row-Count" in block
+    assert 'startswith(("=", "+", "-", "@", "\\t", "\\r"))' in block
+    assert "downloads_count = downloads_count + 1" in block
+    assert "def delete_report_analytics_api" in routes
+
+
+def test_audit_and_security_histories_are_not_deletable():
+    routes = (ROOT / "routes" / "admin_routes.py").read_text(encoding="utf-8")
+    audit_start = routes.index("def delete_audit_log_api(")
+    audit_end = routes.find("@admin_bp.route(", audit_start + 1)
+    audit_block = routes[audit_start:audit_end]
+    security_start = routes.index("def delete_security_event_api(")
+    security_end = routes.find("@admin_bp.route(", security_start + 1)
+    security_block = routes[security_start:security_end]
+    assert "return jsonify" in audit_block and "), 405" in audit_block
+    assert "return jsonify" in security_block and "), 405" in security_block
+    assert "DELETE FROM audit_logs" not in audit_block
+    assert "DELETE FROM security_monitoring_events" not in security_block
+
+
+def test_security_interface_does_not_claim_to_enforce_firewall_rules():
+    template = (ROOT / "templates" / "admin" / "security_access.html").read_text(encoding="utf-8")
+    routes = (ROOT / "routes" / "admin_routes.py").read_text(encoding="utf-8")
+    assert "does not enforce firewall rules" in template
+    assert "Mark for Monitoring" in template
+    assert "deleteSecurityEvent" not in template
+    assert "/api/security-access/<int:rec_id>/flag" in routes
+    assert '"network_enforced": False' in routes
+
+
+def test_system_settings_page_discloses_preferences_that_are_not_live_controls():
+    template = (ROOT / "templates" / "admin" / "system_settings.html").read_text(encoding="utf-8")
+    assert "not live deployment controls" in template
+    assert "not enforced" in template
+    assert "delivery not connected" in template
+
+
+def test_project_status_migration_matches_clean_install_schema():
+    schema = (ROOT / "database" / "schema.sql").read_text(encoding="utf-8")
+    migration = (ROOT / "database" / "migrations" / "0002_ops_project_statuses.sql").read_text(encoding="utf-8")
+    assert "ENUM('Planned','On Track','Delayed','In Progress','On Hold','Completed')" in schema
+    assert "ALTER TABLE ops_overview_projects" in migration
+    assert "'On Hold'" in migration
+
+
+def test_ci_uses_mysql_8_for_real_database_acceptance_tests():
+    workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "image: mysql:8.0" in workflow
+    assert "Load clean MySQL schema" in workflow
+    assert "ERP_MYSQL_TESTS: \"1\"" in workflow
+    acceptance = (ROOT / "tests" / "test_mysql_acceptance.py").read_text(encoding="utf-8")
+    assert "ThreadPoolExecutor" in acceptance
+    assert "cross_project" in acceptance
+    assert "export_returns_real_csv" in acceptance
+
+
+def test_security_and_backup_pages_have_live_read_handlers():
+    admin = (ROOT / "routes" / "admin_routes.py").read_text(encoding="utf-8")
+    assert '@admin_bp.route("/security-access", methods=["GET"])' in admin
+    assert '@admin_bp.route("/backup-restore", methods=["GET"])' in admin
+    assert "def security_access():" in admin
+    assert "def backup_restore():" in admin
+
+
+def test_finance_kpis_use_cleared_dated_transactions_and_have_pagination():
+    admin = (ROOT / "routes" / "admin_routes.py").read_text(encoding="utf-8")
+    template = (ROOT / "templates" / "admin" / "finance_management.html").read_text(encoding="utf-8")
+    assert "WHERE status = 'Cleared'" in admin
+    assert "DATE_FORMAT(entry_date, '%Y-%m')" in admin
+    assert "LIMIT %s OFFSET %s" in admin
+    assert "Profit Margin" in template
+    assert "growth_pct" not in template
+
+
+def test_legacy_admin_store_status_is_derived_from_inventory_quantities():
+    admin = (ROOT / "routes" / "admin_routes.py").read_text(encoding="utf-8")
+    start = admin.index("def save_store_item_api(")
+    end = admin.find("@admin_bp.route(", start + 1)
+    block = admin[start:end]
+    assert 'if quantity <= 0:' in block
+    assert 'elif quantity <= reorder_level:' in block
+    assert 'status = "In Stock"' in block
+    assert 'data.get("status")' not in block
+
+
+def test_invoice_procurement_and_store_inputs_reject_non_finite_amounts():
+    admin = (ROOT / "routes" / "admin_routes.py").read_text(encoding="utf-8")
+    invoice_start = admin.index("def save_invoice_billing_api(")
+    invoice_end = admin.find("@admin_bp.route(", invoice_start + 1)
+    procurement_start = admin.index("def save_procurement_api(")
+    procurement_end = admin.find("@admin_bp.route(", procurement_start + 1)
+    store_start = admin.index("def save_store_item_api(")
+    store_end = admin.find("@admin_bp.route(", store_start + 1)
+    assert "amount.is_finite()" in admin[invoice_start:invoice_end]
+    assert "quantity.is_finite()" in admin[procurement_start:procurement_end]
+    assert "reorder_level.is_finite()" in admin[store_start:store_end]
+
+
+def test_audit_interface_is_read_only_and_system_generated():
+    template = (ROOT / "templates" / "admin" / "audit_logs.html").read_text(encoding="utf-8")
+    routes = (ROOT / "routes" / "admin_routes.py").read_text(encoding="utf-8")
+    assert "System-generated · Read only" in template
+    assert "Record Manual Audit Log" not in template
+    assert "deleteAuditLog" not in template
+    assert "def create_audit_log_api" in routes
+    start = routes.index("def create_audit_log_api")
+    end = routes.find("@admin_bp.route(", start + 1)
+    assert "), 405" in routes[start:end]
+    assert "Audit entries are generated automatically" in routes[start:end]
+
+
+def test_backup_restore_ui_has_no_fake_create_or_restore_forms():
+    template = (ROOT / "templates" / "admin" / "backup_restore.html").read_text(encoding="utf-8")
+    assert "Backup and restore are unavailable until a verified external backup provider is connected." in template
+    assert "backupModal" not in template
+    assert "restoreModal" not in template
+    assert "submitCreateBackup" not in template
+    assert "submitRestoreBackup" not in template
+    assert "Restore unavailable" in template
+    assert "Remove metadata" in template
+
+
+def test_admin_project_master_table_is_synchronized_with_operational_register():
+    routes = (ROOT / "routes" / "admin_routes.py").read_text(encoding="utf-8")
+    start = routes.index("def save_project_contract_api(")
+    end = routes.find("@admin_bp.route(", start + 1)
+    block = routes[start:end]
+    assert "projects_contracts" in block
+    assert "ops_overview_projects" in block
+    assert "INSERT INTO ops_overview_projects" in block
+    assert "UPDATE ops_overview_projects" in block
+    assert "Project codes are permanent identifiers" in block
+
+
+def test_admin_delete_protects_projects_with_operational_dependants():
+    routes = (ROOT / "routes" / "admin_routes.py").read_text(encoding="utf-8")
+    start = routes.index("def delete_project_contract_api(")
+    end = routes.find("@admin_bp.route(", start + 1)
+    block = routes[start:end]
+    assert "ops_schedule_tasks" in block
+    assert "ops_inventory_items" in block
+    assert "ops_project_assignments" in block
+    assert "), 409" in block
+
+
+def test_system_status_preferences_are_not_mislabelled_as_live_security_controls():
+    template = (ROOT / "templates" / "admin" / "system_settings.html").read_text(encoding="utf-8")
+    assert "These are saved preferences, not live deployment controls." in template
+    assert "Two-Factor Policy Preference (not enforced)" in template
+    assert "Backup Destination Preference (not connected)" in template

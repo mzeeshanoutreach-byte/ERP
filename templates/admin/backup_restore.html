@@ -226,6 +226,7 @@
   </style>
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <script defer src="{{ url_for('static', filename='js/csrf.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/erp-refinement.css') }}">
 </head>
 <body>
   <div class="erp-shell">
@@ -430,7 +431,7 @@
                       <span class="badge-st st-wip">Unverified metadata</span>
                     {% endif %}
                     <button type="button" class="btn-sm" disabled title="Historical records are metadata only; restore is unavailable.">Restore unavailable</button>
-                    <button type="button" class="btn-sm danger" onclick="deleteBackup({{ row.id }})">Delete</button>
+                    <button type="button" class="btn-sm danger" title="Remove this historical metadata record only; no backup file is affected." onclick="deleteBackup({{ row.id }})">Remove metadata</button>
                   </div>
                 </div>
               {% else %}
@@ -459,56 +460,6 @@
     }
   </style>
 
-  <div class="modal-backdrop-erp" id="backupModal">
-    <div class="modal-card-erp">
-      <h3 style="margin-top:0;">Create Database Backup</h3>
-      <form id="backupForm" onsubmit="submitCreateBackup(event)">
-        <div class="form-group">
-          <label for="bakType">Backup Type</label>
-          <select id="bakType">
-            <option value="Full Database">Full Database</option>
-            <option value="Schema Only">Schema Only</option>
-            <option value="Incremental">Incremental</option>
-          </select>
-        </div>
-        <div class="form-group">
-          <label for="bakTarget">Storage Target</label>
-          <select id="bakTarget">
-            <option value="Local Disk">Local Disk</option>
-            <option value="S3 Vault">S3 Vault</option>
-            <option value="NAS">NAS</option>
-          </select>
-        </div>
-        <div class="form-group">
-          <label for="bakNotes">Notes</label>
-          <input type="text" id="bakNotes" placeholder="Pre-release DB backup" />
-        </div>
-        <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:14px;">
-          <button type="button" class="btn-sm" onclick="closeBackupModal()">Cancel</button>
-          <button type="submit" class="btn-primary-erp">Create Backup</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <div class="modal-backdrop-erp" id="restoreModal">
-    <div class="modal-card-erp">
-      <h3 style="margin-top:0;">Restore Database</h3>
-      <p id="restoreTargetLabel" style="font-size:12.5px; color:#475569; margin-top:0;"></p>
-      <form id="restoreForm" onsubmit="submitRestoreBackup(event)">
-        <input type="hidden" id="restoreId" />
-        <div class="form-group">
-          <label for="restoreConfirm">Type <strong>RESTORE</strong> to confirm</label>
-          <input type="text" id="restoreConfirm" placeholder="RESTORE" required />
-        </div>
-        <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:14px;">
-          <button type="button" class="btn-sm" onclick="closeRestoreModal()">Cancel</button>
-          <button type="submit" class="btn-primary-erp">Confirm Restore</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
   <script>
     (function () {
       const el = document.getElementById("topbarDateTime");
@@ -529,56 +480,6 @@
         if (q) { q.value = this.value.trim(); q.form.submit(); }
       }
     });
-
-    function openBackupModal() { document.getElementById("backupModal").classList.add("open"); }
-    function closeBackupModal() { document.getElementById("backupModal").classList.remove("open"); }
-
-    function openRestoreModal(id, code) {
-      document.getElementById("restoreId").value = id || "";
-      document.getElementById("restoreConfirm").value = "";
-      document.getElementById("restoreTargetLabel").textContent = `Target snapshot: ${code || "Latest Snapshot"}`;
-      document.getElementById("restoreModal").classList.add("open");
-    }
-    function closeRestoreModal() { document.getElementById("restoreModal").classList.remove("open"); }
-
-    async function submitCreateBackup(e) {
-      e.preventDefault();
-      const payload = {
-        backup_type: document.getElementById("bakType").value,
-        storage_target: document.getElementById("bakTarget").value,
-        notes: document.getElementById("bakNotes").value.trim()
-      };
-      const res = await fetch("{{ url_for('admin.create_backup_api') }}", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        alert(data.error || "Could not create backup.");
-        return;
-      }
-      window.location.reload();
-    }
-
-    async function submitRestoreBackup(e) {
-      e.preventDefault();
-      const payload = {
-        id: document.getElementById("restoreId").value || null,
-        confirm_text: document.getElementById("restoreConfirm").value.trim()
-      };
-      const res = await fetch("{{ url_for('admin.restore_backup_api') }}", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        alert(data.error || "Could not restore database.");
-        return;
-      }
-      window.location.reload();
-    }
 
     async function deleteBackup(id) {
       if (!confirm("Delete this backup record?")) return;

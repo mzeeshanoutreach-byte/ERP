@@ -241,6 +241,7 @@
   </style>
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <script defer src="{{ url_for('static', filename='js/csrf.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/erp-refinement.css') }}">
 </head>
 <body>
   <div class="erp-shell">
@@ -478,6 +479,7 @@
       const modal = document.getElementById("projectModal");
       document.getElementById("projectId").value = btn ? btn.dataset.id : "";
       document.getElementById("projectCode").value = btn ? btn.dataset.code : "";
+      document.getElementById("projectCode").readOnly = Boolean(btn);
       document.getElementById("projectName").value = btn ? btn.dataset.name : "";
       document.getElementById("projectClient").value = btn ? btn.dataset.client : "";
       document.getElementById("projectStatus").value = btn ? btn.dataset.status : "In Progress";

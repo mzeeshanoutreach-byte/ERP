@@ -10,6 +10,17 @@ The supplied dump identifies MySQL 8.0.46. The schema uses InnoDB, `utf8mb4`, My
 
 The schema file is a baseline for a fresh, empty database. It deliberately does not issue `CREATE DATABASE` or `USE`; the caller/import tool must select the target database first. This allows hosted providers to import into the configured database without requiring database-creation privileges. The local example selects `integrated_erp` on the mysql command line, and Docker selects `MYSQL_DATABASE` for init scripts. It is not a migration for an existing installation. Back up an existing database before applying future schema changes.
 
+## Incremental migrations
+
+The clean-install snapshot includes the current operational project status enum, including `Planned` and `On Hold`. Existing installations created from the earlier snapshot need the corresponding incremental change. **Do not re-import the clean-install schema into an existing database.** Take a database backup first, then run:
+
+```bash
+mysql -u erp_migrator -p integrated_erp < database/migrations/0002_ops_project_statuses.sql
+```
+
+The migration is designed to be safe to re-run. Future schema changes must add a new numbered migration, be reviewed against the exact production MySQL version, and run in staging before Production. The repository does not yet have a general-purpose migration tracking/runner; record applied migration numbers in the deployment change log until that system is added.
+
+
 ## Local MySQL setup
 
 ```sql

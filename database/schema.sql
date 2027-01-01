@@ -397,7 +397,7 @@ CREATE TABLE `ops_overview_projects` (
   `contract_value` decimal(14,2) NOT NULL DEFAULT '0.00',
   `planned_pct` decimal(5,2) NOT NULL DEFAULT '0.00',
   `actual_pct` decimal(5,2) NOT NULL DEFAULT '0.00',
-  `status_label` enum('On Track','Delayed','In Progress','Completed') COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'In Progress',
+  `status_label` enum('Planned','On Track','Delayed','In Progress','On Hold','Completed') COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'In Progress',
   `record_date` date NOT NULL,
   `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   `pm_username` varchar(80) COLLATE utf8mb4_unicode_ci DEFAULT NULL,

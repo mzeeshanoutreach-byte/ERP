@@ -1,0 +1,751 @@
+"""MySQL-backed CRUD, isolation and concurrency acceptance tests.
+
+These tests run in CI against a real MySQL 8 service. They are skipped in
+source-only/local runs unless ERP_MYSQL_TESTS=1 is explicitly enabled.
+"""
+from __future__ import annotations
+
+import importlib
+import os
+import secrets
+import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import date
+
+import pytest
+from werkzeug.security import generate_password_hash
+
+
+pytestmark = pytest.mark.skipif(
+    os.getenv("ERP_MYSQL_TESTS") != "1",
+    reason="Requires the isolated MySQL acceptance database.",
+)
+
+
+def _connect():
+    from db import get_db_connection
+    return get_db_connection()
+
+
+@pytest.fixture
+def mysql_case(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "test")
+    monkeypatch.setenv("FLASK_SECRET_KEY", "ci-mysql-acceptance-secret-not-for-production")
+    monkeypatch.setenv("DB_SSL_ENABLED", "false")
+
+    app_module = importlib.import_module("app")
+    app_module.app.config.update(TESTING=True, WTF_CSRF_ENABLED=False)
+
+    suffix = uuid.uuid4().hex[:12]
+    identities = []
+    project_codes = [f"IT-A-{suffix}", f"IT-B-{suffix}"]
+    conn = _connect()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        users = {}
+        for key, role in (
+            ("admin", "System Administrator"),
+            ("pm_a", "Project Manager"),
+            ("pm_b", "Project Manager"),
+        ):
+            email = f"{key}-{suffix}@example.invalid"
+            cursor.execute(
+                """
+                INSERT INTO users
+                    (full_name, email, password_hash, role, is_active,
+                     account_status, must_change_password, must_set_password)
+                VALUES (%s, %s, %s, %s, 1, 'Active', 0, 0)
+                """,
+                (
+                    f"Acceptance {key}",
+                    email,
+                    generate_password_hash("Acceptance-test-password-2027!"),
+                    role,
+                ),
+            )
+            user = {"id": cursor.lastrowid, "email": email, "role": role}
+            users[key] = user
+            identities.append(user["id"])
+
+        projects = {}
+        for key, code in zip(("pm_a", "pm_b"), project_codes):
+            cursor.execute(
+                """
+                INSERT INTO ops_overview_projects
+                    (project_code, project_name, discipline, project_manager,
+                     contract_value, planned_pct, actual_pct, status_label,
+                     record_date, pm_username, pm_name)
+                VALUES (%s, %s, 'Civil', 'Acceptance PM', 100000, 0, 0,
+                        'In Progress', CURDATE(), %s, 'Acceptance PM')
+                """,
+                (code, f"Acceptance Project {key}", users[key]["email"]),
+            )
+            project_id = cursor.lastrowid
+            cursor.execute(
+                """
+                INSERT INTO user_project_assignments (user_id, project_id)
+                VALUES (%s, %s)
+                """,
+                (users[key]["id"], project_id),
+            )
+            projects[key] = {"id": project_id, "code": code}
+        conn.commit()
+    finally:
+        cursor.close()
+        conn.close()
+
+    case = {
+        "app": app_module.app,
+        "users": users,
+        "projects": projects,
+        "suffix": suffix,
+    }
+    try:
+        yield case
+    finally:
+        cleanup = _connect()
+        clean = cleanup.cursor()
+        try:
+            codes = tuple(project_codes)
+            # Delete children before their parent records so the fixture is safe
+            # even when a test stops halfway through a workflow.
+            clean.execute(
+                """
+                DELETE FROM ops_variation_orders
+                WHERE contract_id IN (
+                    SELECT id FROM ops_contracts WHERE project_code IN (%s, %s)
+                )
+                """,
+                codes,
+            )
+            clean.execute("DELETE FROM ops_contracts WHERE project_code IN (%s, %s)", codes)
+            for table in (
+                "ops_schedule_tasks",
+                "ops_material_requests",
+                "ops_inventory_items",
+                "ops_quality_safety_logs",
+                "ops_overview_activities",
+                "ops_overview_requests",
+                "ops_project_assignments",
+            ):
+                clean.execute(
+                    f"DELETE FROM `{table}` WHERE project_code IN (%s, %s)",
+                    codes,
+                )
+            clean.execute(
+                "DELETE FROM user_project_assignments WHERE user_id IN (%s, %s, %s)",
+                tuple(identities),
+            )
+            clean.execute(
+                "DELETE FROM ops_overview_projects WHERE project_code IN (%s, %s)",
+                codes,
+            )
+            clean.execute(
+                "DELETE FROM projects_contracts WHERE project_code IN (%s, %s)",
+                codes,
+            )
+            clean.execute(
+                "DELETE FROM invoices_billing WHERE project_code IN (%s, %s)",
+                codes,
+            )
+            clean.execute(
+                "DELETE FROM clients_consultants WHERE email LIKE %s",
+                (f"%{case['suffix']}%",),
+            )
+            clean.execute(
+                "DELETE FROM contractors_suppliers WHERE email LIKE %s",
+                (f"%{case['suffix']}%",),
+            )
+            clean.execute(
+                "DELETE FROM invoices_billing WHERE invoice_no LIKE %s",
+                (f"IT-{case['suffix']}%",),
+            )
+            clean.execute(
+                "DELETE FROM procurement_requests WHERE request_no LIKE %s",
+                (f"IT-{case['suffix']}%",),
+            )
+            clean.execute(
+                "DELETE FROM store_inventory WHERE item_code LIKE %s",
+                (f"IT-{case['suffix']}%",),
+            )
+            clean.execute(
+                "DELETE FROM reports_analytics WHERE report_code LIKE %s",
+                (f"IT-{case['suffix']}%",),
+            )
+            clean.execute(
+                "DELETE FROM finance_transactions WHERE title LIKE %s",
+                (f"IT-{case['suffix']}%",),
+            )
+            clean.execute(
+                "DELETE FROM ops_overview_projects WHERE project_code = %s",
+                (f"IT-{case['suffix']}",),
+            )
+            clean.execute(
+                "DELETE FROM projects_contracts WHERE project_code = %s",
+                (f"IT-{case['suffix']}",),
+            )
+            clean.execute(
+                "DELETE FROM audit_logs WHERE target_record = %s",
+                (f"IT-AUDIT-{case['suffix']}",),
+            )
+            clean.execute(
+                "DELETE FROM security_monitoring_events WHERE event_code = %s",
+                (f"IT-{case['suffix']}",),
+            )
+            clean.execute(
+                "DELETE FROM audit_logs WHERE actor_user_id IN (%s, %s, %s)",
+                tuple(identities),
+            )
+            clean.execute(
+                "DELETE FROM users WHERE id IN (%s, %s, %s)",
+                tuple(identities),
+            )
+            cleanup.commit()
+        finally:
+            clean.close()
+            cleanup.close()
+
+
+def _client(case, user_key):
+    client = case["app"].test_client()
+    token = secrets.token_urlsafe(32)
+    user = case["users"][user_key]
+    with client.session_transaction() as flask_session:
+        flask_session["user_id"] = user["id"]
+        flask_session["email"] = user["email"]
+        flask_session["username"] = user["email"]
+        flask_session["full_name"] = f"Acceptance {user_key}"
+        flask_session["role"] = user["role"]
+        flask_session["_csrf_token"] = token
+    return client, {"X-CSRFToken": token}
+
+
+def _db_row(query, params=()):
+    conn = _connect()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        cursor.execute(query, params)
+        return cursor.fetchone()
+    finally:
+        cursor.close()
+        conn.close()
+
+
+def test_admin_master_data_create_update_read_delete_round_trip(mysql_case):
+    client, headers = _client(mysql_case, "admin")
+    suffix = mysql_case["suffix"]
+
+    # Clients and consultants.
+    response = client.post(
+        "/admin/api/clients-consultants",
+        json={
+            "name": f"IT Client {suffix}", "type": "Client", "contact": "03000000000",
+            "email": f"client-{suffix}@example.invalid", "status": "Active",
+        },
+        headers=headers,
+    )
+    assert response.status_code == 200, response.get_data(as_text=True)
+    client_id = response.get_json()["id"]
+    response = client.post(
+        "/admin/api/clients-consultants",
+        json={
+            "id": client_id, "name": f"IT Client Updated {suffix}", "type": "Consultant",
+            "contact": "03000000001", "email": f"client-{suffix}@example.invalid",
+            "status": "Inactive",
+        },
+        headers=headers,
+    )
+    assert response.status_code == 200
+    page = client.get("/admin/clients-consultants")
+    assert page.status_code == 200
+    assert f"IT Client Updated {suffix}" in page.get_data(as_text=True)
+    assert client.delete(f"/admin/api/clients-consultants/{client_id}", headers=headers).status_code == 200
+    assert _db_row("SELECT id FROM clients_consultants WHERE id = %s", (client_id,)) is None
+
+    # Contractors and suppliers.
+    response = client.post(
+        "/admin/api/contractors-suppliers",
+        json={
+            "name": f"IT Supplier {suffix}", "type": "Supplier", "contact": "03111111111",
+            "email": f"supplier-{suffix}@example.invalid", "status": "Active",
+        },
+        headers=headers,
+    )
+    assert response.status_code == 200, response.get_data(as_text=True)
+    supplier_id = response.get_json()["id"]
+    response = client.post(
+        "/admin/api/contractors-suppliers",
+        json={
+            "id": supplier_id, "name": f"IT Supplier Updated {suffix}", "type": "Contractor",
+            "contact": "03111111112", "email": f"supplier-{suffix}@example.invalid",
+            "status": "Inactive",
+        },
+        headers=headers,
+    )
+    assert response.status_code == 200
+    assert client.get("/admin/contractors-suppliers").status_code == 200
+    assert client.delete(f"/admin/api/contractors-suppliers/{supplier_id}", headers=headers).status_code == 200
+    assert _db_row("SELECT id FROM contractors_suppliers WHERE id = %s", (supplier_id,)) is None
+
+    # Invoice register.
+    invoice_no = f"IT-{suffix}"
+    invoice_payload = {
+        "invoice_no": invoice_no, "client_name": "Acceptance Client",
+        "project_code": mysql_case["projects"]["pm_a"]["code"],
+        "issue_date": date.today().isoformat(), "due_date": date.today().isoformat(),
+        "amount": 1250.50, "status": "Pending", "notes": "Acceptance test",
+    }
+    response = client.post("/admin/api/invoices-billing", json=invoice_payload, headers=headers)
+    assert response.status_code == 200, response.get_data(as_text=True)
+    invoice_id = response.get_json()["id"]
+    invoice_payload.update({"id": invoice_id, "amount": 1350.75, "status": "Paid"})
+    assert client.post("/admin/api/invoices-billing", json=invoice_payload, headers=headers).status_code == 200
+    assert _db_row("SELECT amount, status FROM invoices_billing WHERE id=%s", (invoice_id,))["status"] == "Paid"
+    assert client.get("/admin/invoices-billing").status_code == 200
+    assert client.delete(f"/admin/api/invoices-billing/{invoice_id}", headers=headers).status_code == 200
+
+    # Procurement register.
+    request_no = f"IT-{suffix}"
+    procurement_payload = {
+        "request_no": request_no, "item_name": "Acceptance cement",
+        "quantity": 10, "unit": "bags", "supplier_name": "IT Supplier",
+        "estimated_cost": 5000, "status": "Pending", "notes": "Acceptance",
+    }
+    response = client.post("/admin/api/procurement", json=procurement_payload, headers=headers)
+    assert response.status_code == 200, response.get_data(as_text=True)
+    procurement_id = response.get_json()["id"]
+    procurement_payload.update({"id": procurement_id, "quantity": 12, "status": "Approved"})
+    assert client.post("/admin/api/procurement", json=procurement_payload, headers=headers).status_code == 200
+    assert _db_row("SELECT quantity, status FROM procurement_requests WHERE id=%s", (procurement_id,))["quantity"] == 12
+    assert client.get("/admin/procurement").status_code == 200
+    assert client.delete(f"/admin/api/procurement/{procurement_id}", headers=headers).status_code == 200
+
+    # Legacy store inventory CRUD.
+    item_code = f"IT-{suffix}"
+    store_payload = {
+        "item_code": item_code, "item_name": "Acceptance aggregate",
+        "category": "Material", "quantity": 20, "reorder_level": 5,
+        "unit": "m3", "warehouse_location": "Test Store", "status": "In Stock",
+    }
+    response = client.post("/admin/api/store-management", json=store_payload, headers=headers)
+    assert response.status_code == 200, response.get_data(as_text=True)
+    store_id = response.get_json()["id"]
+    store_payload.update({"id": store_id, "quantity": 3, "reorder_level": 5, "status": "In Stock"})
+    assert client.post("/admin/api/store-management", json=store_payload, headers=headers).status_code == 200
+    store_row = _db_row("SELECT quantity, status FROM store_inventory WHERE id=%s", (store_id,))
+    assert store_row["quantity"] == 3
+    assert store_row["status"] == "Low Stock"
+    assert client.get("/admin/store-management").status_code == 200
+    assert client.delete(f"/admin/api/store-management/{store_id}", headers=headers).status_code == 200
+
+
+def test_project_crud_syncs_admin_and_operations_registers_and_protects_references(mysql_case):
+    client, headers = _client(mysql_case, "admin")
+    code = f"IT-{mysql_case['suffix']}"
+    payload = {
+        "project_code": code, "name": f"Integration project {code}",
+        "client_name": "Acceptance Client", "status": "Active",
+        "progress": 20, "contract_value": 250000.25, "notes": "Round-trip test",
+    }
+    response = client.post("/admin/api/projects-contracts", json=payload, headers=headers)
+    assert response.status_code == 200, response.get_data(as_text=True)
+    project_id = response.get_json()["id"]
+
+    project = _db_row("SELECT * FROM projects_contracts WHERE id=%s", (project_id,))
+    operational = _db_row("SELECT * FROM ops_overview_projects WHERE project_code=%s", (code,))
+    assert project is not None and operational is not None
+    assert operational["project_name"] == project["name"]
+    assert float(operational["contract_value"]) == float(project["contract_value"])
+    assert float(operational["actual_pct"]) == 20
+
+    payload.update({"id": project_id, "name": f"Updated project {code}", "status": "On Hold", "progress": 45})
+    response = client.post("/admin/api/projects-contracts", json=payload, headers=headers)
+    assert response.status_code == 200, response.get_data(as_text=True)
+    operational = _db_row("SELECT * FROM ops_overview_projects WHERE project_code=%s", (code,))
+    assert operational["project_name"] == payload["name"]
+    assert operational["status_label"] == "On Hold"
+    assert float(operational["actual_pct"]) == 45
+
+    # A linked operational task prevents a destructive project deletion.
+    conn = _connect()
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        INSERT INTO ops_schedule_tasks
+            (task_code, project_code, wbs_code, task_title, owner_role, start_date, due_date)
+        VALUES (%s, %s, '1.0', 'Linked task', 'Planning Engineer', CURDATE(), CURDATE())
+        """,
+        (f"T-{mysql_case['suffix']}", code),
+    )
+    conn.commit()
+    cursor.close()
+    conn.close()
+    response = client.delete(f"/admin/api/projects-contracts/{project_id}", headers=headers)
+    assert response.status_code == 409
+
+    conn = _connect()
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM ops_schedule_tasks WHERE project_code=%s", (code,))
+    conn.commit()
+    cursor.close()
+    conn.close()
+    assert client.delete(f"/admin/api/projects-contracts/{project_id}", headers=headers).status_code == 200
+    assert _db_row("SELECT id FROM ops_overview_projects WHERE project_code=%s", (code,)) is None
+    assert _db_row("SELECT id FROM projects_contracts WHERE project_code=%s", (code,)) is None
+
+
+def test_finance_ledger_validates_amounts_and_only_cleared_entries_affect_kpis(mysql_case):
+    client, headers = _client(mysql_case, "admin")
+    prefix = f"IT-{mysql_case['suffix']}"
+    invalid = client.post(
+        "/admin/api/finance-transactions",
+        json={"entry_date": date.today().isoformat(), "entry_type": "Revenue", "title": prefix, "amount": "Infinity"},
+        headers=headers,
+    )
+    assert invalid.status_code == 400
+
+    base = {
+        "entry_date": date.today().isoformat(),
+        "category": "Acceptance",
+        "title": prefix,
+    }
+    cleared = client.post(
+        "/admin/api/finance-transactions",
+        json={**base, "entry_type": "Revenue", "amount": "100.00", "status": "Cleared"},
+        headers=headers,
+    )
+    pending = client.post(
+        "/admin/api/finance-transactions",
+        json={**base, "title": prefix + " pending", "entry_type": "Expense", "amount": "900.00", "status": "Pending"},
+        headers=headers,
+    )
+    assert cleared.status_code == 200, cleared.get_data(as_text=True)
+    assert pending.status_code == 200, pending.get_data(as_text=True)
+
+    page = client.get("/admin/finance-management")
+    assert page.status_code == 200
+    html = page.get_data(as_text=True)
+    kpis = html.split('<div class="kpi-grid">', 1)[1].split('<div class="panel-card">', 1)[0]
+    assert "PKR 100" in kpis
+    assert "PKR 900" not in kpis
+    assert "Profit Margin" in kpis
+
+
+def test_report_export_returns_real_csv_and_audit_history_is_immutable(mysql_case):
+    client, headers = _client(mysql_case, "admin")
+    suffix = mysql_case["suffix"]
+    code = f"IT-{suffix}"
+    conn = _connect()
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        INSERT INTO projects_contracts
+            (project_code, name, client_name, status, progress, contract_value)
+        VALUES (%s, %s, 'Acceptance Client', 'Active', 30, 10000)
+        """,
+        (code, f"CSV project {code}"),
+    )
+    cursor.execute(
+        """
+        INSERT INTO reports_analytics
+            (report_code, report_title, category, generated_date, status, summary_notes)
+        VALUES (%s, 'Acceptance project export', 'Project', CURDATE(), 'Ready', 'Generated by MySQL acceptance test')
+        """,
+        (code, ),
+    )
+    report_id = cursor.lastrowid
+    cursor.execute(
+        """
+        INSERT INTO audit_logs (actor_user_id, action, module_name, target_record, details, ip_address)
+        VALUES (%s, 'ACCEPTANCE', 'Test', %s, 'Immutable audit row', '127.0.0.1')
+        """,
+        (mysql_case["users"]["admin"]["id"], f"IT-AUDIT-{suffix}"),
+    )
+    audit_id = cursor.lastrowid
+    conn.commit()
+    cursor.close()
+    conn.close()
+
+    exported = client.post(f"/admin/api/reports-analytics/{report_id}/download", headers=headers)
+    assert exported.status_code == 200
+    assert "text/csv" in exported.content_type
+    assert "attachment;" in exported.headers.get("Content-Disposition", "")
+    assert "project_code" in exported.get_data(as_text=True)
+    assert code in exported.get_data(as_text=True)
+    assert _db_row("SELECT downloads_count FROM reports_analytics WHERE id=%s", (report_id,))["downloads_count"] == 1
+
+    deleted = client.delete(f"/admin/api/audit-logs/{audit_id}", headers=headers)
+    assert deleted.status_code == 405
+    assert _db_row("SELECT id FROM audit_logs WHERE id=%s", (audit_id,)) is not None
+
+
+def test_project_isolation_blocks_cross_project_create_and_record_updates(mysql_case):
+    pm_a, headers_a = _client(mysql_case, "pm_a")
+    pm_b, headers_b = _client(mysql_case, "pm_b")
+    code_a = mysql_case["projects"]["pm_a"]["code"]
+    code_b = mysql_case["projects"]["pm_b"]["code"]
+    own_task_code = f"OWN-{mysql_case['suffix']}"
+
+    own_create = pm_a.post(
+        "/operations/api/schedule-tasks",
+        json={
+            "task_code": own_task_code, "project_code": code_a,
+            "task_title": "Assigned project task",
+            "start_date": date.today().isoformat(), "due_date": date.today().isoformat(),
+            "planned_pct": 25, "actual_pct": 10,
+        },
+        headers=headers_a,
+    )
+    assert own_create.status_code == 200, own_create.get_data(as_text=True)
+    own_task = _db_row("SELECT id FROM ops_schedule_tasks WHERE task_code=%s", (own_task_code,))
+    own_task_id = own_task["id"]
+    assert pm_a.get(f"/operations/scheduling?project={code_a}").status_code == 200
+    assert pm_a.get(f"/operations/scheduling?project={code_b}").status_code == 403
+
+    own_update = pm_a.post(
+        f"/operations/api/schedule-tasks/{own_task_id}/progress",
+        json={"actual_pct": 35, "status": "In Progress"},
+        headers=headers_a,
+    )
+    assert own_update.status_code == 200
+    assert float(_db_row("SELECT actual_pct FROM ops_schedule_tasks WHERE id=%s", (own_task_id,))["actual_pct"]) == 35
+
+    foreign_code = f"FOR-{mysql_case['suffix']}"
+    conn = _connect()
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        INSERT INTO ops_schedule_tasks
+            (task_code, project_code, wbs_code, task_title, owner_role, start_date, due_date)
+        VALUES (%s, %s, '1.0', 'Foreign task', 'Planning Engineer', CURDATE(), CURDATE())
+        """,
+        (foreign_code, code_b),
+    )
+    foreign_task_id = cursor.lastrowid
+    conn.commit()
+    cursor.close()
+    conn.close()
+
+    blocked_create = pm_a.post(
+        "/operations/api/schedule-tasks",
+        json={
+            "task_code": f"X-{mysql_case['suffix']}", "project_code": code_b,
+            "task_title": "Attempted cross-project task",
+            "start_date": date.today().isoformat(), "due_date": date.today().isoformat(),
+            "planned_pct": 0, "actual_pct": 0,
+        },
+        headers=headers_a,
+    )
+    assert blocked_create.status_code == 403
+
+    blocked_update = pm_a.post(
+        f"/operations/api/schedule-tasks/{foreign_task_id}/progress",
+        json={"actual_pct": 50, "status": "In Progress"},
+        headers=headers_a,
+    )
+    assert blocked_update.status_code == 403
+
+    allowed = pm_b.post(
+        f"/operations/api/schedule-tasks/{foreign_task_id}/progress",
+        json={"actual_pct": 50, "status": "In Progress"},
+        headers=headers_b,
+    )
+    assert allowed.status_code == 200, allowed.get_data(as_text=True)
+    assert float(_db_row("SELECT actual_pct FROM ops_schedule_tasks WHERE id=%s", (foreign_task_id,))["actual_pct"]) == 50
+
+
+def test_material_request_quality_log_and_variation_workflows(mysql_case):
+    client, headers = _client(mysql_case, "pm_a")
+    project_code = mysql_case["projects"]["pm_a"]["code"]
+    suffix = mysql_case["suffix"]
+
+    material = client.post(
+        "/operations/api/material-requests",
+        json={
+            "mr_no": f"MR-{suffix}", "project_code": project_code,
+            "item_name": "Acceptance reinforcement", "unit": "tonnes",
+            "qty": 2.5, "estimated_cost": 25000, "priority": "Normal",
+        },
+        headers=headers,
+    )
+    assert material.status_code == 200, material.get_data(as_text=True)
+    mr = _db_row("SELECT id FROM ops_material_requests WHERE mr_no=%s", (f"MR-{suffix}",))
+    mr_status = client.post(
+        f"/operations/api/material-requests/{mr['id']}/status",
+        json={"status": "Approved"},
+        headers=headers,
+    )
+    assert mr_status.status_code == 200
+    assert _db_row("SELECT status FROM ops_material_requests WHERE id=%s", (mr["id"],))["status"] == "Approved"
+
+    quality = client.post(
+        "/operations/api/quality-safety",
+        json={
+            "log_no": f"QA-{suffix}", "project_code": project_code,
+            "log_type": "Quality Check", "title": "Acceptance concrete cube test",
+            "details": "Recorded in CI acceptance test.", "severity": "Low",
+            "log_date": date.today().isoformat(),
+        },
+        headers=headers,
+    )
+    assert quality.status_code == 200, quality.get_data(as_text=True)
+    log = _db_row("SELECT id FROM ops_quality_safety_logs WHERE log_no=%s", (f"QA-{suffix}",))
+    quality_update = client.post(
+        f"/operations/api/quality-safety/{log['id']}/status",
+        json={"status": "In Progress"},
+        headers=headers,
+    )
+    assert quality_update.status_code == 200
+    assert _db_row("SELECT status FROM ops_quality_safety_logs WHERE id=%s", (log["id"],))["status"] == "In Progress"
+
+    contract = client.post(
+        "/operations/api/contracts",
+        json={
+            "contract_no": f"CT-{suffix}", "project_code": project_code,
+            "contractor_name": "Acceptance Contractor", "scope_title": "Test scope",
+            "contract_value": 100000, "start_date": date.today().isoformat(),
+            "end_date": date.today().isoformat(), "status": "Active",
+        },
+        headers=headers,
+    )
+    assert contract.status_code == 200, contract.get_data(as_text=True)
+    contract_id = _db_row("SELECT id FROM ops_contracts WHERE contract_no=%s", (f"CT-{suffix}",))["id"]
+    vo = client.post(
+        "/operations/api/vos",
+        json={
+            "vo_no": f"VO-{suffix}", "contract_id": contract_id,
+            "title": "Acceptance variation", "reason": "CI workflow test",
+            "amount_impact": 1000, "days_impact": 2,
+        },
+        headers=headers,
+    )
+    assert vo.status_code == 200, vo.get_data(as_text=True)
+    vo_id = _db_row("SELECT id FROM ops_variation_orders WHERE vo_no=%s", (f"VO-{suffix}",))["id"]
+    approved = client.post(
+        f"/operations/api/vos/{vo_id}/status",
+        json={"status": "Approved"},
+        headers=headers,
+    )
+    assert approved.status_code == 200
+    assert _db_row("SELECT status FROM ops_variation_orders WHERE id=%s", (vo_id,))["status"] == "Approved"
+
+
+def test_concurrent_inventory_issues_are_serialized_and_never_go_negative(mysql_case):
+    project_code = mysql_case["projects"]["pm_a"]["code"]
+    sku_code = f"SKU-{mysql_case['suffix']}"
+    owner_client, owner_headers = _client(mysql_case, "pm_a")
+    created = owner_client.post(
+        "/operations/api/inventory",
+        json={
+            "sku_code": sku_code, "project_code": project_code,
+            "item_name": "Concurrent test stock", "category": "Material",
+            "unit": "Nos", "stock_qty": 12, "reorder_level": 0,
+            "warehouse_loc": "Acceptance store",
+        },
+        headers=owner_headers,
+    )
+    assert created.status_code == 200, created.get_data(as_text=True)
+    item_id = _db_row("SELECT id FROM ops_inventory_items WHERE sku_code=%s", (sku_code,))["id"]
+    assert owner_client.get(f"/operations/inventory?project={project_code}").status_code == 200
+    assert owner_client.get(f"/operations/inventory?project={mysql_case['projects']['pm_b']['code']}").status_code == 403
+
+    def issue_once(_):
+        client, headers = _client(mysql_case, "pm_a")
+        return client.post(
+            f"/operations/api/inventory/{item_id}/adjust",
+            json={"mode": "issue", "qty": 1},
+            headers=headers,
+        )
+
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        responses = list(pool.map(issue_once, range(12)))
+    assert all(response.status_code == 200 for response in responses), [
+        (response.status_code, response.get_data(as_text=True)) for response in responses
+    ]
+    final_stock = _db_row("SELECT stock_qty FROM ops_inventory_items WHERE id=%s", (item_id,))["stock_qty"]
+    assert float(final_stock) == 0
+
+    client, headers = _client(mysql_case, "pm_a")
+    over_issue = client.post(
+        f"/operations/api/inventory/{item_id}/adjust",
+        json={"mode": "issue", "qty": 1},
+        headers=headers,
+    )
+    assert over_issue.status_code == 409
+    assert float(_db_row("SELECT stock_qty FROM ops_inventory_items WHERE id=%s", (item_id,))["stock_qty"]) == 0
+
+
+def test_security_flag_is_a_review_state_not_a_network_block(mysql_case):
+    client, headers = _client(mysql_case, "admin")
+    suffix = mysql_case["suffix"]
+    conn = _connect()
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        INSERT INTO security_monitoring_events
+            (event_code, event_type, username, ip_address, description, severity, status)
+        VALUES (%s, 'Suspicious Activity', 'tester', '192.0.2.10',
+                'Acceptance security event', 'Medium', 'Open')
+        """,
+        (f"IT-{suffix}",),
+    )
+    event_id = cursor.lastrowid
+    conn.commit()
+    cursor.close()
+    conn.close()
+
+    response = client.post(f"/admin/api/security-access/{event_id}/flag", headers=headers)
+    assert response.status_code == 200
+    assert response.get_json()["network_enforced"] is False
+    assert _db_row("SELECT status FROM security_monitoring_events WHERE id=%s", (event_id,))["status"] == "Monitoring"
+
+
+def test_audit_create_api_is_disabled_and_backup_provider_endpoints_are_explicitly_unavailable(mysql_case):
+    client, headers = _client(mysql_case, "admin")
+    manual_audit = client.post(
+        "/admin/api/audit-logs",
+        json={
+            "module_name": "Acceptance", "action": "Manual",
+            "target_record": "manual", "description": "Should be rejected.",
+        },
+        headers=headers,
+    )
+    assert manual_audit.status_code == 405
+
+    create_backup = client.post(
+        "/admin/api/backup-restore/create",
+        json={"backup_type": "Full Database", "storage_target": "S3 Vault"},
+        headers=headers,
+    )
+    restore_backup = client.post(
+        "/admin/api/backup-restore/restore",
+        json={"id": 1, "confirm_text": "RESTORE"},
+        headers=headers,
+    )
+    assert create_backup.status_code == 501
+    assert restore_backup.status_code == 501
+
+    assert client.get("/admin/audit-logs").status_code == 200
+    backup_page = client.get("/admin/backup-restore")
+    assert backup_page.status_code == 200
+    html = backup_page.get_data(as_text=True)
+    assert "Restore unavailable" in html
+    assert "backupModal" not in html
+
+
+def test_parallel_schedule_page_reads_preserve_project_isolation(mysql_case):
+    code_a = mysql_case["projects"]["pm_a"]["code"]
+    code_b = mysql_case["projects"]["pm_b"]["code"]
+
+    def read_as(user_key, own_code, foreign_code):
+        client, _ = _client(mysql_case, user_key)
+        response = client.get(f"/operations/scheduling?project={own_code}")
+        return response.status_code, response.get_data(as_text=True), foreign_code
+
+    jobs = [("pm_a", code_a, code_b)] * 12 + [("pm_b", code_b, code_a)] * 12
+    with ThreadPoolExecutor(max_workers=24) as pool:
+        results = list(pool.map(lambda args: read_as(*args), jobs))
+
+    for status_code, html, foreign_code in results:
+        assert status_code == 200
+        assert foreign_code not in html

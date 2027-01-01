@@ -69,3 +69,15 @@
 - [ ] Integrate managed backup/PITR monitoring and test restore drills.
 - [ ] Add database integration, browser e2e, security, load and disaster-recovery suites.
 - [ ] Add production monitoring, alerting, structured logs, incident response and credential rotation runbooks.
+
+
+## Second-pass UI and CRUD corrections
+
+- [x] Apply one accessible spacing/focus/responsive refinement layer across all full-page templates without changing the visual brand.
+- [x] Replace the fabricated finance chart basis with dated cleared-transaction aggregates; relabel growth as profit margin and paginate the ledger.
+- [x] Replace report-download counter-only behavior with a real category-specific CSV response; system-manage the counter and remove editable download totals.
+- [x] Remove audit log manual-create and delete controls; keep audit history read-only and system-generated.
+- [x] Remove backup/restore forms that targeted disabled provider APIs; retain read-only metadata history with explicit wording.
+- [x] Describe security IP actions as monitoring workflow only, not real network enforcement.
+- [x] Label system settings that are preferences only and not currently applied by runtime controls.
+- [ ] Complete canonical project/procurement/store integration and the remaining WBS, P6, certified billing and BI workflows.

@@ -1,11 +1,16 @@
+import csv
 import hashlib
+import io
 import math
+import re
 import secrets
 from datetime import datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from functools import wraps
 
 from flask import (
     Blueprint,
+    Response,
     current_app,
     flash,
     jsonify,
@@ -102,20 +107,24 @@ def _columns(cursor, table_name):
     return cols
 
 
-def _write_audit(cursor, actor_id, action, entity_id, details):
-    try:
-        cursor.execute(
-            """
-            INSERT INTO audit_logs (
-                actor_user_id, action, module_name, target_record, details, ip_address
-            )
-            VALUES (%s, %s, 'User Management', %s, %s, %s)
-            """,
-            (actor_id, action, str(entity_id or ""), details, request.remote_addr or ""),
+def _write_audit(cursor, actor_id, action, entity_id, details, module_name="ERP"):
+    """Write the audit record on the same connection/transaction as the change."""
+    cursor.execute(
+        """
+        INSERT INTO audit_logs (
+            actor_user_id, action, module_name, target_record, details, ip_address
         )
-    except Exception:
-        current_app.logger.exception("Administrator route operation failed.")
-        pass
+        VALUES (%s, %s, %s, %s, %s, %s)
+        """,
+        (
+            actor_id,
+            action,
+            module_name,
+            str(entity_id or ""),
+            details,
+            request.remote_addr or "",
+        ),
+    )
 
 
 def _issue_password_setup_token(cursor, target_user_id, actor_id, hours=24):
@@ -289,6 +298,7 @@ def user_management():
                         "CREATE_USER",
                         new_id,
                         f"Created account {email} ({role}, {account_status}, emp_id={employee_id})",
+                        module_name="User Management",
                     )
                     conn.commit()
                     flash(f"User account created for {full_name}.{invite_msg}", "success")
@@ -354,6 +364,7 @@ def user_management():
                     "UPDATE_USER",
                     user_id,
                     f"Updated account {email} ({role}, {account_status})",
+                    module_name="User Management",
                 )
                 conn.commit()
                 flash(f"Updated account for {full_name}.", "success")
@@ -379,7 +390,11 @@ def user_management():
                     raw_token, exp = _issue_password_setup_token(cursor, user_id, actor_id)
                     if "must_set_password" in u_cols:
                         cursor.execute("UPDATE users SET must_set_password = 1 WHERE id = %s", (user_id,))
-                    _write_audit(cursor, actor_id, "RESET_PASSWORD_INVITE", user_id, f"Issued reset link for {target['email']}")
+                    _write_audit(
+                        cursor, actor_id, "RESET_PASSWORD_INVITE", user_id,
+                        f"Issued reset link for {target['email']}",
+                        module_name="User Management",
+                    )
                     conn.commit()
                     setup_url = url_for("auth.set_password_with_token", token=raw_token, _external=True)
                     flash(f"Password reset link generated (expires {exp:%Y-%m-%d %H:%M}): {setup_url}", "success")
@@ -404,7 +419,11 @@ def user_management():
                         sets.append("locked_until = NULL")
                 params.append(user_id)
                 cursor.execute(f"UPDATE users SET {', '.join(sets)} WHERE id = %s", tuple(params))
-                _write_audit(cursor, actor_id, audit_action, user_id, f"Account {target['email']} set to {new_status}")
+                _write_audit(
+                    cursor, actor_id, audit_action, user_id,
+                    f"Account {target['email']} set to {new_status}",
+                    module_name="User Management",
+                )
                 conn.commit()
                 flash(f"Account status updated to {new_status}.", "success")
                 return redirect(url_for("admin.user_management"))
@@ -1254,6 +1273,7 @@ def clients_consultants():
 @login_required
 @admin_required
 @permission_required("users.manage")
+
 def save_client_consultant_api():
     data = request.get_json(silent=True) or {}
     rec_id = data.get("id")
@@ -1264,21 +1284,24 @@ def save_client_consultant_api():
     status = (data.get("status") or "Active").strip()
     notes = (data.get("notes") or "").strip() or None
 
-    if rec_type not in {"Client", "Consultant"}:
-        rec_type = "Client"
-    if status not in {"Active", "Inactive"}:
-        status = "Active"
-
-    if not name or not contact or not email:
-        return jsonify({"ok": False, "error": "Name, contact and email are required."}), 400
+    if rec_type not in {"Client", "Consultant"} or status not in {"Active", "Inactive"}:
+        return jsonify({"ok": False, "error": "Select a valid contact type and status."}), 400
+    if not name or len(name) > 150 or not contact or len(contact) > 50:
+        return jsonify({"ok": False, "error": "Name and contact are required and must fit their field limits."}), 400
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) or len(email) > 150:
+        return jsonify({"ok": False, "error": "Enter a valid email address."}), 400
+    if len(notes or "") > 65535:
+        return jsonify({"ok": False, "error": "Notes are too long."}), 400
 
     conn = None
     cursor = None
     try:
         conn = get_db_connection()
-        cursor = conn.cursor()
-
+        cursor = conn.cursor(dictionary=True)
         if rec_id:
+            cursor.execute("SELECT id FROM clients_consultants WHERE id=%s FOR UPDATE", (int(rec_id),))
+            if not cursor.fetchone():
+                return jsonify({"ok": False, "error": "Client or consultant not found."}), 404
             cursor.execute(
                 """
                 UPDATE clients_consultants
@@ -1298,28 +1321,20 @@ def save_client_consultant_api():
             )
             rec_id = cursor.lastrowid
             action = "CREATE_CLIENT_CONSULTANT"
-
+        _write_audit(
+            cursor, session.get("user_id"), action, rec_id,
+            f"Saved {rec_type} '{name}' ({status})",
+            module_name="Clients & Consultants",
+        )
         conn.commit()
-        try:
-            log_audit_event(
-                action=action,
-                module_name="Clients & Consultants",
-                target_record=str(rec_id),
-                details=f"Saved {rec_type} '{name}' ({status})",
-            )
-        except Exception:
-            current_app.logger.exception("Administrator route operation failed.")
-            pass
         return jsonify({"ok": True, "id": rec_id})
     except Exception as exc:
-        current_app.logger.exception("Administrator route operation failed.")
+        current_app.logger.exception("Client/consultant create or update failed.")
         if conn:
-            try:
-                conn.rollback()
-            except Exception:
-                current_app.logger.exception("Administrator route operation failed.")
-                pass
-        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
+            conn.rollback()
+        if getattr(exc, "errno", None) == 1062:
+            return jsonify({"ok": False, "error": "A client/consultant record with those details already exists."}), 409
+        return jsonify({"ok": False, "error": "The record could not be saved. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -1445,6 +1460,7 @@ def contractors_suppliers():
 @login_required
 @admin_required
 @permission_required("users.manage")
+
 def save_contractor_supplier_api():
     data = request.get_json(silent=True) or {}
     rec_id = data.get("id")
@@ -1455,19 +1471,24 @@ def save_contractor_supplier_api():
     status = (data.get("status") or "Active").strip()
     notes = (data.get("notes") or "").strip() or None
 
-    if rec_type not in {"Contractor", "Supplier"}:
-        rec_type = "Contractor"
-    if status not in {"Active", "Inactive"}:
-        status = "Active"
-    if not name or not contact or not email:
-        return jsonify({"ok": False, "error": "Name, contact and email are required."}), 400
+    if rec_type not in {"Contractor", "Supplier"} or status not in {"Active", "Inactive"}:
+        return jsonify({"ok": False, "error": "Select a valid supplier type and status."}), 400
+    if not name or len(name) > 150 or not contact or len(contact) > 120:
+        return jsonify({"ok": False, "error": "Name and contact are required and must fit their field limits."}), 400
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) or len(email) > 150:
+        return jsonify({"ok": False, "error": "Enter a valid email address."}), 400
+    if len(notes or "") > 65535:
+        return jsonify({"ok": False, "error": "Notes are too long."}), 400
 
     conn = None
     cursor = None
     try:
         conn = get_db_connection()
-        cursor = conn.cursor()
+        cursor = conn.cursor(dictionary=True)
         if rec_id:
+            cursor.execute("SELECT id FROM contractors_suppliers WHERE id=%s FOR UPDATE", (int(rec_id),))
+            if not cursor.fetchone():
+                return jsonify({"ok": False, "error": "Contractor or supplier not found."}), 404
             cursor.execute(
                 """
                 UPDATE contractors_suppliers
@@ -1487,27 +1508,20 @@ def save_contractor_supplier_api():
             )
             rec_id = cursor.lastrowid
             action = "CREATE_CONTRACTOR_SUPPLIER"
+        _write_audit(
+            cursor, session.get("user_id"), action, rec_id,
+            f"Saved {rec_type} '{name}' ({status})",
+            module_name="Contractors & Suppliers",
+        )
         conn.commit()
-        try:
-            log_audit_event(
-                action=action,
-                module_name="Contractors & Suppliers",
-                target_record=str(rec_id),
-                details=f"Saved {rec_type} '{name}' ({status})",
-            )
-        except Exception:
-            current_app.logger.exception("Administrator route operation failed.")
-            pass
         return jsonify({"ok": True, "id": rec_id})
     except Exception as exc:
-        current_app.logger.exception("Administrator route operation failed.")
+        current_app.logger.exception("Contractor/supplier create or update failed.")
         if conn:
-            try:
-                conn.rollback()
-            except Exception:
-                current_app.logger.exception("Administrator route operation failed.")
-                pass
-        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
+            conn.rollback()
+        if getattr(exc, "errno", None) == 1062:
+            return jsonify({"ok": False, "error": "A contractor/supplier with those details already exists."}), 409
+        return jsonify({"ok": False, "error": "The record could not be saved. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -1636,43 +1650,62 @@ def projects_contracts():
 def save_project_contract_api():
     data = request.get_json(silent=True) or {}
     rec_id = data.get("id")
-    project_code = " ".join((data.get("project_code") or "").strip().split())
+    project_code = " ".join((data.get("project_code") or "").strip().split()).upper()
     name = " ".join((data.get("name") or "").strip().split())
     client_name = " ".join((data.get("client_name") or "").strip().split())
     status = (data.get("status") or "In Progress").strip()
     notes = (data.get("notes") or "").strip() or None
 
     if status not in {"In Progress", "Active", "Completed", "On Hold", "Planned"}:
-        status = "In Progress"
-
+        return jsonify({"ok": False, "error": "Select a valid project status."}), 400
     try:
         progress = int(data.get("progress") or 0)
-    except (TypeError, ValueError):
-        progress = 0
-    progress = max(0, min(100, progress))
-
-    try:
         contract_value = float(data.get("contract_value") or 0)
     except (TypeError, ValueError):
-        contract_value = 0.0
+        return jsonify({"ok": False, "error": "Progress and contract value must be valid numbers."}), 400
+    if not 0 <= progress <= 100:
+        return jsonify({"ok": False, "error": "Progress must be between 0 and 100."}), 400
+    if not math.isfinite(contract_value) or contract_value < 0 or contract_value > 999999999999.99:
+        return jsonify({"ok": False, "error": "Contract value must be a finite, non-negative amount within the supported range."}), 400
+    if not project_code or len(project_code) > 32 or not name or len(name) > 180 or not client_name or len(client_name) > 180:
+        return jsonify({"ok": False, "error": "Project code, name and client are required and must fit the defined field lengths."}), 400
 
-    if not project_code or not name or not client_name:
-        return jsonify({"ok": False, "error": "Project ID, name, and client are required."}), 400
-
+    status_map = {
+        "Planned": "Planned",
+        "Active": "On Track",
+        "In Progress": "In Progress",
+        "On Hold": "On Hold",
+        "Completed": "Completed",
+    }
+    ops_status = status_map[status]
     conn = None
     cursor = None
     try:
         conn = get_db_connection()
-        cursor = conn.cursor()
+        cursor = conn.cursor(dictionary=True)
+
         if rec_id:
+            cursor.execute(
+                "SELECT id, project_code FROM projects_contracts WHERE id = %s FOR UPDATE",
+                (int(rec_id),),
+            )
+            existing = cursor.fetchone()
+            if not existing:
+                return jsonify({"ok": False, "error": "Project not found."}), 404
+            original_code = existing["project_code"]
+            if original_code != project_code:
+                return jsonify({
+                    "ok": False,
+                    "error": "Project codes are permanent identifiers and cannot be changed after creation.",
+                }), 409
             cursor.execute(
                 """
                 UPDATE projects_contracts
-                SET project_code=%s, name=%s, client_name=%s, status=%s,
-                    progress=%s, contract_value=%s, notes=%s
+                SET name=%s, client_name=%s, status=%s, progress=%s,
+                    contract_value=%s, notes=%s
                 WHERE id=%s
                 """,
-                (project_code, name, client_name, status, progress, contract_value, notes, int(rec_id)),
+                (name, client_name, status, progress, contract_value, notes, int(rec_id)),
             )
             action = "UPDATE_PROJECT_CONTRACT"
         else:
@@ -1686,29 +1719,51 @@ def save_project_contract_api():
             )
             rec_id = cursor.lastrowid
             action = "CREATE_PROJECT_CONTRACT"
-        conn.commit()
-        try:
-            log_audit_event(
-                action=action,
-                module_name="Projects & Contracts",
-                target_record=str(rec_id),
-                details=f"Saved project '{project_code} - {name}' ({status}, {progress}%)",
+
+        # Keep the operational project register in sync in the same transaction.
+        # This makes newly created projects assignable and visible to operations.
+        cursor.execute(
+            "SELECT id FROM ops_overview_projects WHERE project_code = %s FOR UPDATE",
+            (project_code,),
+        )
+        operational_project = cursor.fetchone()
+        if operational_project:
+            cursor.execute(
+                """
+                UPDATE ops_overview_projects
+                SET project_name=%s, contract_value=%s, actual_pct=%s, status_label=%s
+                WHERE id=%s
+                """,
+                (name, contract_value, progress, ops_status, operational_project["id"]),
             )
-        except Exception:
-            current_app.logger.exception("Administrator route operation failed.")
-            pass
-        return jsonify({"ok": True, "id": rec_id})
+        else:
+            cursor.execute(
+                """
+                INSERT INTO ops_overview_projects
+                    (project_code, project_name, discipline, project_manager,
+                     contract_value, planned_pct, actual_pct, status_label, record_date)
+                VALUES (%s, %s, 'Civil', 'Unassigned', %s, 0, %s, %s, CURDATE())
+                """,
+                (project_code, name, contract_value, progress, ops_status),
+            )
+
+        _write_audit(
+            cursor,
+            session.get("user_id"),
+            action,
+            rec_id,
+            f"Saved project '{project_code} - {name}' ({status}, {progress}%).",
+            module_name="Projects & Contracts",
+        )
+        conn.commit()
+        return jsonify({"ok": True, "id": rec_id, "project_code": project_code})
     except Exception as exc:
-        current_app.logger.exception("Administrator route operation failed.")
+        current_app.logger.exception("Administrator project create/update failed.")
         if conn:
-            try:
-                conn.rollback()
-            except Exception:
-                current_app.logger.exception("Administrator route operation failed.")
-                pass
-        if "Duplicate entry" in str(exc) or getattr(exc, "errno", None) == 1062:
-            return jsonify({"ok": False, "error": "Project ID already exists."}), 409
-        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
+            conn.rollback()
+        if getattr(exc, "errno", None) == 1062:
+            return jsonify({"ok": False, "error": "A project with this code already exists."}), 409
+        return jsonify({"ok": False, "error": "The project could not be saved. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -1725,37 +1780,81 @@ def delete_project_contract_api(rec_id):
     cursor = None
     try:
         conn = get_db_connection()
-        cursor = conn.cursor()
-        cursor.execute("DELETE FROM projects_contracts WHERE id=%s", (rec_id,))
-        affected = cursor.rowcount
-        conn.commit()
-        if affected == 0:
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute(
+            "SELECT id, project_code, name FROM projects_contracts WHERE id = %s FOR UPDATE",
+            (rec_id,),
+        )
+        project = cursor.fetchone()
+        if not project:
             return jsonify({"ok": False, "error": "Project not found."}), 404
-        try:
-            log_audit_event(
-                action="DELETE_PROJECT_CONTRACT",
-                module_name="Projects & Contracts",
-                target_record=str(rec_id),
-                details=f"Deleted project id={rec_id}",
+
+        cursor.execute(
+            "SELECT id FROM ops_overview_projects WHERE project_code = %s FOR UPDATE",
+            (project["project_code"],),
+        )
+        ops_project = cursor.fetchone()
+        blockers = []
+        references = (
+            ("ops_contracts", "project_code"),
+            ("ops_schedule_tasks", "project_code"),
+            ("ops_material_requests", "project_code"),
+            ("ops_inventory_items", "project_code"),
+            ("ops_quality_safety_logs", "project_code"),
+            ("ops_overview_activities", "project_code"),
+            ("ops_overview_requests", "project_code"),
+            ("ops_project_assignments", "project_code"),
+            ("invoices_billing", "project_code"),
+        )
+        for table_name, column_name in references:
+            cursor.execute(
+                f"SELECT COUNT(*) AS cnt FROM `{table_name}` WHERE `{column_name}` = %s",
+                (project["project_code"],),
             )
-        except Exception:
-            current_app.logger.exception("Administrator route operation failed.")
-            pass
+            count = int((cursor.fetchone() or {}).get("cnt") or 0)
+            if count:
+                blockers.append(f"{table_name} ({count})")
+
+        if ops_project:
+            cursor.execute(
+                "SELECT COUNT(*) AS cnt FROM user_project_assignments WHERE project_id = %s",
+                (ops_project["id"],),
+            )
+            assigned_users = int((cursor.fetchone() or {}).get("cnt") or 0)
+            if assigned_users:
+                blockers.append(f"user assignments ({assigned_users})")
+
+        if blockers:
+            return jsonify({
+                "ok": False,
+                "error": "This project has linked operational records or assignments. Remove or archive those relationships first.",
+                "dependencies": blockers,
+            }), 409
+
+        if ops_project:
+            cursor.execute("DELETE FROM ops_overview_projects WHERE id = %s", (ops_project["id"],))
+        cursor.execute("DELETE FROM projects_contracts WHERE id = %s", (rec_id,))
+        _write_audit(
+            cursor,
+            session.get("user_id"),
+            "DELETE_PROJECT_CONTRACT",
+            rec_id,
+            f"Deleted unused project '{project['project_code']} - {project['name']}'.",
+            module_name="Projects & Contracts",
+        )
+        conn.commit()
         return jsonify({"ok": True})
-    except Exception as exc:
-        current_app.logger.exception("Administrator route operation failed.")
+    except Exception:
+        current_app.logger.exception("Administrator project deletion failed.")
         if conn:
-            try:
-                conn.rollback()
-            except Exception:
-                current_app.logger.exception("Administrator route operation failed.")
-                pass
-        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
+            conn.rollback()
+        return jsonify({"ok": False, "error": "The project could not be deleted. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
         if conn and conn.is_connected():
             conn.close()
+
 
 @admin_bp.route("/finance-management", methods=["GET"])
 @login_required
@@ -1766,6 +1865,8 @@ def finance_management():
     if tab not in {"overview", "expenses", "revenue", "profitability"}:
         tab = "overview"
     q = (request.args.get("q") or "").strip()
+    page = max(request.args.get("page", 1, type=int) or 1, 1)
+    page_size = 50
 
     conn = None
     cursor = None
@@ -1774,11 +1875,12 @@ def finance_management():
         "total_revenue": 0.0,
         "total_expenses": 0.0,
         "profit": 0.0,
-        "growth_pct": 0.0,
+        "profit_margin": 0.0,
     }
-    chart_labels = ["Jan", "Feb", "Mar", "Apr", "May", "Jun"]
-    revenue_series = [0.0] * 6
-    expense_series = [0.0] * 6
+    chart_labels = []
+    revenue_series = []
+    expense_series = []
+    total_entries = 0
 
     try:
         conn = get_db_connection()
@@ -1790,66 +1892,81 @@ def finance_management():
                 COALESCE(SUM(CASE WHEN entry_type = 'Revenue' THEN amount ELSE 0 END), 0) AS total_revenue,
                 COALESCE(SUM(CASE WHEN entry_type = 'Expense' THEN amount ELSE 0 END), 0) AS total_expenses
             FROM finance_transactions
+            WHERE status = 'Cleared'
             """
         )
         totals = cursor.fetchone() or {}
-        rev = float(totals.get("total_revenue") or 0)
-        exp = float(totals.get("total_expenses") or 0)
-        profit = rev - exp
-        growth_pct = round(((rev - exp) / rev) * 100, 1) if rev > 0 else 0.0
+        revenue = float(totals.get("total_revenue") or 0)
+        expenses = float(totals.get("total_expenses") or 0)
+        profit = revenue - expenses
+        margin = (profit / revenue * 100) if revenue else 0.0
         stats = {
-            "total_revenue": rev,
-            "total_expenses": exp,
+            "total_revenue": revenue,
+            "total_expenses": expenses,
             "profit": profit,
-            "growth_pct": growth_pct,
+            "profit_margin": round(margin, 1),
         }
 
-        sql = """
-            SELECT id, entry_date, month_label, entry_type, category, title, amount, status, notes
-            FROM finance_transactions
-            WHERE 1=1
-        """
+        where_parts = ["1=1"]
         params = []
         if tab == "expenses":
-            sql += " AND entry_type = 'Expense'"
+            where_parts.append("entry_type = 'Expense'")
         elif tab == "revenue":
-            sql += " AND entry_type = 'Revenue'"
+            where_parts.append("entry_type = 'Revenue'")
         if q:
             like = f"%{q}%"
-            sql += " AND (title LIKE %s OR category LIKE %s)"
+            where_parts.append("(title LIKE %s OR category LIKE %s)")
             params.extend([like, like])
-        sql += " ORDER BY entry_date DESC, id DESC LIMIT 100"
-        cursor.execute(sql, tuple(params))
+        where_sql = " AND ".join(where_parts)
+
+        cursor.execute(
+            f"SELECT COUNT(*) AS cnt FROM finance_transactions WHERE {where_sql}",
+            tuple(params),
+        )
+        total_entries = int((cursor.fetchone() or {}).get("cnt") or 0)
+        offset = (page - 1) * page_size
+        cursor.execute(
+            f"""
+            SELECT id, entry_date, month_label, entry_type, category, title, amount, status, notes
+            FROM finance_transactions
+            WHERE {where_sql}
+            ORDER BY entry_date DESC, id DESC
+            LIMIT %s OFFSET %s
+            """,
+            tuple(params + [page_size, offset]),
+        )
         entries = cursor.fetchall() or []
 
         cursor.execute(
             """
-            SELECT month_label, entry_type, COALESCE(SUM(amount), 0) AS total_amt
+            SELECT DATE_FORMAT(entry_date, '%Y-%m') AS period,
+                   DATE_FORMAT(entry_date, '%b %Y') AS label,
+                   entry_type,
+                   COALESCE(SUM(amount), 0) AS total_amt
             FROM finance_transactions
-            GROUP BY month_label, entry_type
+            WHERE status = 'Cleared'
+              AND entry_date >= DATE_SUB(DATE_FORMAT(CURDATE(), '%Y-%m-01'), INTERVAL 5 MONTH)
+            GROUP BY period, label, entry_type
+            ORDER BY period ASC
             """
         )
         month_map = {}
-        for r in (cursor.fetchall() or []):
-            m = r.get("month_label")
-            t = r.get("entry_type")
-            month_map[(m, t)] = float(r.get("total_amt") or 0)
+        period_labels = {}
+        for row in cursor.fetchall() or []:
+            period = row.get("period")
+            if not period:
+                continue
+            period_labels[period] = row.get("label") or period
+            month_map[(period, row.get("entry_type"))] = float(row.get("total_amt") or 0)
 
-        chart_labels = []
-        seen = []
-        for r in entries:
-            m = r.get("month_label")
-            if m and m not in seen:
-                seen.append(m)
-        for fallback_m in ["Jan", "Feb", "Mar", "Apr", "May", "Jun"]:
-            if fallback_m not in seen:
-                seen.append(fallback_m)
-        chart_labels = seen[:6]
-        revenue_series = [month_map.get((m, "Revenue"), 0.0) for m in chart_labels]
-        expense_series = [month_map.get((m, "Expense"), 0.0) for m in chart_labels]
-    except Exception as exc:
-        current_app.logger.exception("Administrator route operation failed.")
+        periods = sorted(period_labels)
+        chart_labels = [period_labels[period] for period in periods]
+        revenue_series = [month_map.get((period, "Revenue"), 0.0) for period in periods]
+        expense_series = [month_map.get((period, "Expense"), 0.0) for period in periods]
+    except Exception:
+        current_app.logger.exception("Could not load finance records.")
         flash("Unable to load finance records. Please try again.", "danger")
+        entries = []
     finally:
         if cursor:
             cursor.close()
@@ -1864,6 +1981,10 @@ def finance_management():
         entries=entries,
         active_tab=tab,
         q=q,
+        page=page,
+        page_size=page_size,
+        total_entries=total_entries,
+        total_pages=max(1, math.ceil(total_entries / page_size)),
         chart_labels=chart_labels,
         revenue_series=revenue_series,
         expense_series=expense_series,
@@ -1876,31 +1997,36 @@ def finance_management():
 @permission_required("users.manage")
 def save_finance_transaction_api():
     data = request.get_json(silent=True) or {}
-    entry_date = (data.get("entry_date") or "").strip()
+    entry_date_raw = (data.get("entry_date") or "").strip()
     entry_type = (data.get("entry_type") or "Revenue").strip()
     category = " ".join((data.get("category") or "General").strip().split())
     title = " ".join((data.get("title") or "").strip().split())
-    status = (data.get("status") or "Cleared").strip()
+    status = (data.get("status") or "Draft").strip()
     notes = (data.get("notes") or "").strip() or None
 
     if entry_type not in {"Revenue", "Expense"}:
-        entry_type = "Revenue"
+        return jsonify({"ok": False, "error": "Select Revenue or Expense."}), 400
     if status not in {"Cleared", "Pending", "Draft"}:
-        status = "Cleared"
+        return jsonify({"ok": False, "error": "Select a valid transaction status."}), 400
     try:
-        amount = float(data.get("amount") or 0)
-    except (TypeError, ValueError):
-        amount = 0.0
-    if not entry_date or not title or amount <= 0:
-        return jsonify({"ok": False, "error": "Date, title, and positive amount are required."}), 400
+        entry_date = datetime.strptime(entry_date_raw, "%Y-%m-%d").date()
+    except ValueError:
+        return jsonify({"ok": False, "error": "Enter a valid transaction date."}), 400
+    try:
+        amount = Decimal(str(data.get("amount") or "0"))
+        if not amount.is_finite() or amount <= 0 or amount > Decimal("999999999999.99"):
+            raise InvalidOperation
+        quantized_amount = amount.quantize(Decimal("0.01"))
+        if quantized_amount != amount:
+            return jsonify({"ok": False, "error": "Amount supports a maximum of two decimal places."}), 400
+    except (InvalidOperation, ValueError, TypeError):
+        return jsonify({"ok": False, "error": "Enter a valid positive amount."}), 400
+    if not title or len(title) > 180 or len(category) > 100:
+        return jsonify({"ok": False, "error": "A title is required and category/title lengths must be within the limits."}), 400
+    if len(notes or "") > 65535:
+        return jsonify({"ok": False, "error": "Notes are too long."}), 400
 
-    month_label = entry_date[5:7] if len(entry_date) >= 7 else "Jan"
-    month_names = {
-        "01": "Jan", "02": "Feb", "03": "Mar", "04": "Apr", "05": "May", "06": "Jun",
-        "07": "Jul", "08": "Aug", "09": "Sep", "10": "Oct", "11": "Nov", "12": "Dec",
-    }
-    month_label = month_names.get(month_label, month_label)
-
+    month_label = entry_date.strftime("%b %Y")
     conn = None
     cursor = None
     try:
@@ -1912,35 +2038,30 @@ def save_finance_transaction_api():
                 (entry_date, month_label, entry_type, category, title, amount, status, notes)
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
             """,
-            (entry_date, month_label, entry_type, category, title, amount, status, notes),
+            (entry_date, month_label, entry_type, category, title, quantized_amount, status, notes),
         )
         new_id = cursor.lastrowid
+        _write_audit(
+            cursor,
+            session.get("user_id"),
+            "CREATE_FINANCE_ENTRY",
+            new_id,
+            f"Added {entry_type} '{title}' ({quantized_amount}) with status {status}.",
+            module_name="Finance Management",
+        )
         conn.commit()
-        try:
-            log_audit_event(
-                action="CREATE_FINANCE_ENTRY",
-                module_name="Finance Management",
-                target_record=str(new_id),
-                details=f"Added {entry_type} '{title}' ({amount})",
-            )
-        except Exception:
-            current_app.logger.exception("Administrator route operation failed.")
-            pass
         return jsonify({"ok": True, "id": new_id})
-    except Exception as exc:
-        current_app.logger.exception("Administrator route operation failed.")
+    except Exception:
+        current_app.logger.exception("Could not create finance ledger entry.")
         if conn:
-            try:
-                conn.rollback()
-            except Exception:
-                current_app.logger.exception("Administrator route operation failed.")
-                pass
-        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
+            conn.rollback()
+        return jsonify({"ok": False, "error": "The finance entry could not be saved. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
         if conn and conn.is_connected():
             conn.close()
+
 
 @admin_bp.route("/invoices-billing", methods=["GET"])
 @login_required
@@ -2026,33 +2147,61 @@ def invoices_billing():
 @login_required
 @admin_required
 @permission_required("users.manage")
+
 def save_invoice_billing_api():
     data = request.get_json(silent=True) or {}
     rec_id = data.get("id")
     invoice_no = " ".join((data.get("invoice_no") or "").strip().upper().split())
     client_name = " ".join((data.get("client_name") or "").strip().split())
     project_code = " ".join((data.get("project_code") or "").strip().upper().split()) or None
-    issue_date = (data.get("issue_date") or "").strip()
-    due_date = (data.get("due_date") or "").strip() or None
+    issue_date_raw = (data.get("issue_date") or "").strip()
+    due_date_raw = (data.get("due_date") or "").strip()
     status = (data.get("status") or "Pending").strip()
     notes = (data.get("notes") or "").strip() or None
 
     if status not in {"Paid", "Pending", "Overdue", "Draft"}:
-        status = "Pending"
+        return jsonify({"ok": False, "error": "Select a valid invoice status."}), 400
     try:
-        amount = float(data.get("amount") or 0)
-    except (TypeError, ValueError):
-        amount = 0.0
-
-    if not invoice_no or not client_name or not issue_date or amount < 0:
-        return jsonify({"ok": False, "error": "Invoice No., Client, Date, and valid Amount are required."}), 400
+        issue_date = datetime.strptime(issue_date_raw, "%Y-%m-%d").date()
+        due_date = datetime.strptime(due_date_raw, "%Y-%m-%d").date() if due_date_raw else None
+    except ValueError:
+        return jsonify({"ok": False, "error": "Invoice dates must use YYYY-MM-DD."}), 400
+    if due_date and due_date < issue_date:
+        return jsonify({"ok": False, "error": "Due date cannot be before issue date."}), 400
+    try:
+        amount = Decimal(str(data.get("amount") or "0"))
+        if not amount.is_finite() or amount < 0 or amount > Decimal("999999999999.99"):
+            raise InvalidOperation
+        amount = amount.quantize(Decimal("0.01"))
+    except (InvalidOperation, TypeError, ValueError):
+        return jsonify({"ok": False, "error": "Invoice amount must be a finite, non-negative value."}), 400
+    if not invoice_no or len(invoice_no) > 40 or not client_name or len(client_name) > 150:
+        return jsonify({"ok": False, "error": "Invoice number and client are required and must fit their field limits."}), 400
+    if len(notes or "") > 65535:
+        return jsonify({"ok": False, "error": "Notes are too long."}), 400
 
     conn = None
     cursor = None
     try:
         conn = get_db_connection()
-        cursor = conn.cursor()
+        cursor = conn.cursor(dictionary=True)
+        if project_code:
+            cursor.execute(
+                """
+                SELECT project_code FROM projects_contracts WHERE project_code = %s
+                UNION
+                SELECT project_code FROM ops_overview_projects WHERE project_code = %s
+                LIMIT 1
+                """,
+                (project_code, project_code),
+            )
+            if not cursor.fetchone():
+                return jsonify({"ok": False, "error": "Select an existing project."}), 400
+
         if rec_id:
+            cursor.execute("SELECT id FROM invoices_billing WHERE id=%s FOR UPDATE", (int(rec_id),))
+            if not cursor.fetchone():
+                return jsonify({"ok": False, "error": "Invoice not found."}), 404
             cursor.execute(
                 """
                 UPDATE invoices_billing
@@ -2074,29 +2223,20 @@ def save_invoice_billing_api():
             )
             rec_id = cursor.lastrowid
             action = "CREATE_INVOICE"
+        _write_audit(
+            cursor, session.get("user_id"), action, rec_id,
+            f"Saved invoice {invoice_no} for {client_name} ({status}, {amount})",
+            module_name="Invoices & Billing",
+        )
         conn.commit()
-        try:
-            log_audit_event(
-                action=action,
-                module_name="Invoices & Billing",
-                target_record=str(rec_id),
-                details=f"Saved invoice {invoice_no} for {client_name} ({status}, {amount})",
-            )
-        except Exception:
-            current_app.logger.exception("Administrator route operation failed.")
-            pass
         return jsonify({"ok": True, "id": rec_id})
     except Exception as exc:
-        current_app.logger.exception("Administrator route operation failed.")
+        current_app.logger.exception("Invoice create or update failed.")
         if conn:
-            try:
-                conn.rollback()
-            except Exception:
-                current_app.logger.exception("Administrator route operation failed.")
-                pass
-        if "Duplicate entry" in str(exc) or getattr(exc, "errno", None) == 1062:
-            return jsonify({"ok": False, "error": "Invoice No. already exists."}), 409
-        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
+            conn.rollback()
+        if getattr(exc, "errno", None) == 1062:
+            return jsonify({"ok": False, "error": "Invoice number already exists."}), 409
+        return jsonify({"ok": False, "error": "The invoice could not be saved. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -2435,6 +2575,7 @@ def procurement_management():
 @login_required
 @admin_required
 @permission_required("users.manage")
+
 def save_procurement_api():
     data = request.get_json(silent=True) or {}
     rec_id = data.get("id")
@@ -2446,25 +2587,33 @@ def save_procurement_api():
     notes = (data.get("notes") or "").strip() or None
 
     if status not in {"Pending", "Approved", "Ordered", "Rejected"}:
-        status = "Pending"
+        return jsonify({"ok": False, "error": "Select a valid procurement status."}), 400
     try:
-        quantity = float(data.get("quantity") or 0)
-    except (TypeError, ValueError):
-        quantity = 0.0
-    try:
-        estimated_cost = float(data.get("estimated_cost") or 0)
-    except (TypeError, ValueError):
-        estimated_cost = 0.0
-
-    if not request_no or not item_name or quantity <= 0:
-        return jsonify({"ok": False, "error": "Request No., Item, and positive Quantity are required."}), 400
+        quantity = Decimal(str(data.get("quantity") or "0"))
+        estimated_cost = Decimal(str(data.get("estimated_cost") or "0"))
+        if (
+            not quantity.is_finite() or quantity <= 0 or quantity > Decimal("9999999999.99")
+            or not estimated_cost.is_finite() or estimated_cost < 0 or estimated_cost > Decimal("999999999999.99")
+        ):
+            raise InvalidOperation
+        quantity = quantity.quantize(Decimal("0.01"))
+        estimated_cost = estimated_cost.quantize(Decimal("0.01"))
+    except (InvalidOperation, TypeError, ValueError):
+        return jsonify({"ok": False, "error": "Quantity must be positive and estimated cost must be finite and non-negative."}), 400
+    if not request_no or len(request_no) > 32 or not item_name or len(item_name) > 180 or len(unit) > 32:
+        return jsonify({"ok": False, "error": "Request number, item and unit must fit their field limits."}), 400
+    if len(supplier_name or "") > 180 or len(notes or "") > 65535:
+        return jsonify({"ok": False, "error": "Supplier or notes exceed the supported field lengths."}), 400
 
     conn = None
     cursor = None
     try:
         conn = get_db_connection()
-        cursor = conn.cursor()
+        cursor = conn.cursor(dictionary=True)
         if rec_id:
+            cursor.execute("SELECT id FROM procurement_requests WHERE id=%s FOR UPDATE", (int(rec_id),))
+            if not cursor.fetchone():
+                return jsonify({"ok": False, "error": "Procurement request not found."}), 404
             cursor.execute(
                 """
                 UPDATE procurement_requests
@@ -2486,29 +2635,20 @@ def save_procurement_api():
             )
             rec_id = cursor.lastrowid
             action = "CREATE_PROCUREMENT"
+        _write_audit(
+            cursor, session.get("user_id"), action, rec_id,
+            f"Saved request {request_no} - {item_name} ({quantity} {unit}, {status})",
+            module_name="Procurement",
+        )
         conn.commit()
-        try:
-            log_audit_event(
-                action=action,
-                module_name="Procurement",
-                target_record=str(rec_id),
-                details=f"Saved request {request_no} - {item_name} ({quantity} {unit}, {status})",
-            )
-        except Exception:
-            current_app.logger.exception("Administrator route operation failed.")
-            pass
         return jsonify({"ok": True, "id": rec_id})
     except Exception as exc:
-        current_app.logger.exception("Administrator route operation failed.")
+        current_app.logger.exception("Procurement create or update failed.")
         if conn:
-            try:
-                conn.rollback()
-            except Exception:
-                current_app.logger.exception("Administrator route operation failed.")
-                pass
-        if "Duplicate entry" in str(exc) or getattr(exc, "errno", None) == 1062:
-            return jsonify({"ok": False, "error": "Request No. already exists."}), 409
-        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
+            conn.rollback()
+        if getattr(exc, "errno", None) == 1062:
+            return jsonify({"ok": False, "error": "Procurement request number already exists."}), 409
+        return jsonify({"ok": False, "error": "The procurement request could not be saved. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -2651,6 +2791,7 @@ def store_management():
 @login_required
 @admin_required
 @permission_required("users.manage")
+
 def save_store_item_api():
     data = request.get_json(silent=True) or {}
     rec_id = data.get("id")
@@ -2662,32 +2803,39 @@ def save_store_item_api():
     notes = (data.get("notes") or "").strip() or None
 
     try:
-        quantity = float(data.get("quantity") or 0)
-    except (TypeError, ValueError):
-        quantity = 0.0
-    try:
-        reorder_level = float(data.get("reorder_level") or 50)
-    except (TypeError, ValueError):
-        reorder_level = 50.0
+        quantity = Decimal(str(data.get("quantity") or "0"))
+        reorder_level = Decimal(str(data.get("reorder_level") or "0"))
+        if (
+            not quantity.is_finite() or quantity < 0 or quantity > Decimal("9999999999.99")
+            or not reorder_level.is_finite() or reorder_level < 0 or reorder_level > Decimal("9999999999.99")
+        ):
+            raise InvalidOperation
+        quantity = quantity.quantize(Decimal("0.01"))
+        reorder_level = reorder_level.quantize(Decimal("0.01"))
+    except (InvalidOperation, TypeError, ValueError):
+        return jsonify({"ok": False, "error": "Stock and reorder quantities must be finite and non-negative."}), 400
+    if not item_code or len(item_code) > 32 or not item_name or len(item_name) > 180:
+        return jsonify({"ok": False, "error": "Item code and name are required and must fit their field limits."}), 400
+    if len(category) > 100 or len(unit) > 32 or len(warehouse_location or "") > 120 or len(notes or "") > 65535:
+        return jsonify({"ok": False, "error": "Inventory fields exceed the supported lengths."}), 400
 
-    status = (data.get("status") or "").strip()
-    if status not in {"In Stock", "Low Stock", "Out of Stock"}:
-        if quantity <= 0:
-            status = "Out of Stock"
-        elif quantity <= reorder_level:
-            status = "Low Stock"
-        else:
-            status = "In Stock"
-
-    if not item_code or not item_name or quantity < 0:
-        return jsonify({"ok": False, "error": "Item code, item name, and valid quantity are required."}), 400
+    # Stock status is derived from quantities; clients cannot supply a contradictory label.
+    if quantity <= 0:
+        status = "Out of Stock"
+    elif quantity <= reorder_level:
+        status = "Low Stock"
+    else:
+        status = "In Stock"
 
     conn = None
     cursor = None
     try:
         conn = get_db_connection()
-        cursor = conn.cursor()
+        cursor = conn.cursor(dictionary=True)
         if rec_id:
+            cursor.execute("SELECT id FROM store_inventory WHERE id=%s FOR UPDATE", (int(rec_id),))
+            if not cursor.fetchone():
+                return jsonify({"ok": False, "error": "Inventory item not found."}), 404
             cursor.execute(
                 """
                 UPDATE store_inventory
@@ -2709,29 +2857,20 @@ def save_store_item_api():
             )
             rec_id = cursor.lastrowid
             action = "CREATE_STORE_ITEM"
+        _write_audit(
+            cursor, session.get("user_id"), action, rec_id,
+            f"Saved item {item_code} - {item_name} ({quantity} {unit}, {status})",
+            module_name="Store Management",
+        )
         conn.commit()
-        try:
-            log_audit_event(
-                action=action,
-                module_name="Store Management",
-                target_record=str(rec_id),
-                details=f"Saved item {item_code} - {item_name} ({quantity} {unit}, {status})",
-            )
-        except Exception:
-            current_app.logger.exception("Administrator route operation failed.")
-            pass
         return jsonify({"ok": True, "id": rec_id})
     except Exception as exc:
-        current_app.logger.exception("Administrator route operation failed.")
+        current_app.logger.exception("Store item create or update failed.")
         if conn:
-            try:
-                conn.rollback()
-            except Exception:
-                current_app.logger.exception("Administrator route operation failed.")
-                pass
-        if "Duplicate entry" in str(exc) or getattr(exc, "errno", None) == 1062:
-            return jsonify({"ok": False, "error": "Item code already exists."}), 409
-        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
+            conn.rollback()
+        if getattr(exc, "errno", None) == 1062:
+            return jsonify({"ok": False, "error": "Inventory item code already exists."}), 409
+        return jsonify({"ok": False, "error": "The inventory item could not be saved. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -2800,7 +2939,9 @@ def reports_analytics():
         "last_report": "Unavailable",
     }
     project_status_counts = {"Planned": 0, "In Progress": 0, "Completed": 0, "On Hold": 0}
-    expense_breakdown = {"Materials": 45, "Labor": 35, "Others": 20}
+    project_status_data_available = False
+    expense_breakdown = {"Materials": 0, "Labor": 0, "Others": 0}
+    expense_data_available = False
 
     try:
         conn = get_db_connection()
@@ -2823,7 +2964,7 @@ def reports_analytics():
             "total_reports": int(raw_stats.get("total_reports") or 0),
             "generated_today": int(raw_stats.get("generated_today") or 0),
             "downloads_total": int(raw_stats.get("downloads_total") or 0),
-            "last_report": str(last_dt) if last_dt else "None",
+            "last_report": str(last_dt) if last_dt else "No reports yet",
         }
 
         try:
@@ -2838,9 +2979,11 @@ def reports_analytics():
                 st = (r.get("status") or "").strip()
                 if st in project_status_counts:
                     project_status_counts[st] = int(r.get("cnt") or 0)
+            project_status_data_available = True
         except Exception:
             current_app.logger.exception("Administrator route operation failed.")
-            project_status_counts = {"Planned": 3, "In Progress": 6, "Completed": 5, "On Hold": 2}
+            project_status_counts = {"Planned": 0, "In Progress": 0, "Completed": 0, "On Hold": 0}
+            project_status_data_available = False
 
         try:
             cursor.execute(
@@ -2864,6 +3007,7 @@ def reports_analytics():
                     "Labor": round((l_amt / total_exp) * 100),
                     "Others": max(0, 100 - round((m_amt / total_exp) * 100) - round((l_amt / total_exp) * 100)),
                 }
+                expense_data_available = True
         except Exception:
             current_app.logger.exception("Administrator route operation failed.")
             pass
@@ -2904,7 +3048,9 @@ def reports_analytics():
         stats=stats,
         active_tab=active_tab,
         project_status_counts=project_status_counts,
+        project_status_data_available=project_status_data_available,
         expense_breakdown=expense_breakdown,
+        expense_data_available=expense_data_available,
         db_connected=db_connected,
         q=q,
     )
@@ -2925,16 +3071,17 @@ def save_report_analytics_api():
     summary_notes = (data.get("summary_notes") or "").strip() or None
 
     if category not in {"Overview", "Department", "Project", "Finance", "HR"}:
-        category = "Overview"
+        return jsonify({"ok": False, "error": "Select a supported report category."}), 400
     if status not in {"Ready", "Scheduled", "Draft"}:
-        status = "Ready"
-    try:
-        downloads_count = max(0, int(data.get("downloads_count") or 0))
-    except (TypeError, ValueError):
-        downloads_count = 0
-
+        return jsonify({"ok": False, "error": "Select a supported report status."}), 400
     if not report_code or not report_title or not generated_date:
         return jsonify({"ok": False, "error": "Report code, title, and date are required."}), 400
+    if len(report_code) > 32 or len(report_title) > 180 or len(summary_notes or "") > 65535:
+        return jsonify({"ok": False, "error": "Report code/title/notes exceed the supported field lengths."}), 400
+    try:
+        report_date_value = datetime.strptime(generated_date, "%Y-%m-%d").date()
+    except ValueError:
+        return jsonify({"ok": False, "error": "Generated date must use YYYY-MM-DD."}), 400
 
     conn = None
     cursor = None
@@ -2943,23 +3090,29 @@ def save_report_analytics_api():
         cursor = conn.cursor()
         if rec_id:
             cursor.execute(
+                "SELECT id FROM reports_analytics WHERE id = %s FOR UPDATE",
+                (int(rec_id),),
+            )
+            if not cursor.fetchone():
+                return jsonify({"ok": False, "error": "Report not found."}), 404
+            cursor.execute(
                 """
                 UPDATE reports_analytics
-                SET report_code=%s, report_title=%s, category=%s, downloads_count=%s,
+                SET report_code=%s, report_title=%s, category=%s,
                     generated_date=%s, status=%s, summary_notes=%s
                 WHERE id=%s
                 """,
-                (report_code, report_title, category, downloads_count, generated_date, status, summary_notes, int(rec_id)),
+                (report_code, report_title, category, report_date_value, status, summary_notes, int(rec_id)),
             )
             action = "UPDATE_REPORT"
         else:
             cursor.execute(
                 """
                 INSERT INTO reports_analytics
-                    (report_code, report_title, category, downloads_count, generated_date, status, summary_notes)
-                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    (report_code, report_title, category, generated_date, status, summary_notes)
+                VALUES (%s, %s, %s, %s, %s, %s)
                 """,
-                (report_code, report_title, category, downloads_count, generated_date, status, summary_notes),
+                (report_code, report_title, category, report_date_value, status, summary_notes),
             )
             rec_id = cursor.lastrowid
             action = "CREATE_REPORT"
@@ -2998,29 +3151,104 @@ def save_report_analytics_api():
 @admin_required
 @permission_required("users.manage")
 def track_report_download_api(rec_id):
+    """Generate a real CSV export for a saved report definition."""
     conn = None
     cursor = None
     try:
         conn = get_db_connection()
-        cursor = conn.cursor()
+        cursor = conn.cursor(dictionary=True)
         cursor.execute(
-            "UPDATE reports_analytics SET downloads_count = downloads_count + 1 WHERE id=%s",
+            "SELECT report_code, report_title, category, status FROM reports_analytics WHERE id = %s FOR UPDATE",
             (rec_id,),
         )
-        affected = cursor.rowcount
-        conn.commit()
-        if affected == 0:
+        report = cursor.fetchone()
+        if not report:
             return jsonify({"ok": False, "error": "Report not found."}), 404
-        return jsonify({"ok": True})
-    except Exception as exc:
-        current_app.logger.exception("Administrator route operation failed.")
+        if report["status"] != "Ready":
+            return jsonify({"ok": False, "error": "Only reports marked Ready can be exported."}), 409
+
+        queries = {
+            "Overview": """
+                SELECT metric, value FROM (
+                    SELECT 'Users' AS metric, COUNT(*) AS value FROM users
+                    UNION ALL SELECT 'Employees', COUNT(*) FROM employees
+                    UNION ALL SELECT 'Projects', COUNT(*) FROM projects_contracts
+                    UNION ALL SELECT 'Invoices', COUNT(*) FROM invoices_billing
+                    UNION ALL SELECT 'Finance entries', COUNT(*) FROM finance_transactions
+                    UNION ALL SELECT 'Material requests', COUNT(*) FROM procurement_requests
+                ) AS overview_metrics
+                ORDER BY metric
+            """,
+            "Department": """
+                SELECT department, COUNT(*) AS employee_count,
+                       SUM(CASE WHEN LOWER(status) = 'active' THEN 1 ELSE 0 END) AS active_employees
+                FROM employees
+                GROUP BY department
+                ORDER BY department
+            """,
+            "Project": """
+                SELECT project_code, name, client_name, status, progress,
+                       contract_value, notes, created_at, updated_at
+                FROM projects_contracts
+                ORDER BY project_code
+            """,
+            "Finance": """
+                SELECT entry_date, entry_type, category, title, amount, status, notes
+                FROM finance_transactions
+                ORDER BY entry_date DESC, id DESC
+            """,
+            "HR": """
+                SELECT employee_code, full_name, email, phone, department,
+                       designation, role_name, employment_type, status,
+                       hire_date, reporting_manager
+                FROM employees
+                ORDER BY department, full_name
+            """,
+        }
+        query = queries.get(report["category"])
+        if not query:
+            return jsonify({"ok": False, "error": "This report category is not supported for export."}), 400
+
+        cursor.execute(query)
+        rows = cursor.fetchall() or []
+        columns = [column[0] for column in cursor.description]
+        buffer = io.StringIO(newline="")
+        writer = csv.writer(buffer, lineterminator="\r\n")
+        writer.writerow(columns)
+        for row in rows:
+            safe_values = []
+            for column in columns:
+                value = row.get(column)
+                if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@", "\t", "\r")):
+                    value = "'" + value
+                safe_values.append(value)
+            writer.writerow(safe_values)
+
+        cursor.execute(
+            "UPDATE reports_analytics SET downloads_count = downloads_count + 1 WHERE id = %s",
+            (rec_id,),
+        )
+        _write_audit(
+            cursor,
+            session.get("user_id"),
+            "EXPORT_REPORT",
+            rec_id,
+            f"Exported {report['category']} report '{report['report_code']}' as CSV ({len(rows)} rows).",
+            module_name="Reports & Analytics",
+        )
+        conn.commit()
+
+        safe_code = re.sub(r"[^A-Za-z0-9_-]+", "-", str(report["report_code"])).strip("-") or f"report-{rec_id}"
+        response = Response("\\ufeff" + buffer.getvalue(), mimetype="text/csv; charset=utf-8")
+        response.headers["Content-Disposition"] = f'attachment; filename="{safe_code}.csv"'
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Export-Row-Count"] = str(len(rows))
+        return response
+    except Exception:
+        current_app.logger.exception("Report CSV export failed.")
         if conn:
-            try:
-                conn.rollback()
-            except Exception:
-                current_app.logger.exception("Administrator route operation failed.")
-                pass
-        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
+            conn.rollback()
+        return jsonify({"ok": False, "error": "The report could not be exported. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -3190,46 +3418,10 @@ def audit_logs():
 @admin_required
 @permission_required("users.manage")
 def create_audit_log_api():
-    data = request.get_json(silent=True) or {}
-    module_name = " ".join((data.get("module_name") or "System").strip().split())
-    action = " ".join((data.get("action") or "Create").strip().split())
-    target_record = " ".join((data.get("target_record") or "").strip().split()) or None
-    description = (data.get("description") or "").strip()
-
-    if not module_name or not action or not description:
-        return jsonify({"ok": False, "error": "Module, action, and description are required."}), 400
-
-    conn = None
-    cursor = None
-    try:
-        conn = get_db_connection()
-        cursor = conn.cursor()
-        ip_addr = request.remote_addr or ""
-        actor_id = session.get("user_id")
-        cursor.execute(
-            """
-            INSERT INTO audit_logs (actor_user_id, action, module_name, target_record, details, ip_address)
-            VALUES (%s, %s, %s, %s, %s, %s)
-            """,
-            (actor_id, action, module_name, target_record, description, ip_addr),
-        )
-        rec_id = cursor.lastrowid
-        conn.commit()
-        return jsonify({"ok": True, "id": rec_id})
-    except Exception as exc:
-        current_app.logger.exception("Administrator route operation failed.")
-        if conn:
-            try:
-                conn.rollback()
-            except Exception:
-                current_app.logger.exception("Administrator route operation failed.")
-                pass
-        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
-    finally:
-        if cursor:
-            cursor.close()
-        if conn and conn.is_connected():
-            conn.close()
+    return jsonify({
+        "ok": False,
+        "error": "Audit entries are generated automatically by audited system actions. Manual entries are disabled.",
+    }), 405
 
 
 @admin_bp.route("/api/audit-logs/<int:rec_id>", methods=["DELETE"])
@@ -3237,31 +3429,12 @@ def create_audit_log_api():
 @admin_required
 @permission_required("users.manage")
 def delete_audit_log_api(rec_id):
-    conn = None
-    cursor = None
-    try:
-        conn = get_db_connection()
-        cursor = conn.cursor()
-        cursor.execute("DELETE FROM audit_logs WHERE id=%s", (rec_id,))
-        affected = cursor.rowcount
-        conn.commit()
-        if affected == 0:
-            return jsonify({"ok": False, "error": "Audit log not found."}), 404
-        return jsonify({"ok": True})
-    except Exception as exc:
-        current_app.logger.exception("Administrator route operation failed.")
-        if conn:
-            try:
-                conn.rollback()
-            except Exception:
-                current_app.logger.exception("Administrator route operation failed.")
-                pass
-        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
-    finally:
-        if cursor:
-            cursor.close()
-        if conn and conn.is_connected():
-            conn.close()
+    return jsonify({
+        "ok": False,
+        "error": "Audit history is immutable and cannot be deleted through the application.",
+    }), 405
+
+
 @admin_bp.route("/security-access", methods=["GET"])
 @login_required
 @admin_required
@@ -3279,7 +3452,7 @@ def security_access():
         "active_sessions": "Unavailable",
         "failed_logins": "Unavailable",
         "suspicious_activity": "Unavailable",
-        "blocked_ips": "Unavailable",
+        "monitoring_events": "Unavailable",
     }
 
     try:
@@ -3293,7 +3466,7 @@ def security_access():
                 SUM(CASE WHEN event_type = 'Active Session' AND status <> 'Resolved' THEN 1 ELSE 0 END) AS active_sessions,
                 SUM(CASE WHEN event_type = 'Failed Login' AND status IN ('Open', 'Monitoring') THEN 1 ELSE 0 END) AS failed_logins,
                 SUM(CASE WHEN event_type = 'Suspicious Activity' AND status IN ('Open', 'Monitoring') THEN 1 ELSE 0 END) AS suspicious_activity,
-                COUNT(DISTINCT CASE WHEN event_type = 'Blocked IP' OR status = 'Blocked' THEN ip_address END) AS blocked_ips
+                SUM(CASE WHEN status = 'Monitoring' THEN 1 ELSE 0 END) AS monitoring_events
             FROM security_monitoring_events
             """
         )
@@ -3302,7 +3475,7 @@ def security_access():
             "active_sessions": int(raw_stats.get("active_sessions") or 0),
             "failed_logins": int(raw_stats.get("failed_logins") or 0),
             "suspicious_activity": int(raw_stats.get("suspicious_activity") or 0),
-            "blocked_ips": int(raw_stats.get("blocked_ips") or 0),
+            "monitoring_events": int(raw_stats.get("monitoring_events") or 0),
         }
 
         sql = """
@@ -3346,7 +3519,6 @@ def security_access():
         filters={"q": q, "event_type": event_type, "status": status},
     )
 
-
 @admin_bp.route("/api/security-access", methods=["POST"])
 @login_required
 @admin_required
@@ -3367,8 +3539,8 @@ def save_security_event_api():
         event_type = "Failed Login"
     if severity not in {"Low", "Medium", "High", "Critical"}:
         severity = "Medium"
-    if status not in {"Open", "Monitoring", "Blocked", "Resolved"}:
-        status = "Open"
+    if status not in {"Open", "Monitoring", "Resolved"}:
+        return jsonify({"ok": False, "error": "Select a valid event status."}), 400
     if not event_code or not ip_address or not description:
         return jsonify({"ok": False, "error": "Event code, IP address, and description are required."}), 400
 
@@ -3450,11 +3622,11 @@ def save_security_event_api():
             conn.close()
 
 
-@admin_bp.route("/api/security-access/<int:rec_id>/block", methods=["POST"])
+@admin_bp.route("/api/security-access/<int:rec_id>/flag", methods=["POST"])
 @login_required
 @admin_required
 @permission_required("users.manage")
-def block_security_ip_api(rec_id):
+def flag_security_event_api(rec_id):
     conn = None
     cursor = None
     try:
@@ -3463,7 +3635,7 @@ def block_security_ip_api(rec_id):
         cursor.execute(
             """
             UPDATE security_monitoring_events
-            SET event_type = 'Blocked IP', status = 'Blocked'
+            SET status = 'Monitoring'
             WHERE id = %s
             """,
             (rec_id,),
@@ -3474,15 +3646,15 @@ def block_security_ip_api(rec_id):
             return jsonify({"ok": False, "error": "Security event not found."}), 404
         try:
             log_audit_event(
-                action="BLOCK_IP",
+                action="FLAG_SECURITY_EVENT",
                 module_name="Security & Access Monitoring",
                 target_record=str(rec_id),
-                details=f"Blocked IP for security event id={rec_id}",
+                details=f"Marked security event id={rec_id} for monitoring. No firewall or network access rule was changed.",
             )
         except Exception:
             current_app.logger.exception("Administrator route operation failed.")
             pass
-        return jsonify({"ok": True})
+        return jsonify({"ok": True, "network_enforced": False, "status": "Monitoring"})
     except Exception as exc:
         current_app.logger.exception("Administrator route operation failed.")
         if conn:
@@ -3504,41 +3676,12 @@ def block_security_ip_api(rec_id):
 @admin_required
 @permission_required("users.manage")
 def delete_security_event_api(rec_id):
-    conn = None
-    cursor = None
-    try:
-        conn = get_db_connection()
-        cursor = conn.cursor()
-        cursor.execute("DELETE FROM security_monitoring_events WHERE id=%s", (rec_id,))
-        affected = cursor.rowcount
-        conn.commit()
-        if affected == 0:
-            return jsonify({"ok": False, "error": "Security event not found."}), 404
-        try:
-            log_audit_event(
-                action="DELETE_SECURITY_EVENT",
-                module_name="Security & Access Monitoring",
-                target_record=str(rec_id),
-                details=f"Deleted security event id={rec_id}",
-            )
-        except Exception:
-            current_app.logger.exception("Administrator route operation failed.")
-            pass
-        return jsonify({"ok": True})
-    except Exception as exc:
-        current_app.logger.exception("Administrator route operation failed.")
-        if conn:
-            try:
-                conn.rollback()
-            except Exception:
-                current_app.logger.exception("Administrator route operation failed.")
-                pass
-        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
-    finally:
-        if cursor:
-            cursor.close()
-        if conn and conn.is_connected():
-            conn.close()
+    return jsonify({
+        "ok": False,
+        "error": "Security event history is retained for investigation and cannot be deleted here.",
+    }), 405
+
+
 @admin_bp.route("/backup-restore", methods=["GET"])
 @login_required
 @admin_required
@@ -3631,7 +3774,6 @@ def backup_restore():
         db_connected=db_connected,
         filters={"q": q, "status": status},
     )
-
 
 @admin_bp.route("/api/backup-restore/create", methods=["POST"])
 @login_required

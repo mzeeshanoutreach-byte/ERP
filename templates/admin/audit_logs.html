@@ -192,6 +192,7 @@
   </style>
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <script defer src="{{ url_for('static', filename='js/csrf.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/erp-refinement.css') }}">
 </head>
 <body>
   <div class="erp-shell">
@@ -229,7 +230,7 @@
           </div>
           <div class="banner-actions">
             <span class="pill-db">{{ 'DB Connected' if db_connected else 'DB Unavailable' }}</span>
-            <button type="button" class="btn-primary-erp" onclick="openAuditModal()">+ Record Log</button>
+            <span class="badge-st st-ready">System-generated · Read only</span>
           </div>
         </div>
 
@@ -240,6 +241,10 @@
             {% endfor %}
           {% endif %}
         {% endwith %}
+
+        <div class="data-note" role="note">
+          Audit entries are written automatically by audited system actions. They are retained as an investigation trail and cannot be manually created or deleted from this screen.
+        </div>
 
         <div class="kpi-grid">
           <div class="kpi-card">
@@ -307,7 +312,6 @@
                     <th>Action</th>
                     <th>Description</th>
                     <th>Date &amp; Time</th>
-                    <th>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -332,13 +336,10 @@
                         {% if row.target_record %}<small style="color:#64748b;"> ({{ row.target_record }})</small>{% endif %}
                       </td>
                       <td>{{ row.created_at }}</td>
-                      <td>
-                        <button type="button" class="btn-sm danger" onclick="deleteAuditLog({{ row.id }})">Delete</button>
-                      </td>
                     </tr>
                   {% else %}
                     <tr>
-                      <td colspan="6" style="text-align:center; color:#64748b; padding:24px;">
+                      <td colspan="5" style="text-align:center; color:#64748b; padding:24px;">
                         No audit log entries match your filters.
                       </td>
                     </tr>
@@ -367,47 +368,6 @@
     }
   </style>
 
-  <div class="modal-backdrop-erp" id="auditModal">
-    <div class="modal-card-erp">
-      <h3 style="margin-top:0;">Record Manual Audit Log</h3>
-      <form id="auditForm" onsubmit="submitAuditForm(event)">
-        <div class="form-grid-2">
-          <div class="form-group">
-            <label for="audUser">User</label>
-            <input type="text" id="audUser" value="{{ session.get('username') or 'admin' }}" required />
-          </div>
-          <div class="form-group">
-            <label for="audAction">Action</label>
-            <select id="audAction">
-              <option value="Create">Create</option>
-              <option value="Update">Update</option>
-              <option value="Delete">Delete</option>
-              <option value="Export">Export</option>
-            </select>
-          </div>
-        </div>
-        <div class="form-grid-2">
-          <div class="form-group">
-            <label for="audModule">Module</label>
-            <input type="text" id="audModule" placeholder="User Management" required />
-          </div>
-          <div class="form-group">
-            <label for="audTarget">Target Record</label>
-            <input type="text" id="audTarget" placeholder="USR-105" />
-          </div>
-        </div>
-        <div class="form-group">
-          <label for="audDesc">Description</label>
-          <textarea id="audDesc" rows="3" required></textarea>
-        </div>
-        <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:14px;">
-          <button type="button" class="btn-sm" onclick="closeAuditModal()">Cancel</button>
-          <button type="submit" class="btn-primary-erp">Save</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
   <script>
     (function () {
       const el = document.getElementById("topbarDateTime");
@@ -429,49 +389,6 @@
       }
     });
 
-    function openAuditModal() {
-      document.getElementById("audModule").value = "";
-      document.getElementById("audTarget").value = "";
-      document.getElementById("audDesc").value = "";
-      document.getElementById("auditModal").classList.add("open");
-    }
-
-    function closeAuditModal() {
-      document.getElementById("auditModal").classList.remove("open");
-    }
-
-    async function submitAuditForm(e) {
-      e.preventDefault();
-      const payload = {
-        username: document.getElementById("audUser").value.trim(),
-        action: document.getElementById("audAction").value,
-        module_name: document.getElementById("audModule").value.trim(),
-        target_record: document.getElementById("audTarget").value.trim(),
-        description: document.getElementById("audDesc").value.trim()
-      };
-      const res = await fetch("{{ url_for('admin.create_audit_log_api') }}", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        alert(data.error || "Could not save audit log.");
-        return;
-      }
-      window.location.reload();
-    }
-
-    async function deleteAuditLog(id) {
-      if (!confirm("Delete this audit log entry?")) return;
-      const res = await fetch(`/admin/api/audit-logs/${id}`, { method: "DELETE" });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        alert(data.error || "Could not delete audit log.");
-        return;
-      }
-      window.location.reload();
-    }
   </script>
 </body>
 </html>

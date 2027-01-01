@@ -122,3 +122,20 @@ Next optimization work:
 6. Implement Power BI and real import/export, then finish backup/object storage, monitoring, security scanning, performance and restore acceptance.
 
 For feature status by Project 1 requirement, see [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md). For known security gates, see [SECURITY_REVIEW.md](SECURITY_REVIEW.md).
+
+
+## Second-pass CRUD, UX and integration hardening
+
+The current review branch additionally:
+- synchronizes the admin project register to the operational project register in one transaction and rejects project-code edits after creation;
+- blocks project deletion when contracts, tasks, requests, stock, quality logs, activities, invoices or assignments still reference it;
+- uses Cleared finance transactions for finance KPIs, groups the chart by year-month, and paginates the ledger;
+- replaces fake report fallback percentages with a data-unavailable state and generates actual category-specific CSV downloads with formula-injection protection and a real export counter;
+- makes audit history system-generated and read-only; manual audit injection and delete are disabled;
+- removes fake backup/restore modal flows while keeping historical metadata visible and clearly labelled;
+- relabels security event handling as review/monitoring rather than pretending to enforce firewall/IP blocks;
+- labels system settings as stored preferences where no runtime integration currently consumes them;
+- adds a shared accessible visual refinement layer to all 31 full-page templates;
+- adds a MySQL 8 CI service and database-backed acceptance tests for admin CRUD, project synchronization and dependency-safe deletion, finance/report behavior, project isolation, operational workflow status transitions and concurrent stock issuing.
+
+The MySQL-backed suite is an automated staging-style verification target. Its result must be checked on the latest branch commit. It is not a substitute for a live Vercel Preview, a production-like traffic test, or business-user acceptance.
