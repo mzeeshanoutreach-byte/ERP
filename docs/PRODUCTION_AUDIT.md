@@ -18,13 +18,13 @@ The current review branch closes several foundational defects: cross-project ope
 |---|---|---|
 | Web runtime | Flask 3, root `app.py`, WSGI export, Gunicorn for containers | Large module-oriented route files; no app factory/service layer |
 | User interface | Jinja server-rendered HTML; admin and operations page families | Repeated templates and inline scripts; browser e2e coverage absent |
-| Authentication | Signed Flask session cookie, Werkzeug password hashes, DB account/role revalidation | No server-side session revocation/version, shared IP rate limits or end-to-end mail delivery |
+| Authentication | Signed Flask session cookie, Werkzeug password hashes, DB account/role revalidation and session-version revocation | No shared IP rate limits, centralized session store or end-to-end mail delivery |
 | Authorization | Role checks, DB permission rows, project assignment helpers | DB permission catalogue and route role maps are not one authoritative policy |
 | Database | MySQL 8 schema snapshot, 36 tables | Duplicate project/inventory concepts, sparse foreign keys, no migrations framework |
 | Operational domain | Contracts, variations, schedules, material requests, stock and quality/safety rows | Workflow state machines, audit/ledger and engineering planning depth incomplete |
 | Finance | Transaction, invoice, account tables and screens | No verified contract-to-bill-to-certified-to-paid ledger or profit calculation |
 | Integrations | Vercel config and SMTP helper foundation | No P6, Power BI, object storage, backup provider or verified import/export pipeline |
-| CI | GitHub Actions for Python compile and pytest | No MySQL service, browser tests, SAST/DAST, dependency audit or performance suite |
+| CI | GitHub Actions with MySQL 8 service, compilation, Flask/template and database-backed workflow/concurrency tests | No browser automation, SAST/DAST, dependency audit or representative performance/soak suite |
 
 ## Detailed code and schema findings
 
@@ -36,7 +36,7 @@ The review branch also adds a synchronizer-token CSRF guard for POST/PUT/PATCH/D
 
 Password setup tokens are hashed in the database. The review branch locks the token record, checks account state, conditionally marks an unused/unexpired token consumed and verifies the affected row count before changing the password. This prevents two concurrent requests from successfully redeeming the same setup link.
 
-**Still required:** shared IP/email throttles, uniform login failure messaging, recovery email delivery, session revocation after password/role change, a session-version strategy, CSP rollout and login/reset abuse tests.
+**Still required:** shared IP/email throttles, consistent login/recovery responses, recovery email delivery, comprehensive guard-coverage checks, CSP rollout and login/reset abuse tests.
 
 ### 2. Authorization and project isolation
 
@@ -60,7 +60,7 @@ These controls improve the current routes but do not replace a formal inventory 
 
 ### 4. Database model
 
-The schema defines 35 tables. It has only a small number of explicit foreign-key relationships, primarily around users, roles/permissions and variation orders.
+The schema defines 36 tables. It has only a small number of explicit foreign-key relationships, primarily around users, roles/permissions and variation orders.
 
 The highest-impact modeling gaps:
 - `projects_contracts` and `ops_overview_projects` represent overlapping project concepts without one canonical project identity;
@@ -157,3 +157,10 @@ A database-backed `users.session_version` is now checked on every route protecte
 The `/readyz` probe now checks both MySQL connectivity and the presence of the session-version column and inventory movement table. A database that has not applied migrations 0003 and 0004 is not reported ready. The probe is a compatibility gate, not a general migration tracker.
 
 This does not complete authentication abuse protection: a shared IP/email rate limiter, edge/WAF controls and provider-side recovery email delivery are still required. Apply migrations 0002, 0003 and 0004 in order to an existing database after a verified backup. The current code has not been deployed to a managed staging or production environment.
+
+
+## CI evidence update
+
+The current branch's GitHub Actions workflow provisions an ephemeral MySQL 8 service, imports the clean schema, compiles the application, and runs database-backed CRUD, project-isolation, workflow and concurrency acceptance tests. The latest verified run at the time of this update passed 85 tests. This verifies selected behavior against that CI MySQL service; it does not prove operation against a separately managed production database or a live Vercel deployment.
+
+A new workflow step also exercises the 0003 inventory-ledger and 0004 session-version migrations against a simulated pre-migration schema, checks that an existing stock balance is backfilled as an opening movement, and reruns both migrations to check idempotence.

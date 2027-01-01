@@ -64,7 +64,7 @@
 ## Phase 7 — Production operations
 
 - [ ] Add a consistent permission service for module/action checks across every route.
-- [ ] Add shared login/reset rate limits, session revocation and Content Security Policy.
+- [ ] Add shared login/reset rate limits and a tested Content Security Policy; complete a route-by-route audit of session-version guard coverage.
 - [ ] Add transactional audit/outbox behavior and durable event delivery.
 - [ ] Integrate managed backup/PITR monitoring and test restore drills.
 - [ ] Add database integration, browser e2e, security, load and disaster-recovery suites.
