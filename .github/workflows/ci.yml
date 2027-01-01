@@ -33,6 +33,7 @@ jobs:
       DB_NAME: integrated_erp
       DB_SSL_ENABLED: "false"
       ERP_MYSQL_TESTS: "1"
+      ERP_BROWSER_TESTS: "1"
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -176,6 +177,8 @@ jobs:
               cursor.close()
               connection.close()
           PY
+      - name: Install Chromium for browser acceptance tests
+        run: python -m playwright install --with-deps chromium
       - name: Compile Python sources
         run: python -m compileall -q app.py db.py routes utils scripts tests
       - name: Run unit, template, CRUD, authorization and concurrency tests

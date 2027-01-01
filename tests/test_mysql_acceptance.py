@@ -945,3 +945,102 @@ def test_live_health_and_readiness_probes_against_mysql(mysql_case):
         "schema": "compatible",
     }
     assert readiness.headers["Cache-Control"] == "no-store"
+
+
+
+def test_real_chromium_login_csrf_dashboard_logout_and_mobile_layout(mysql_case):
+    """Exercise the rendered app over HTTP in Chromium with the real MySQL service."""
+    import threading
+
+    from playwright.sync_api import sync_playwright
+    from werkzeug.serving import make_server
+
+    app = mysql_case["app"]
+    previous_testing = app.config.get("TESTING")
+    app.config.update(TESTING=False, WTF_CSRF_ENABLED=True)
+
+    server = make_server("127.0.0.1", 0, app, threaded=True)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base_url = f"http://127.0.0.1:{server.server_port}"
+
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            try:
+                context = browser.new_context(viewport={"width": 1440, "height": 900})
+                page = context.new_page()
+
+                response = page.goto(f"{base_url}/login", wait_until="domcontentloaded")
+                assert response is not None and response.status == 200
+                assert page.title().startswith("Sign In |")
+                assert page.locator("#email").is_visible()
+                assert page.locator("#password").is_visible()
+
+                # Invalid credentials must keep the user on the login page and
+                # return the same generic message used for unknown accounts.
+                page.get_by_label("Email Address").fill(mysql_case["users"]["admin"]["email"])
+                page.get_by_label("Password").fill("Incorrect-browser-test-password")
+                page.get_by_role("button", name="Sign In").click()
+                generic_error = "Unable to sign in with those credentials or the account is temporarily unavailable."
+                page.get_by_text(generic_error).wait_for(state="visible")
+                assert page.url.endswith("/login")
+
+                # A correct credential must create a real signed browser session.
+                page.get_by_label("Password").fill("Acceptance-test-password-2027!")
+                page.get_by_role("button", name="Sign In").click()
+                page.wait_for_url("**/dashboard")
+                dashboard_response = page.goto(f"{base_url}/dashboard", wait_until="domcontentloaded")
+                assert dashboard_response is not None and dashboard_response.status == 200
+                assert page.title() == "System Administrator Dashboard | Integrated ERP"
+                assert page.get_by_text("System Administrator Dashboard").first.is_visible()
+                assert dashboard_response.headers.get("cache-control") == "no-store"
+                assert dashboard_response.headers.get("x-frame-options") == "DENY"
+                assert dashboard_response.headers.get("x-content-type-options") == "nosniff"
+
+                # A direct HTTP request without the synchronizer token must not
+                # clear the authenticated browser session.
+                rejected_logout = context.request.post(f"{base_url}/logout")
+                assert rejected_logout.status == 400
+                still_authenticated = page.goto(f"{base_url}/dashboard", wait_until="domcontentloaded")
+                assert still_authenticated is not None and still_authenticated.status == 200
+
+                # The same operation with the real page token succeeds.
+                csrf_token = page.locator('meta[name="csrf-token"]').get_attribute("content")
+                assert csrf_token
+                logout = page.evaluate(
+                    """async (token) => {
+                        const response = await fetch("/logout", {
+                            method: "POST",
+                            headers: { "X-CSRFToken": token }
+                        });
+                        return { status: response.status, url: response.url };
+                    }""",
+                    csrf_token,
+                )
+                assert logout["status"] == 200
+                assert logout["url"].endswith("/login")
+
+                expired_session = page.goto(f"{base_url}/dashboard", wait_until="domcontentloaded")
+                assert expired_session is not None and expired_session.status == 200
+                assert page.url.endswith("/login")
+
+                # Recheck the login screen at a narrow mobile viewport.
+                page.set_viewport_size({"width": 390, "height": 844})
+                mobile_response = page.goto(f"{base_url}/login", wait_until="domcontentloaded")
+                assert mobile_response is not None and mobile_response.status == 200
+                assert page.locator("#email").is_visible()
+                assert page.locator("#password").is_visible()
+                has_horizontal_overflow = page.evaluate(
+                    "document.documentElement.scrollWidth > window.innerWidth"
+                )
+                assert not has_horizontal_overflow
+                context.close()
+            finally:
+                browser.close()
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+        server.server_close()
+        if previous_testing is not None:
+            app.config["TESTING"] = previous_testing
