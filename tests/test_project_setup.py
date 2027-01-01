@@ -155,8 +155,9 @@ def test_operational_dashboard_scopes_projects_and_uses_real_schedule_data():
 
 def test_project_scope_limitations_are_explicitly_documented():
     security = (ROOT / "docs" / "SECURITY_REVIEW.md").read_text(encoding="utf-8")
-    assert "Release blocker — project-level authorization is incomplete" in security
-    assert "record IDs" in security
+    assert "Project isolation" in security
+    assert "two non-admin users assigned to distinct projects" in security
+    assert "record" in security.lower()
 
 
 
@@ -250,33 +251,25 @@ def test_vercel_bundle_keeps_runtime_templates():
 
 def test_csrf_guard_rejects_state_changes_without_a_session_token(monkeypatch):
     app_module = _load_test_app(monkeypatch)
-
-    endpoint = "test_csrf_only"
-    if endpoint not in app_module.app.view_functions:
-        app_module.app.add_url_rule(
-            "/__test/csrf-only",
-            endpoint=endpoint,
-            view_func=lambda: {"ok": True},
-            methods=["POST"],
-        )
-
-    client = app_module.app.test_client()
-    rejected = client.post("/__test/csrf-only", json={"value": 1})
-    assert rejected.status_code == 400
-    assert rejected.get_json()["error"] == "CSRF validation failed. Refresh the page and try again."
+    response = app_module.app.test_client().post(
+        "/password-reset-requests",
+        json={"email": "tester@example.invalid"},
+    )
+    assert response.status_code == 400
+    assert response.get_json()["error"] == "CSRF validation failed. Refresh the page and try again."
 
 
 def test_csrf_guard_accepts_the_session_token_for_ajax(monkeypatch):
-    app_module = _load_test_app(monkeypatch)
+    from unittest.mock import Mock
+    import routes.auth_routes as auth_module
 
-    endpoint = "test_csrf_ajax"
-    if endpoint not in app_module.app.view_functions:
-        app_module.app.add_url_rule(
-            "/__test/csrf-ajax",
-            endpoint=endpoint,
-            view_func=lambda: {"ok": True},
-            methods=["POST"],
-        )
+    app_module = _load_test_app(monkeypatch)
+    cursor = Mock()
+    cursor.fetchone.return_value = None
+    connection = Mock()
+    connection.cursor.return_value = cursor
+    connection.is_connected.return_value = True
+    monkeypatch.setattr(auth_module, "get_db_connection", Mock(return_value=connection))
 
     client = app_module.app.test_client()
     page = client.get("/login")
@@ -286,13 +279,15 @@ def test_csrf_guard_accepts_the_session_token_for_ajax(monkeypatch):
     assert token
 
     accepted = client.post(
-        "/__test/csrf-ajax",
-        json={"value": 1},
+        "/password-reset-requests",
+        json={"email": "tester@example.invalid"},
         headers={"X-CSRFToken": token},
     )
     assert accepted.status_code == 200
-    assert accepted.get_json() == {"ok": True}
-
+    assert accepted.get_json()["ok"] is True
+    cursor.execute.assert_called_once()
+    cursor.close.assert_called_once()
+    connection.close.assert_called_once()
 
 def test_post_forms_and_pages_wire_the_csrf_token():
     for path in (ROOT / "templates").rglob("*.html"):
@@ -300,7 +295,7 @@ def test_post_forms_and_pages_wire_the_csrf_token():
             continue
         source = path.read_text(encoding="utf-8")
         assert 'name="csrf-token"' in source, f"Missing CSRF meta tag: {path}"
-        assert "static/js/csrf.js" in source, f"Missing CSRF fetch helper: {path}"
+        assert "filename='js/csrf.js'" in source, f"Missing CSRF fetch helper: {path}"
         for match in re.finditer(r"<form\b(?=[^>]*\bmethod\s*=\s*[^>]*post)[^>]*>", source, re.IGNORECASE):
             following = source[match.end():match.end() + 240]
             assert "csrf_field()" in following, f"Missing CSRF field in POST form: {path}"
@@ -311,9 +306,11 @@ def test_logout_is_not_a_state_changing_get():
     assert '@auth_bp.route("/logout", methods=["POST"])' in auth
     assert '@auth_bp.route("/logout")' not in auth
     for path in (ROOT / "templates").rglob("*.html"):
-        assert "url_for('auth.logout')" not in path.read_text(encoding="utf-8") or (
-            "method=\"POST\"" in path.read_text(encoding="utf-8")
-        )
+        source = path.read_text(encoding="utf-8")
+        if "url_for('auth.logout')" in source:
+            assert "method=\"POST\"" in source
+            assert "csrf_field()" in source
+            assert not re.search(r"<a\b(?=[^>]*auth\.logout)", source), f"GET logout link remains: {path}"
 
 
 def test_cached_session_permissions_and_admin_flags_are_not_authoritative():

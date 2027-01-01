@@ -111,6 +111,8 @@
 
     /* === [CSS: NEW MODULES APPEND HERE — DO NOT EDIT ABOVE] === */
   </style>
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <script defer src="{{ url_for('static', filename='js/csrf.js') }}"></script>
 </head>
 <body>
   {% set full_name = session.get('full_name') or 'System Administrator' %}
@@ -318,7 +320,7 @@
           <p class="muted" style="margin-bottom: 14px;">
             Enter essential account details only; users can complete their phone number, address, and emergency contact from My Profile.
           </p>
-          <form method="POST" action="{{ url_for('auth.admin_users') }}">
+          <form method="POST" action="{{ url_for('auth.admin_users') }}">{{ csrf_field() }}
             <div class="grid">
               <input type="text" name="full_name" placeholder="Full Name" required />
               <input type="email" name="email" placeholder="Email Address" required />
@@ -401,7 +403,7 @@
                   <td>{{ u.full_name }}</td>
                   <td>{{ u.email }}</td>
                   <td>
-                    <form class="inline-form" method="POST" action="{{ url_for('auth.update_user_role', user_id=u.id) }}">
+                    <form class="inline-form" method="POST" action="{{ url_for('auth.update_user_role', user_id=u.id) }}">{{ csrf_field() }}
                       <select name="role">
                         {% for r in roles %}
                           <option value="{{ r }}" {% if current_role == r %}selected{% endif %}>{{ r }}</option>
@@ -471,7 +473,7 @@
                           {% if is_self %}(You){% else %}(Protected){% endif %}
                         </small>
                       {% else %}
-                        <form class="inline-form" method="POST" action="{{ url_for('auth.toggle_user_status', user_id=u.id) }}">
+                        <form class="inline-form" method="POST" action="{{ url_for('auth.toggle_user_status', user_id=u.id) }}">{{ csrf_field() }}
                           <button type="submit" class="secondary">{{ 'Deactivate' if u.is_active else 'Activate' }}</button>
                         </form>
                       {% endif %}
@@ -527,7 +529,7 @@
         <h3>Edit User</h3>
         <button type="button" class="outline" onclick="closeEditUser()">Close</button>
       </div>
-      <form method="POST" id="editUserForm" action="">
+      <form method="POST" id="editUserForm" action="">{{ csrf_field() }}
         <div class="field">
           <label for="eName">Full Name</label>
           <input type="text" id="eName" name="full_name" required />

@@ -5,7 +5,7 @@ import hmac
 from datetime import timedelta
 
 from dotenv import load_dotenv
-from flask import Flask, jsonify, redirect, render_template, request, url_for
+from flask import Flask, jsonify, redirect, render_template, request, session, url_for
 from jinja2 import TemplateNotFound
 from werkzeug.exceptions import HTTPException
 from markupsafe import Markup, escape

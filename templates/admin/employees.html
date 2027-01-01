@@ -163,7 +163,7 @@
               <small>{{ session.get('role') }}</small>
             </div>
             <a href="{{ url_for('auth.profile') }}" class="dropdown-item">My Profile</a>
-            <a href="{{ url_for('auth.logout') }}" class="dropdown-item danger">Log Out</a>
+            <form method="POST" action="{{ url_for('auth.logout') }}" style="margin:0;">{{ csrf_field() }}<button type="submit" class="dropdown-item danger" style="width:100%;border:0;background:transparent;text-align:left;cursor:pointer;">Log Out</button></form>
           </div>
         </div>
       </div>

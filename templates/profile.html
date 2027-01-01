@@ -30,7 +30,7 @@
     <div><strong>{{ company.company_name if company and company.company_name else 'Integrated ERP' }}</strong> — My Profile</div>
     <div>
       <a href="{{ url_for('auth.dashboard') }}">Dashboard</a>
-      <a href="{{ url_for('auth.logout') }}">Log Out</a>
+      <form method="POST" action="{{ url_for('auth.logout') }}" style="margin:0;">{{ csrf_field() }}<button type="submit" style="width:100%;border:0;background:transparent;text-align:left;cursor:pointer;">Log Out</button></form>
     </div>
   </div>
 
