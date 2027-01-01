@@ -411,10 +411,14 @@
                     </span>
                   </td>
                   <td>
-                    <div style="display:flex;gap:6px;">
-                      <button type="button" class="btn btn-sm btn-approve" onclick="setVoStatus({{ v.id }}, 'Approved')">Approve</button>
-                      <button type="button" class="btn btn-sm btn-reject" onclick="setVoStatus({{ v.id }}, 'Rejected')">Reject</button>
-                    </div>
+                    {% if vst == 'pending' %}
+                      <div style="display:flex;gap:6px;">
+                        <button type="button" class="btn btn-sm btn-approve" onclick="setVoStatus({{ v.id }}, 'Approved')">Approve</button>
+                        <button type="button" class="btn btn-sm btn-reject" onclick="setVoStatus({{ v.id }}, 'Rejected')">Reject</button>
+                      </div>
+                    {% else %}
+                      <span style="color:var(--text-muted);">Decision recorded</span>
+                    {% endif %}
                   </td>
                 </tr>
               {% endfor %}

@@ -198,7 +198,7 @@
                     </span>
                   </td>
                   <td>
-                    <button type="button" class="btn btn-sm btn-light" onclick="openProgressModal({{ t.id }}, {{ t.actual_pct|float }}, '{{ t.status }}')">Update</button>
+                    <button type="button" class="btn btn-sm btn-light" onclick="openProgressModal({{ t.id }}, {{ t.actual_pct|float }})>Update</button>
                   </td>
                 </tr>
               {% endfor %}
@@ -219,21 +219,13 @@
         <div class="field"><label for="tWbs">WBS Code</label><input id="tWbs" value="1.3" /></div>
         <div class="field"><label for="tProject">Project Code</label><input id="tProject" placeholder="PRJ-CIV-01" list="projectCodesList" /></div>
         <div class="field"><label for="tOwner">Owner Role</label><input id="tOwner" value="Planning Engineer" /></div>
-        <div class="field"><label for="tStart">Start Date</label><input id="tStart" type="date" value="2026-12-01" /></div>
-        <div class="field"><label for="tDue">Due Date</label><input id="tDue" type="date" value="2027-02-28" /></div>
+        <div class="field"><label for="tStart">Start Date</label><input id="tStart" type="date" required /></div>
+        <div class="field"><label for="tDue">Due Date</label><input id="tDue" type="date" required /></div>
         <div class="field"><label for="tPlanned">Planned %</label><input id="tPlanned" type="number" step="0.5" value="0" /></div>
         <div class="field"><label for="tActual">Actual %</label><input id="tActual" type="number" step="0.5" value="0" /></div>
       </div>
       <div class="field"><label for="tTitle">Task Title</label><input id="tTitle" placeholder="Slab Formwork & Shuttering" /></div>
-      <div class="field">
-        <label for="tStatus">Status</label>
-        <select id="tStatus">
-          <option value="Not Started">Not Started</option>
-          <option value="In Progress">In Progress</option>
-          <option value="Delayed">Delayed</option>
-          <option value="Completed">Completed</option>
-        </select>
-      </div>
+      <p style="font-size:11px;color:var(--text-muted);">Status is calculated automatically from actual progress and the task due date.</p>
       <div class="modal-actions">
         <button type="button" class="btn btn-light" onclick="closeModal('taskModal')">Cancel</button>
         <button type="button" class="btn btn-teal" onclick="submitTask()">Save Task</button>
@@ -246,15 +238,7 @@
       <h3 style="font-size:15px;color:var(--navy);">Update Progress</h3>
       <input type="hidden" id="pTaskId" />
       <div class="field"><label for="pActual">Actual %</label><input id="pActual" type="number" step="0.5" min="0" max="100" /></div>
-      <div class="field">
-        <label for="pStatus">Status</label>
-        <select id="pStatus">
-          <option value="Not Started">Not Started</option>
-          <option value="In Progress">In Progress</option>
-          <option value="Delayed">Delayed</option>
-          <option value="Completed">Completed</option>
-        </select>
-      </div>
+      <p style="font-size:11px;color:var(--text-muted);">The system recalculates the task status after you save progress.</p>
       <div class="modal-actions">
         <button type="button" class="btn btn-light" onclick="closeModal('progressModal')">Cancel</button>
         <button type="button" class="btn btn-teal" onclick="submitProgress()">Save Progress</button>
@@ -269,10 +253,9 @@
   <script>
     function openModal(id) { document.getElementById(id).classList.add("open"); }
     function closeModal(id) { document.getElementById(id).classList.remove("open"); }
-    function openProgressModal(id, actual, status) {
+    function openProgressModal(id, actual) {
       document.getElementById("pTaskId").value = id;
       document.getElementById("pActual").value = actual;
-      document.getElementById("pStatus").value = status;
       openModal("progressModal");
     }
     async function submitTask() {
@@ -285,8 +268,7 @@
         due_date: document.getElementById("tDue").value,
         planned_pct: document.getElementById("tPlanned").value,
         actual_pct: document.getElementById("tActual").value,
-        task_title: document.getElementById("tTitle").value,
-        status: document.getElementById("tStatus").value
+        task_title: document.getElementById("tTitle").value
       };
       const res = await fetch("{{ url_for('ops_overview.ops_schedule_task_create_api') }}", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
@@ -297,8 +279,7 @@
     async function submitProgress() {
       const taskId = document.getElementById("pTaskId").value;
       const payload = {
-        actual_pct: document.getElementById("pActual").value,
-        status: document.getElementById("pStatus").value
+        actual_pct: document.getElementById("pActual").value
       };
       const res = await fetch(`/operations/api/schedule-tasks/${taskId}/progress`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)

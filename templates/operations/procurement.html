@@ -142,6 +142,7 @@
     <section class="panel">
       <div class="panel-head">
         <h2 class="panel-title">Material Requests &amp; PO Tracker</h2>
+        <span style="font-size:11px;color:var(--text-muted);">Approve a request before issuing its purchase order. Issued and rejected requests are closed.</span>
         <span style="font-size:12px;color:var(--text-muted);">{{ requests_list|length }} records</span>
       </div>
       <div class="table-wrap">
@@ -178,9 +179,15 @@
                   </td>
                   <td>
                     <div style="display:flex;gap:5px;flex-wrap:wrap;">
-                      <button type="button" class="btn btn-sm btn-approve" onclick="setMrStatus({{ r.id }}, 'Approved')">Approve</button>
-                      <button type="button" class="btn btn-sm btn-po" onclick="openPoModal({{ r.id }}, '{{ r.po_ref or '' }}')">PO</button>
-                      <button type="button" class="btn btn-sm btn-reject" onclick="setMrStatus({{ r.id }}, 'Rejected')">Reject</button>
+                      {% if st == 'pending' %}
+                        <button type="button" class="btn btn-sm btn-approve" onclick="setMrStatus({{ r.id }}, 'Approved')">Approve</button>
+                        <button type="button" class="btn btn-sm btn-reject" onclick="setMrStatus({{ r.id }}, 'Rejected')">Reject</button>
+                      {% elif st == 'approved' %}
+                        <button type="button" class="btn btn-sm btn-po" onclick="openPoModal({{ r.id }}, {{ r.po_ref|tojson }})">Issue PO</button>
+                        <button type="button" class="btn btn-sm btn-reject" onclick="setMrStatus({{ r.id }}, 'Rejected')">Reject</button>
+                      {% else %}
+                        <span style="color:var(--text-muted);">No further action</span>
+                      {% endif %}
                     </div>
                   </td>
                 </tr>
