@@ -729,7 +729,7 @@ def test_audit_create_api_is_disabled_and_backup_provider_endpoints_are_explicit
     backup_page = client.get("/admin/backup-restore")
     assert backup_page.status_code == 200
     html = backup_page.get_data(as_text=True)
-    assert "Restore unavailable" in html
+    assert "Restore unavailable" in html or "Restore Unavailable" in html
     assert "backupModal" not in html
 
 

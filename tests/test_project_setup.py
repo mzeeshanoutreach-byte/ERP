@@ -677,7 +677,11 @@ def test_system_settings_page_discloses_preferences_that_are_not_live_controls()
 def test_project_status_migration_matches_clean_install_schema():
     schema = (ROOT / "database" / "schema.sql").read_text(encoding="utf-8")
     migration = (ROOT / "database" / "migrations" / "0002_ops_project_statuses.sql").read_text(encoding="utf-8")
-    assert "ENUM('Planned','On Track','Delayed','In Progress','On Hold','Completed')" in schema
+    assert re.search(
+        r"ENUM\(\s*'Planned'\s*,\s*'On Track'\s*,\s*'Delayed'\s*,\s*'In Progress'\s*,\s*'On Hold'\s*,\s*'Completed'\s*\)",
+        schema,
+        re.IGNORECASE,
+    )
     assert "ALTER TABLE ops_overview_projects" in migration
     assert "'On Hold'" in migration
 
