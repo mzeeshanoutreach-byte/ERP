@@ -71,11 +71,14 @@ jobs:
 
           cursor = connection.cursor()
           schema = Path("database/schema.sql").read_text(encoding="utf-8")
+          # Strip complete SQL comment lines before splitting on semicolons.
+          # The schema header contains semicolons inside comments.
+          schema = "\n".join(
+              line for line in schema.splitlines()
+              if not line.lstrip().startswith("--")
+          )
           for statement in schema.split(";"):
-              statement = "\n".join(
-                  line for line in statement.splitlines()
-                  if not line.strip().startswith("--")
-              ).strip()
+              statement = statement.strip()
               if statement:
                   cursor.execute(statement)
           connection.commit()
