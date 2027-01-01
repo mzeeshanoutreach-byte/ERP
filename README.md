@@ -37,7 +37,7 @@ A Flask + MySQL foundation for Project 1: an ERP for a contractor executing civi
    docker compose up --build -d
    ```
 
-   The MySQL container imports `database/schema.sql` automatically when its data volume is first created. It does not re-import the schema into an existing volume.
+   The MySQL container imports `database/schema.sql` automatically when its data volume is first created. It does not re-import the schema into an existing volume. For an existing database, take and verify a backup, then apply numbered migrations in order as documented in [Database setup](docs/DATABASE.md); this branch requires migrations 0002, 0003 and 0004 before it can report ready.
 
 4. Seed RBAC and create the first System Administrator interactively:
 
@@ -85,7 +85,7 @@ python -m compileall -q app.py db.py routes utils scripts tests
 pytest -q
 ```
 
-GitHub Actions runs these checks on pushes and pull requests. Full application tests require the dependencies and a disposable MySQL 8 database; do not use production data for development or test fixtures.
+GitHub Actions runs compilation and the full automated suite against an ephemeral MySQL 8 service, including selected database-backed CRUD/workflow/concurrency tests and a simulated upgrade-path migration check. The latest verified complete-code run passed 87 tests in 6.11 seconds. Do not use production data for development or test fixtures. CI does not replace managed Preview, browser, security or representative load testing.
 
 ## Deployment
 

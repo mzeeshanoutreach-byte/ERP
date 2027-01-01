@@ -101,15 +101,17 @@ Next optimization work:
 
 | Gate | Required evidence | State |
 |---|---|---|
-| Source compile and static tests | GitHub Actions green on the final PR head | Verify after latest commit |
-| CSRF | All POST forms and AJAX mutations pass token tests; browser negative tests reject missing token | Code/test foundation added; full browser validation pending |
-| Project isolation | MySQL two-user/two-project suite passes all read/write/ID-tampering cases | Code foundation added; MySQL suite pending |
-| Role matrix | Per-role/per-module/action test matrix passes | Partial |
-| Database install | Clean MySQL 8 import + RBAC + first-admin bootstrap succeeds | Pending hosted MySQL |
-| Transactions | Concurrent stock issue, VO approval and invoice/payment tests pass | Partial |
+| Source compile and automated suite | GitHub Actions on the current complete-code head | Passed: 87 tests in 6.11 seconds on MySQL 8; push and PR checks green |
+| Migration upgrade | Existing-schema simulation, opening stock preservation and repeat application of migrations 0003/0004 | Passed in the current CI workflow |
+| CSRF | Token tests for protected mutation paths; browser negative tests reject missing tokens on all surfaces | Shared middleware/helpers and automated checks present; browser-wide negative test still pending |
+| Project isolation | Two-user/two-project MySQL reads and selected cross-project mutation/ID-tampering cases | Selected MySQL acceptance cases pass; full route/action matrix still required |
+| Role matrix | Per-role/per-module/action test matrix passes | Partial; central permission-key enforcement remains |
+| Database install | Clean MySQL 8 schema import and live `/healthz` + `/readyz` probes | Passed on ephemeral CI MySQL 8; bootstrap/managed-host verification remains |
+| Transactions | Concurrent stock issues, row locks, movement/audit transaction and selected workflow transitions | Selected MySQL acceptance cases pass; invoice/payment concurrency coverage remains
 | Vercel Preview | Runtime, health/readiness, static files, session cookies and DB TLS verified | Not deployed |
 | Backup/restore | Provider PITR enabled and restore drill completed | Not integrated here |
 | ERP workflows | P6/WBS/procurement/billing/profitability/Power BI/export acceptance tests pass | Incomplete |
+| Branch protection | Required green CI checks and review before merge to `main` | Not enabled; `main` is currently unprotected |
 | Operations | Monitoring, alerts, incident and rotation runbooks | Pending |
 
 ## Recommended delivery sequence
@@ -161,6 +163,9 @@ This does not complete authentication abuse protection: a shared IP/email rate l
 
 ## CI evidence update
 
-The current branch's GitHub Actions workflow provisions an ephemeral MySQL 8 service, imports the clean schema, compiles the application, and runs database-backed CRUD, project-isolation, workflow and concurrency acceptance tests. The latest verified run at the time of this update passed 85 tests. This verifies selected behavior against that CI MySQL service; it does not prove operation against a separately managed production database or a live Vercel deployment.
+The current branch's GitHub Actions workflow provisions an ephemeral MySQL 8 service, imports the clean schema, compiles the application, and runs database-backed CRUD, project-isolation, workflow and concurrency acceptance tests. The latest verified full-code run on commit `7c3094fb464fce3be0cd1aef387ce316b9d52749` passed 87 tests in 6.11 seconds. This verifies selected behavior against that CI MySQL service; it does not prove operation against a separately managed production database or a live Vercel deployment.
 
-A new workflow step also exercises the 0003 inventory-ledger and 0004 session-version migrations against a simulated pre-migration schema, checks that an existing stock balance is backfilled as an opening movement, and reruns both migrations to check idempotence.
+The same workflow also exercises migrations 0003 and 0004 against a simulated pre-migration schema, checks that an existing stock balance is backfilled as exactly one opening movement, and reruns both migrations to check idempotence. The health/readiness acceptance test calls the Flask endpoints against this MySQL service, not a mocked connection.
+
+
+The repository's `main` branch is currently unprotected. Before merging this draft PR, enable branch protection or a ruleset requiring the successful CI checks and an independent review. The GitHub Actions green result is useful evidence, but it is not enforced as a merge gate at present.
