@@ -100,7 +100,9 @@ def readyz():
         cursor.fetchone()
         # Refuse traffic when required schema migrations have not been applied.
         cursor.execute("SELECT session_version FROM users LIMIT 0")
+        cursor.fetchall()
         cursor.execute("SELECT id FROM ops_inventory_movements LIMIT 0")
+        cursor.fetchall()
         response = jsonify({"status": "ready", "database": "available", "schema": "compatible"})
         response.headers["Cache-Control"] = "no-store"
         return response, 200

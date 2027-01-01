@@ -926,3 +926,22 @@ def test_administrator_role_change_revokes_existing_user_session(mysql_case):
     stale_request = old_user_client.get("/operations/scheduling")
     assert stale_request.status_code == 302
     assert "/login" in stale_request.headers["Location"]
+
+
+
+def test_live_health_and_readiness_probes_against_mysql(mysql_case):
+    client, _ = _client(mysql_case, "admin")
+
+    health = client.get("/healthz")
+    assert health.status_code == 200
+    assert health.get_json() == {"status": "ok"}
+    assert health.headers["Cache-Control"] == "no-store"
+
+    readiness = client.get("/readyz")
+    assert readiness.status_code == 200, readiness.get_data(as_text=True)
+    assert readiness.get_json() == {
+        "status": "ready",
+        "database": "available",
+        "schema": "compatible",
+    }
+    assert readiness.headers["Cache-Control"] == "no-store"
