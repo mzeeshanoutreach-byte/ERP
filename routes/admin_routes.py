@@ -2341,6 +2341,7 @@ def invoices_billing():
         "total_invoices": "Unavailable",
         "paid_invoices": "Unavailable",
         "pending_invoices": "Unavailable",
+        "overdue_invoices": "Unavailable",
         "total_billed": "Unavailable",
     }
 
@@ -2354,7 +2355,8 @@ def invoices_billing():
             SELECT
                 COUNT(*) AS total_invoices,
                 SUM(CASE WHEN status = 'Paid' THEN 1 ELSE 0 END) AS paid_invoices,
-                SUM(CASE WHEN status = 'Pending' THEN 1 ELSE 0 END) AS pending_invoices,
+                SUM(CASE WHEN status = 'Pending' AND (due_date IS NULL OR due_date >= CURRENT_DATE()) THEN 1 ELSE 0 END) AS pending_invoices,
+                SUM(CASE WHEN status = 'Overdue' OR (status = 'Pending' AND due_date < CURRENT_DATE()) THEN 1 ELSE 0 END) AS overdue_invoices,
                 COALESCE(SUM(amount), 0) AS total_billed
             FROM invoices_billing
             """
@@ -2364,11 +2366,17 @@ def invoices_billing():
             "total_invoices": int(raw_stats.get("total_invoices") or 0),
             "paid_invoices": int(raw_stats.get("paid_invoices") or 0),
             "pending_invoices": int(raw_stats.get("pending_invoices") or 0),
+            "overdue_invoices": int(raw_stats.get("overdue_invoices") or 0),
             "total_billed": float(raw_stats.get("total_billed") or 0.0),
         }
 
         sql = """
-            SELECT id, invoice_no, client_name, project_code, issue_date, due_date, amount, status, notes
+            SELECT id, invoice_no, client_name, project_code, issue_date, due_date, amount,
+                   CASE
+                       WHEN status = 'Pending' AND due_date < CURRENT_DATE() THEN 'Overdue'
+                       ELSE status
+                   END AS status,
+                   notes
             FROM invoices_billing
             WHERE 1=1
         """
@@ -2377,7 +2385,11 @@ def invoices_billing():
             like = f"%{q}%"
             sql += " AND (invoice_no LIKE %s OR client_name LIKE %s OR project_code LIKE %s)"
             params.extend([like, like, like])
-        if status in {"Paid", "Pending", "Overdue", "Draft"}:
+        if status == "Overdue":
+            sql += " AND (status = 'Overdue' OR (status = 'Pending' AND due_date < CURRENT_DATE()))"
+        elif status == "Pending":
+            sql += " AND status = 'Pending' AND (due_date IS NULL OR due_date >= CURRENT_DATE())"
+        elif status in {"Paid", "Draft"}:
             sql += " AND status = %s"
             params.append(status)
         sql += " ORDER BY issue_date DESC, id DESC"
@@ -2417,11 +2429,14 @@ def save_invoice_billing_api():
     project_code = " ".join((data.get("project_code") or "").strip().upper().split()) or None
     issue_date_raw = (data.get("issue_date") or "").strip()
     due_date_raw = (data.get("due_date") or "").strip()
-    status = (data.get("status") or "Pending").strip()
+    requested_status = (data.get("status") or "Draft").strip()
     notes = (data.get("notes") or "").strip() or None
 
-    if status not in {"Paid", "Pending", "Overdue", "Draft"}:
-        return jsonify({"ok": False, "error": "Select a valid invoice status."}), 400
+    if requested_status != "Draft":
+        return jsonify({
+            "ok": False,
+            "error": "Invoices are saved as Draft. Issuing and payment status changes use the approval workflow.",
+        }), 400
     try:
         issue_date = datetime.strptime(issue_date_raw, "%Y-%m-%d").date()
         due_date = datetime.strptime(due_date_raw, "%Y-%m-%d").date() if due_date_raw else None
@@ -2460,37 +2475,49 @@ def save_invoice_billing_api():
                 return jsonify({"ok": False, "error": "Select an existing project."}), 400
 
         if rec_id:
-            cursor.execute("SELECT id FROM invoices_billing WHERE id=%s FOR UPDATE", (int(rec_id),))
-            if not cursor.fetchone():
+            cursor.execute(
+                "SELECT id, status FROM invoices_billing WHERE id = %s FOR UPDATE",
+                (int(rec_id),),
+            )
+            existing = cursor.fetchone()
+            if not existing:
                 return jsonify({"ok": False, "error": "Invoice not found."}), 404
+            if (existing.get("status") or "").strip() != "Draft":
+                return jsonify({
+                    "ok": False,
+                    "error": "Only Draft invoices can be edited. Issued invoices are retained for the billing audit trail.",
+                }), 409
             cursor.execute(
                 """
                 UPDATE invoices_billing
-                SET invoice_no=%s, client_name=%s, project_code=%s, issue_date=%s,
-                    due_date=%s, amount=%s, status=%s, notes=%s
-                WHERE id=%s
+                SET invoice_no = %s, client_name = %s, project_code = %s, issue_date = %s,
+                    due_date = %s, amount = %s, notes = %s
+                WHERE id = %s AND status = 'Draft'
                 """,
-                (invoice_no, client_name, project_code, issue_date, due_date, amount, status, notes, int(rec_id)),
+                (invoice_no, client_name, project_code, issue_date, due_date, amount, notes, int(rec_id)),
             )
+            if cursor.rowcount != 1:
+                conn.rollback()
+                return jsonify({"ok": False, "error": "The draft invoice changed before it could be saved. Refresh and try again."}), 409
             action = "UPDATE_INVOICE"
         else:
             cursor.execute(
                 """
                 INSERT INTO invoices_billing
                     (invoice_no, client_name, project_code, issue_date, due_date, amount, status, notes)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s, %s, 'Draft', %s)
                 """,
-                (invoice_no, client_name, project_code, issue_date, due_date, amount, status, notes),
+                (invoice_no, client_name, project_code, issue_date, due_date, amount, notes),
             )
             rec_id = cursor.lastrowid
             action = "CREATE_INVOICE"
         _write_audit(
             cursor, session.get("user_id"), action, rec_id,
-            f"Saved invoice {invoice_no} for {client_name} ({status}, {amount})",
+            f"Saved Draft invoice {invoice_no} for {client_name} ({amount})",
             module_name="Invoices & Billing",
         )
         conn.commit()
-        return jsonify({"ok": True, "id": rec_id})
+        return jsonify({"ok": True, "id": rec_id, "status": "Draft"})
     except Exception as exc:
         current_app.logger.exception("Invoice create or update failed.")
         if conn:
@@ -2498,6 +2525,84 @@ def save_invoice_billing_api():
         if getattr(exc, "errno", None) == 1062:
             return jsonify({"ok": False, "error": "Invoice number already exists."}), 409
         return jsonify({"ok": False, "error": "The invoice could not be saved. Please try again."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
+
+@admin_bp.route("/api/invoices-billing/<int:rec_id>/transition", methods=["POST"])
+@login_required
+@admin_action_required
+def transition_invoice_api(rec_id):
+    data = request.get_json(silent=True) or {}
+    target_status = (data.get("status") or "").strip()
+    if target_status not in {"Pending", "Paid"}:
+        return jsonify({"ok": False, "error": "Select a supported invoice action."}), 400
+
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute(
+            """
+            SELECT id, invoice_no, client_name, status, due_date,
+                   CASE
+                       WHEN status = 'Pending' AND due_date < CURRENT_DATE() THEN 'Overdue'
+                       ELSE status
+                   END AS effective_status
+            FROM invoices_billing
+            WHERE id = %s
+            FOR UPDATE
+            """,
+            (rec_id,),
+        )
+        invoice = cursor.fetchone()
+        if not invoice:
+            return jsonify({"ok": False, "error": "Invoice not found."}), 404
+
+        current_status = (invoice.get("effective_status") or "").strip()
+        allowed = {
+            "Draft": {"Pending"},
+            "Pending": {"Paid"},
+            "Overdue": {"Paid"},
+        }
+        if target_status not in allowed.get(current_status, set()):
+            return jsonify({
+                "ok": False,
+                "error": "This invoice status transition is not allowed.",
+                "current_status": current_status,
+                "requested_status": target_status,
+            }), 409
+
+        stored_status = (invoice.get("status") or "").strip()
+        cursor.execute(
+            "UPDATE invoices_billing SET status = %s WHERE id = %s AND status = %s",
+            (target_status, rec_id, stored_status),
+        )
+        if cursor.rowcount != 1:
+            conn.rollback()
+            return jsonify({"ok": False, "error": "The invoice changed before the action was recorded. Refresh and try again."}), 409
+
+        action = "ISSUE_INVOICE" if target_status == "Pending" else "MARK_INVOICE_PAID"
+        _write_audit(
+            cursor,
+            session.get("user_id"),
+            action,
+            rec_id,
+            f"Invoice {invoice.get('invoice_no')} for {invoice.get('client_name')} changed from {current_status} to {target_status}.",
+            module_name="Invoices & Billing",
+        )
+        conn.commit()
+        return jsonify({"ok": True, "id": rec_id, "status": target_status})
+    except Exception:
+        current_app.logger.exception("Invoice status transition failed.")
+        if conn:
+            conn.rollback()
+        return jsonify({"ok": False, "error": "The invoice status could not be updated. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
