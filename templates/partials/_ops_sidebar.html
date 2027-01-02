@@ -4,20 +4,15 @@
 {% set full_name = session.get('full_name') or 'Signed-in user' %}
 {% set user_role = (session.get('role') or 'Operations') %}
 {% set role_key = user_role|lower|replace('_', ' ')|replace('-', ' ')|trim %}
-{% set is_global_ops = role_key in ['md', 'managing director', 'super admin', 'admin', 'administrator', 'system administrator'] %}
-{% set is_pm = role_key in ['pm', 'project manager'] %}
-{% set is_site = role_key in ['site engineer', 'civil', 'electrical', 'mechanical', 'operations', 'operations manager', 'ops'] %}
-{% set is_planning = role_key in ['planning', 'planning engineer', 'planner'] %}
-{% set is_store = role_key in ['store', 'store officer', 'storekeeper', 'inventory officer'] %}
-{% set is_procurement = role_key in ['procurement', 'procurement officer'] %}
-{% set is_quality = role_key in ['qa', 'hse', 'qa/hse', 'qa hse', 'quality', 'safety', 'quality engineer', 'safety officer'] %}
-{% set can_overview = is_global_ops or is_pm or is_site or is_planning or is_store or is_procurement or is_quality %}
-{% set can_work_dashboard = is_global_ops or is_pm or is_site or is_planning %}
-{% set can_contracts = is_global_ops or is_pm or role_key in ['contracts', 'commercial', 'quantity surveyor'] %}
-{% set can_schedule = is_global_ops or is_pm or is_planning or role_key in ['site engineer', 'operations manager'] %}
-{% set can_procurement_page = is_global_ops or is_pm or is_procurement or is_store %}
-{% set can_inventory_page = is_global_ops or is_pm or is_store or is_procurement or is_site %}
-{% set can_quality_page = is_global_ops or is_pm or is_quality or is_site %}
+{% set granted = g.admin_permissions if g.admin_permissions is defined else [] %}
+{% set is_global_ops = '*' in granted %}
+{% set can_overview = is_global_ops or 'operations.view' in granted %}
+{% set can_work_dashboard = can_overview %}
+{% set can_contracts = is_global_ops or 'contracts.view' in granted %}
+{% set can_schedule = is_global_ops or 'schedules.view' in granted %}
+{% set can_procurement_page = is_global_ops or 'procurement.view' in granted %}
+{% set can_inventory_page = is_global_ops or 'inventory.view' in granted %}
+{% set can_quality_page = is_global_ops or 'quality.view' in granted %}
 
 <aside class="sidebar" id="sidebar" aria-label="Main navigation">
   <div>
