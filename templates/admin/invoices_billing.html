@@ -190,6 +190,9 @@
       .kpi-grid { grid-template-columns: 1fr; }
     }
   </style>
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <script defer src="{{ url_for('static', filename='js/csrf.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/erp-refinement.css') }}">
 </head>
 <body>
   <div class="erp-shell">
@@ -203,7 +206,7 @@
           <input type="text" class="topbar-search" id="quickSearch" value="{{ filters.q }}" placeholder="Search anything..." />
         </div>
         <div class="topbar-right">
-          <span class="pill-online">System Online</span>
+          <span class="status-dot">Billing register</span>
           <span id="topbarDateTime" style="color:#475569; font-weight:500; white-space:nowrap;"></span>
           <button type="button" class="bell-btn" title="Notifications" aria-label="Notifications">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -227,7 +230,9 @@
           </div>
           <div class="banner-actions">
             <span class="pill-db">{{ 'DB Connected' if db_connected else 'DB Unavailable' }}</span>
-            <button type="button" class="btn-primary-erp" onclick="openInvoiceModal()">+ Generate Invoice</button>
+            {% if '*' in g.admin_permissions or 'accounts.create' in g.admin_permissions %}
+<button type="button" class="btn-primary-erp" onclick="openInvoiceModal()">+ Generate Invoice</button>
+{% endif %}
           </div>
         </div>
 
@@ -256,10 +261,24 @@
           </div>
           <div class="kpi-card">
             <div>
+              <div class="kpi-label">Drafts</div>
+              <div class="kpi-value">{{ stats.draft_invoices }}</div>
+            </div>
+            <span class="kpi-chip">DRAFT</span>
+          </div>
+          <div class="kpi-card">
+            <div>
               <div class="kpi-label">Pending</div>
               <div class="kpi-value">{{ stats.pending_invoices }}</div>
             </div>
             <span class="kpi-chip">PND</span>
+          </div>
+          <div class="kpi-card warn">
+            <div>
+              <div class="kpi-label">Overdue</div>
+              <div class="kpi-value">{{ stats.overdue_invoices }}</div>
+            </div>
+            <span class="kpi-chip">LATE</span>
           </div>
           <div class="kpi-card">
             <div>
@@ -279,7 +298,9 @@
         <div class="panel-card">
           <div class="panel-head">
             <h2>Invoices &amp; Billing Directory</h2>
-            <button type="button" class="btn-primary-erp" onclick="openInvoiceModal()">+ Generate Invoice</button>
+            {% if '*' in g.admin_permissions or 'accounts.create' in g.admin_permissions %}
+<button type="button" class="btn-primary-erp" onclick="openInvoiceModal()">+ Generate Invoice</button>
+{% endif %}
           </div>
           <div class="panel-body">
             <form method="GET" action="{{ url_for('admin.invoices_billing') }}" class="toolbar">
@@ -329,18 +350,27 @@
                       <td>{{ row.issue_date }}</td>
                       <td>
                         <div class="action-btns">
-                          <button type="button" class="btn-sm"
-                            data-id="{{ row.id }}"
-                            data-invoice="{{ row.invoice_no|e }}"
-                            data-client="{{ row.client_name|e }}"
-                            data-project="{{ (row.project_code or '')|e }}"
-                            data-issue="{{ row.issue_date }}"
-                            data-due="{{ row.due_date or '' }}"
-                            data-amount="{{ row.amount or 0 }}"
-                            data-status="{{ row.status }}"
-                            data-notes="{{ (row.notes or '')|e }}"
-                            onclick="openInvoiceModal(this)">Edit</button>
-                          <button type="button" class="btn-sm danger" onclick="deleteInvoice({{ row.id }})">Delete</button>
+                          {% if row.status == 'Draft' and ('*' in g.admin_permissions or 'accounts.edit' in g.admin_permissions) %}
+                            <button type="button" class="btn-sm"
+                              data-id="{{ row.id }}"
+                              data-invoice="{{ row.invoice_no|e }}"
+                              data-client="{{ row.client_name|e }}"
+                              data-project="{{ (row.project_code or '')|e }}"
+                              data-issue="{{ row.issue_date }}"
+                              data-due="{{ row.due_date or '' }}"
+                              data-amount="{{ row.amount or 0 }}"
+                              data-status="{{ row.status }}"
+                              data-notes="{{ (row.notes or '')|e }}"
+                              onclick="openInvoiceModal(this)">Edit</button>
+                          {% endif %}
+                          {% if row.status == 'Draft' and ('*' in g.admin_permissions or 'accounts.approve' in g.admin_permissions) %}
+                            <button type="button" class="btn-sm" onclick="transitionInvoice({{ row.id }}, 'Pending')">Issue</button>
+                          {% elif row.status in ['Pending', 'Overdue'] and ('*' in g.admin_permissions or 'accounts.approve' in g.admin_permissions) %}
+                            <button type="button" class="btn-sm" onclick="transitionInvoice({{ row.id }}, 'Paid')">Mark paid</button>
+                          {% endif %}
+                          {% if row.status == 'Draft' and ('*' in g.admin_permissions or 'accounts.delete' in g.admin_permissions) %}
+                            <button type="button" class="btn-sm danger" onclick="deleteInvoice({{ row.id }})">Delete</button>
+                          {% endif %}
                         </div>
                       </td>
                     </tr>
@@ -386,14 +416,8 @@
             <input type="text" id="invNo" placeholder="INV-004" required />
           </div>
           <div class="form-group">
-            <label for="invStatus">Status</label>
-            <select id="invStatus">
-              <option value="Pending">Pending</option>
-              <option value="Paid">Paid</option>
-              <option value="Overdue">Overdue</option>
-              <option value="Draft">Draft</option>
-            </select>
-          </div>
+          <p class="form-help" role="note">Invoices are saved as Draft. Issuing an invoice and recording payment are separate, permission-controlled actions with an audit trail.</p>
+        </div>
         </div>
         <div class="form-group">
           <label for="invClient">Client</label>
@@ -461,7 +485,7 @@
       document.getElementById("invIssueDate").value = btn ? btn.dataset.issue : today;
       document.getElementById("invDueDate").value = btn ? btn.dataset.due : "";
       document.getElementById("invAmount").value = btn ? btn.dataset.amount : "";
-      document.getElementById("invStatus").value = btn ? btn.dataset.status : "Pending";
+
       document.getElementById("invNotes").value = btn ? btn.dataset.notes : "";
       document.getElementById("invoiceModalTitle").textContent = btn ? "Edit Invoice" : "Generate Invoice";
       document.getElementById("invoiceModal").classList.add("open");
@@ -481,7 +505,7 @@
         issue_date: document.getElementById("invIssueDate").value,
         due_date: document.getElementById("invDueDate").value || null,
         amount: Number(document.getElementById("invAmount").value || 0),
-        status: document.getElementById("invStatus").value,
+
         notes: document.getElementById("invNotes").value.trim()
       };
       const res = await fetch("{{ url_for('admin.save_invoice_billing_api') }}", {
@@ -497,8 +521,24 @@
       window.location.reload();
     }
 
+    async function transitionInvoice(id, status) {
+      const label = status === "Pending" ? "issue" : status === "Paid" ? "mark as paid" : null;
+      if (!label || !confirm(`Are you sure you want to ${label} this invoice?`)) return;
+      const res = await fetch(`/admin/api/invoices-billing/${id}/transition`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        alert(data.error || "The invoice action could not be completed.");
+        return;
+      }
+      window.location.reload();
+    }
+
     async function deleteInvoice(id) {
-      if (!confirm("Delete this invoice?")) return;
+      if (!confirm("Delete this Draft invoice?")) return;
       const res = await fetch(`/admin/api/invoices-billing/${id}`, { method: "DELETE" });
       const data = await res.json();
       if (!res.ok || !data.ok) {

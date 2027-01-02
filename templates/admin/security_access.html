@@ -226,6 +226,9 @@
       .kpi-grid { grid-template-columns: 1fr; }
     }
   </style>
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <script defer src="{{ url_for('static', filename='js/csrf.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/erp-refinement.css') }}">
 </head>
 <body>
   <div class="erp-shell">
@@ -239,7 +242,7 @@
           <input type="text" class="topbar-search" id="quickSearch" value="{{ filters.q }}" placeholder="Search anything..." />
         </div>
         <div class="topbar-right">
-          <span class="pill-online">System Online</span>
+          <span class="status-dot">Security controls</span>
           <span id="topbarDateTime" style="color:#475569; font-weight:500; white-space:nowrap;"></span>
           <button type="button" class="bell-btn" title="Notifications" aria-label="Notifications">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -259,7 +262,7 @@
         <div class="page-banner">
           <div>
             <h1>Security &amp; Access Monitoring</h1>
-            <p>Monitor system security, sessions, failed logins, and blocked IPs.</p>
+            <p>Review reported failed logins, suspicious activity and IP-related events. This page records follow-up; it does not enforce firewall rules.</p>
           </div>
           <div class="banner-actions">
             <span class="pill-db">{{ 'DB Connected' if db_connected else 'DB Unavailable' }}</span>
@@ -329,8 +332,8 @@
                 </svg>
               </div>
               <div>
-                <div class="kpi-label">Blocked IPs</div>
-                <div class="kpi-value">{{ stats.blocked_ips }}</div>
+                <div class="kpi-label">Events Under Review</div>
+                <div class="kpi-value">{{ stats.monitoring_events }}</div>
               </div>
             </div>
             <span class="kpi-chip">BLK</span>
@@ -340,8 +343,8 @@
         <div class="sec-grid">
           <div class="panel-card">
             <div class="panel-head">
-              <h2>Perimeter Shield</h2>
-              <span class="panel-meta">RBAC</span>
+              <h2>Event response</h2>
+              <span class="panel-meta">Review workflow</span>
             </div>
             <div class="panel-body">
               <div class="shield-box">
@@ -351,9 +354,9 @@
                     <rect x="9" y="10" width="6" height="5" rx="1"/>
                   </svg>
                 </div>
-                <strong style="font-size:15px;">Access Guard Active</strong>
+                <strong style="font-size:15px;">Monitoring records only</strong>
                 <span style="color:#64748b; font-size:12px;">
-                  Real-time monitoring for login anomalies, session locks, and IP blocks.
+                  Events recorded here do not change network access. Connect a managed security provider to enforce blocks.
                 </span>
               </div>
             </div>
@@ -423,7 +426,7 @@
                     <div class="event-right">
                       <span class="event-time">{{ row.event_time }}</span>
                       {% if row.status == 'Blocked' %}
-                        <span class="badge-st st-blocked">Blocked</span>
+                        <span class="badge-st st-blocked" title="Historical status only; no firewall rule was confirmed">Reported blocked</span>
                       {% elif row.status == 'Resolved' %}
                         <span class="badge-st st-resolved">Resolved</span>
                       {% elif row.status == 'Monitoring' %}
@@ -432,7 +435,7 @@
                         <span class="badge-st st-open">Open</span>
                       {% endif %}
                       {% if row.status != 'Blocked' %}
-                        <button type="button" class="btn-sm warn" onclick="blockSecurityIp({{ row.id }})">Block IP</button>
+                        <button type="button" class="btn-sm warn" onclick="flagSecurityEvent({{ row.id }})">Mark for Monitoring</button>
                       {% endif %}
                       <button type="button" class="btn-sm"
                         data-id="{{ row.id }}"
@@ -445,7 +448,6 @@
                         data-status="{{ row.status }}"
                         data-time="{{ row.event_time }}"
                         onclick="openEventModal(this)">Edit</button>
-                      <button type="button" class="btn-sm danger" onclick="deleteSecurityEvent({{ row.id }})">Delete</button>
                     </div>
                   </div>
                 {% else %}
@@ -492,7 +494,7 @@
               <option value="Failed Login">Failed Login</option>
               <option value="Active Session">Active Session</option>
               <option value="Suspicious Activity">Suspicious Activity</option>
-              <option value="Blocked IP">Blocked IP</option>
+              <option value="Blocked IP">Reported IP block</option>
             </select>
           </div>
         </div>
@@ -608,23 +610,12 @@
       window.location.reload();
     }
 
-    async function blockSecurityIp(id) {
-      if (!confirm("Block this IP and mark event as Blocked?")) return;
-      const res = await fetch(`/admin/api/security-access/${id}/block`, { method: "POST" });
+    async function flagSecurityEvent(id) {
+      if (!confirm("Mark this event for monitoring? This records a workflow status only; it does not change network access.")) return;
+      const res = await fetch(`/admin/api/security-access/${id}/flag`, { method: "POST" });
       const data = await res.json();
       if (!res.ok || !data.ok) {
-        alert(data.error || "Could not block IP.");
-        return;
-      }
-      window.location.reload();
-    }
-
-    async function deleteSecurityEvent(id) {
-      if (!confirm("Delete this security event?")) return;
-      const res = await fetch(`/admin/api/security-access/${id}`, { method: "DELETE" });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        alert(data.error || "Could not delete security event.");
+        alert(data.error || "Could not update the event.");
         return;
       }
       window.location.reload();

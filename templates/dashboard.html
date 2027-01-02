@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>System Administrator Dashboard | Integrated ERP</title>
+  <title>Dashboard | Integrated ERP</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -447,6 +447,9 @@
 
     /* === [CSS: NEW MODULES APPEND HERE — DO NOT EDIT ABOVE] === */
   </style>
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <script defer src="{{ url_for('static', filename='js/csrf.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/erp-refinement.css') }}">
 </head>
 <body>
   <!-- === [HTML: JINJA CONTEXT] === -->
@@ -473,7 +476,7 @@
   {% set proc = d_dept.get('procurement') or {} %}
   {% set store = d_dept.get('store') or {} %}
   {% set proj = d_dept.get('projects') or {} %}
-  {% set full_name = session.get('full_name') or 'System Administrator' %}
+  {% set full_name = session.get('full_name') or session.get('email') or 'Team member' %}
 
   {% set backup_str = (health.backup_status or '')|lower %}
   {% set backup_is_warning = ('not configured' in backup_str) or ('unverified' in backup_str) or ('fail' in backup_str) or ('unavailable' in backup_str) %}
@@ -531,7 +534,7 @@
               <small>{{ session.get('role') }}</small>
             </div>
             <a href="{{ url_for('auth.profile') }}" class="dropdown-item">My Profile</a>
-            <a href="{{ url_for('auth.logout') }}" class="dropdown-item danger">Log Out</a>
+            <form method="POST" action="{{ url_for('auth.logout') }}" style="margin:0;">{{ csrf_field() }}<button type="submit" class="dropdown-item danger" style="width:100%;border:0;background:transparent;text-align:left;">Log Out</button></form>
           </div>
         </div>
       </div>
@@ -546,19 +549,19 @@
 
       <section class="hero">
         <div>
-          <h1>Welcome back, System Administrator</h1>
-          <p>Here is your complete ERP system overview for Integrated ERP.</p>
+          <h1>Welcome back, {{ full_name }}</h1>
+          <p>Review projects, people, commercial activity and financial performance across the organisation.</p>
         </div>
         <div class="hero-tag">{{ 'DB Connected' if health.db_connected else 'DB Offline' }}</div>
       </section>
 
       <!-- === [MODULE: CORE SUMMARY KPIs] === -->
       <section class="grid-kpi">
-        <a href="{{ url_for('auth.admin_users') }}" class="kpi">
+        <a href="{{ url_for('admin.user_management') }}" class="kpi">
           <div><small>Total Users</small><strong>{{ d_sum.get('total_users') if d_sum.get('total_users') is not none else (stats.total_users if stats.total_users is not none else empty_label) }}</strong></div>
           <div class="kpi-badge">U</div>
         </a>
-        <a href="{{ url_for('auth.admin_users') }}" class="kpi">
+        <a href="{{ url_for('admin.user_management') }}" class="kpi">
           <div><small>Active Users</small><strong>{{ d_sum.get('active_users') if d_sum.get('active_users') is not none else (stats.active_users if stats.active_users is not none else empty_label) }}</strong></div>
           <div class="kpi-badge">A</div>
         </a>
@@ -598,12 +601,13 @@
         <div class="kpi"><div><small>Average Completion %</small><strong>{{ d_fin_kpi.get('avg_completion_pct') if d_fin_kpi.get('avg_completion_pct') is not none else empty_label }}</strong></div><div class="kpi-badge">CP</div></div>
       </section>
 
+      {% if is_admin_user %}
       <!-- === [MODULE: QUICK ACTIONS] === -->
       <section class="panel">
         <div class="panel-head"><span>Quick Actions</span><span>Shortcuts</span></div>
         <div class="panel-body">
           <div class="quick-row">
-            <a href="{{ url_for('auth.admin_users') }}" class="q-tile">+ Add User</a>
+            <a href="{{ url_for('admin.user_management') }}" class="q-tile">+ Add User</a>
             <a href="{{ url_for('admin.employees_management') }}" class="q-tile">+ Add Employee</a>
             <a href="{{ roles_url }}" class="q-tile">Manage Roles</a>
             <a href="{{ url_for('admin.departments_management') }}" class="q-tile">+ Add Department</a>
@@ -612,6 +616,7 @@
           </div>
         </div>
       </section>
+      {% endif %}
 
       <!-- === [MODULE: DEPARTMENT OVERVIEW CARDS] === -->
       <section class="grid-4" id="deptRow">

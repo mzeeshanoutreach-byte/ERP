@@ -53,3 +53,23 @@ There is no normalized `projects` table in the supplied schema. Project-like rec
 ## Imported archive provenance
 
 The uploaded nested source ZIP contained a separate `.git` repository whose remote pointed at `neondiary331-beep/erp-system`, not this target repository. That copied Git metadata was intentionally discarded. Only the source files needed for this project are being placed into `mzeeshanoutreach-byte/ERP`.
+
+
+## Deployment target: Vercel
+
+The repository exports the Flask application as `app` from root-level `app.py`. Vercel's Python runtime can run this WSGI app directly; `wsgi.py` remains the Gunicorn entry point for Docker/container hosting. Vercel configuration is held in root-level `vercel.json`. Browser assets are copied to `public/static/` so Vercel can serve them under `/static/` while Flask templates continue using `url_for('static', ...)`.
+
+A Vercel deployment requires an external persistent MySQL 8-compatible database, shared `FLASK_SECRET_KEY`, HTTPS cookies and verified database TLS. Use separate database credentials and records for Preview and Production. Function-local files are not durable storage. The application currently uses direct per-operation MySQL connections, so production scale should use a provider-supported connection proxy/pool and sensible DB connection limits. See [VERCEL_DEPLOYMENT.md](VERCEL_DEPLOYMENT.md).
+
+The current backup create/restore endpoints are deliberately disabled (HTTP 501); the former UI actions only wrote backup metadata and did not create or restore a database snapshot. Use managed database backups until a real external backup integration is delivered.
+
+
+## Latest end-to-end audit notes
+
+The current review branch adds server-enforced project filtering to every operational page and project ownership checks before update/status mutations. It also adds module-specific role gates, synchronizer-token CSRF protection, single-use locked password-setup redemption, finite numeric/date validation and inventory row locking. These are source changes on the review branch; they are not part of `main` until the open pull request is merged.
+
+The authorization model still needs a single permission service. The role maps in `utils/ops_access_guard.py` and the DB permission rows seeded by `utils/rbac_setup.py` are separate mechanisms. Many administrator actions continue to use the shared `users.manage` permission rather than the corresponding module/action key.
+
+The schema still contains overlapping project and inventory models and has only sparse foreign-key coverage. No migration framework or canonical project table currently exists. Do not add WBS, finance or procurement features by extending the duplicate models; first design and migrate the canonical project/contract identity.
+
+For system-wide gaps, test evidence, risk priorities and the next delivery phases, see [PRODUCTION_AUDIT.md](PRODUCTION_AUDIT.md), [SECURITY_REVIEW.md](SECURITY_REVIEW.md), [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md) and [ROADMAP.md](ROADMAP.md).

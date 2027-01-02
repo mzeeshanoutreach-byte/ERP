@@ -1,5 +1,5 @@
-CREATE DATABASE IF NOT EXISTS integrated_erp CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-USE integrated_erp;
+-- Import this file into the target database selected by the mysql client/managed provider.
+-- Create/select the target database before import; this file does not create or switch databases.
 
 -- Integrated ERP schema-only database snapshot.
 -- MySQL 8.0+ / InnoDB / utf8mb4.
@@ -318,6 +318,36 @@ CREATE TABLE `ops_inventory_items` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
+-- Table structure for table `ops_inventory_movements`
+
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET NAMES utf8mb4 */;
+CREATE TABLE `ops_inventory_movements` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+  `item_id` int unsigned NOT NULL,
+  `project_code` varchar(40) NOT NULL,
+  `movement_type` enum('Opening','Receipt','Issue','Adjustment','Return') NOT NULL,
+  `quantity` decimal(12,2) NOT NULL,
+  `quantity_before` decimal(12,2) NOT NULL,
+  `quantity_after` decimal(12,2) NOT NULL,
+  `reference_no` varchar(80) DEFAULT NULL,
+  `reason` varchar(255) NOT NULL,
+  `actor_user_id` int DEFAULT NULL,
+  `created_by` varchar(120) NOT NULL,
+  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_ops_inv_movements_item_created` (`item_id`,`created_at`,`id`),
+  KEY `idx_ops_inv_movements_project_created` (`project_code`,`created_at`),
+  CONSTRAINT `fk_ops_inv_movement_item`
+    FOREIGN KEY (`item_id`) REFERENCES `ops_inventory_items` (`id`) ON DELETE RESTRICT,
+  CONSTRAINT `fk_ops_inv_movement_actor`
+    FOREIGN KEY (`actor_user_id`) REFERENCES `users` (`id`) ON DELETE SET NULL,
+  CONSTRAINT `chk_ops_inv_movement_qty` CHECK (`quantity` > 0),
+  CONSTRAINT `chk_ops_inv_movement_before` CHECK (`quantity_before` >= 0),
+  CONSTRAINT `chk_ops_inv_movement_after` CHECK (`quantity_after` >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
 -- Table structure for table `ops_material_requests`
 --
 
@@ -333,7 +363,7 @@ CREATE TABLE `ops_material_requests` (
   `estimated_cost` decimal(15,2) NOT NULL DEFAULT '0.00',
   `po_ref` varchar(60) DEFAULT NULL,
   `priority` enum('Normal','Urgent','Critical') NOT NULL DEFAULT 'Normal',
-  `status` enum('Pending','Approved','PO Issued','Rejected') NOT NULL DEFAULT 'Pending',
+  `status` enum('Pending','Approved','RFQ Issued','PO Issued','Partially Received','Received','Rejected') NOT NULL DEFAULT 'Pending',
   `requested_by` varchar(80) DEFAULT NULL,
   `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -397,7 +427,7 @@ CREATE TABLE `ops_overview_projects` (
   `contract_value` decimal(14,2) NOT NULL DEFAULT '0.00',
   `planned_pct` decimal(5,2) NOT NULL DEFAULT '0.00',
   `actual_pct` decimal(5,2) NOT NULL DEFAULT '0.00',
-  `status_label` enum('On Track','Delayed','In Progress','Completed') COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'In Progress',
+  `status_label` enum('Planned','On Track','Delayed','In Progress','On Hold','Completed') COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'In Progress',
   `record_date` date NOT NULL,
   `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   `pm_username` varchar(80) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
@@ -794,7 +824,7 @@ CREATE TABLE `users` (
   `full_name` varchar(100) NOT NULL,
   `email` varchar(120) NOT NULL,
   `password_hash` varchar(255) NOT NULL,
-  `role` enum('Admin','System Administrator','Managing Director','Project Manager','Planning Engineer','Site Engineer','Procurement Officer','Store Officer','Finance Officer','Accounts Officer','HR/Admin','Accountant','Executive','Client/Consultant') NOT NULL DEFAULT 'Site Engineer',
+  `role` varchar(100) NOT NULL DEFAULT 'Site Engineer',
   `is_active` tinyint(1) NOT NULL DEFAULT '1',
   `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
   `must_change_password` tinyint(1) NOT NULL DEFAULT '1',
@@ -810,6 +840,7 @@ CREATE TABLE `users` (
   `locked_until` datetime DEFAULT NULL,
   `last_login_at` datetime DEFAULT NULL,
   `must_set_password` tinyint(1) NOT NULL DEFAULT '0',
+  `session_version` int unsigned NOT NULL DEFAULT '0',
   PRIMARY KEY (`id`),
   UNIQUE KEY `email` (`email`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
@@ -824,3 +855,248 @@ CREATE TABLE `users` (
 /*!40101 SET CHARACTER_SET_RESULTS=@OLD_CHARACTER_SET_RESULTS */;
 /*!40101 SET COLLATION_CONNECTION=@OLD_COLLATION_CONNECTION */;
 /*!40111 SET SQL_NOTES=@OLD_SQL_NOTES */;
+
+-- Procurement lifecycle tables; see migration 0008 for upgrade path.
+
+CREATE TABLE ops_procurement_rfqs (
+    id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    rfq_no VARCHAR(40) NOT NULL,
+    material_request_id INT UNSIGNED NOT NULL,
+    project_code VARCHAR(40) NOT NULL,
+    status ENUM('Issued', 'Awarded', 'Cancelled') NOT NULL DEFAULT 'Issued',
+    quote_due_date DATE DEFAULT NULL,
+    issued_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    awarded_at DATETIME DEFAULT NULL,
+    created_by VARCHAR(120) DEFAULT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_ops_rfq_no (rfq_no),
+    UNIQUE KEY uq_ops_rfq_material_request (material_request_id),
+    KEY idx_ops_rfq_project_status (project_code, status),
+    CONSTRAINT fk_ops_rfq_material_request
+        FOREIGN KEY (material_request_id) REFERENCES ops_material_requests(id) ON DELETE RESTRICT,
+    CONSTRAINT chk_ops_rfq_no_nonempty CHECK (CHAR_LENGTH(TRIM(rfq_no)) > 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE ops_supplier_quotations (
+    id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    rfq_id INT UNSIGNED NOT NULL,
+    supplier_id INT DEFAULT NULL,
+    supplier_name VARCHAR(150) NOT NULL,
+    quote_no VARCHAR(60) NOT NULL,
+    quoted_qty DECIMAL(12,2) NOT NULL,
+    unit_price DECIMAL(15,2) NOT NULL,
+    tax_percent DECIMAL(5,2) NOT NULL DEFAULT 0.00,
+    delivery_days SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+    valid_until DATE NOT NULL,
+    payment_terms VARCHAR(120) DEFAULT NULL,
+    notes TEXT,
+    status ENUM('Submitted', 'Selected', 'Not Selected') NOT NULL DEFAULT 'Submitted',
+    submitted_by VARCHAR(120) DEFAULT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_ops_supplier_quote_no (quote_no),
+    KEY idx_ops_supplier_quote_rfq_status (rfq_id, status),
+    KEY idx_ops_supplier_quote_supplier (supplier_id),
+    CONSTRAINT fk_ops_supplier_quote_rfq
+        FOREIGN KEY (rfq_id) REFERENCES ops_procurement_rfqs(id) ON DELETE RESTRICT,
+    CONSTRAINT fk_ops_supplier_quote_supplier
+        FOREIGN KEY (supplier_id) REFERENCES contractors_suppliers(id) ON DELETE RESTRICT,
+    CONSTRAINT chk_ops_supplier_quote_qty CHECK (quoted_qty > 0),
+    CONSTRAINT chk_ops_supplier_quote_price CHECK (unit_price >= 0),
+    CONSTRAINT chk_ops_supplier_quote_tax CHECK (tax_percent >= 0 AND tax_percent <= 100)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE ops_purchase_orders (
+    id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    po_no VARCHAR(40) NOT NULL,
+    rfq_id INT UNSIGNED NOT NULL,
+    material_request_id INT UNSIGNED NOT NULL,
+    project_code VARCHAR(40) NOT NULL,
+    supplier_id INT DEFAULT NULL,
+    supplier_name VARCHAR(150) NOT NULL,
+    status ENUM('Approved', 'Partially Received', 'Received', 'Cancelled') NOT NULL DEFAULT 'Approved',
+    subtotal DECIMAL(15,2) NOT NULL,
+    tax_amount DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+    total_amount DECIMAL(15,2) NOT NULL,
+    ordered_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    approved_by VARCHAR(120) DEFAULT NULL,
+    created_by VARCHAR(120) DEFAULT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_ops_po_no (po_no),
+    UNIQUE KEY uq_ops_po_rfq (rfq_id),
+    UNIQUE KEY uq_ops_po_material_request (material_request_id),
+    KEY idx_ops_po_project_status (project_code, status),
+    CONSTRAINT fk_ops_po_rfq
+        FOREIGN KEY (rfq_id) REFERENCES ops_procurement_rfqs(id) ON DELETE RESTRICT,
+    CONSTRAINT fk_ops_po_material_request
+        FOREIGN KEY (material_request_id) REFERENCES ops_material_requests(id) ON DELETE RESTRICT,
+    CONSTRAINT fk_ops_po_supplier
+        FOREIGN KEY (supplier_id) REFERENCES contractors_suppliers(id) ON DELETE RESTRICT,
+    CONSTRAINT chk_ops_po_amounts CHECK (subtotal >= 0 AND tax_amount >= 0 AND total_amount >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE ops_purchase_order_items (
+    id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    po_id INT UNSIGNED NOT NULL,
+    material_request_id INT UNSIGNED NOT NULL,
+    item_name VARCHAR(200) NOT NULL,
+    unit VARCHAR(24) NOT NULL DEFAULT 'Nos',
+    ordered_qty DECIMAL(12,2) NOT NULL,
+    received_qty DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    unit_price DECIMAL(15,2) NOT NULL,
+    tax_percent DECIMAL(5,2) NOT NULL DEFAULT 0.00,
+    line_subtotal DECIMAL(15,2) NOT NULL,
+    line_tax DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+    line_total DECIMAL(15,2) NOT NULL,
+    inventory_item_id INT UNSIGNED DEFAULT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_ops_po_item_material_request (material_request_id),
+    KEY idx_ops_po_item_po (po_id),
+    CONSTRAINT fk_ops_po_item_po
+        FOREIGN KEY (po_id) REFERENCES ops_purchase_orders(id) ON DELETE RESTRICT,
+    CONSTRAINT fk_ops_po_item_material_request
+        FOREIGN KEY (material_request_id) REFERENCES ops_material_requests(id) ON DELETE RESTRICT,
+    CONSTRAINT fk_ops_po_item_inventory
+        FOREIGN KEY (inventory_item_id) REFERENCES ops_inventory_items(id) ON DELETE RESTRICT,
+    CONSTRAINT chk_ops_po_item_qty CHECK (ordered_qty > 0 AND received_qty >= 0 AND received_qty <= ordered_qty),
+    CONSTRAINT chk_ops_po_item_amounts CHECK (unit_price >= 0 AND line_subtotal >= 0 AND line_tax >= 0 AND line_total >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE ops_goods_receipts (
+    id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    grn_no VARCHAR(40) NOT NULL,
+    po_id INT UNSIGNED NOT NULL,
+    project_code VARCHAR(40) NOT NULL,
+    delivery_note VARCHAR(80) DEFAULT NULL,
+    status ENUM('Accepted', 'Partially Accepted', 'Rejected') NOT NULL,
+    received_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    received_by VARCHAR(120) DEFAULT NULL,
+    notes TEXT,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_ops_grn_no (grn_no),
+    KEY idx_ops_grn_po (po_id),
+    KEY idx_ops_grn_project_date (project_code, received_at),
+    CONSTRAINT fk_ops_grn_po
+        FOREIGN KEY (po_id) REFERENCES ops_purchase_orders(id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE ops_goods_receipt_items (
+    id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    receipt_id INT UNSIGNED NOT NULL,
+    po_item_id INT UNSIGNED NOT NULL,
+    quantity_received DECIMAL(12,2) NOT NULL,
+    quantity_accepted DECIMAL(12,2) NOT NULL,
+    quantity_rejected DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    notes VARCHAR(255) DEFAULT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_ops_grn_po_item (receipt_id, po_item_id),
+    KEY idx_ops_grn_item_po_item (po_item_id),
+    CONSTRAINT fk_ops_grn_item_receipt
+        FOREIGN KEY (receipt_id) REFERENCES ops_goods_receipts(id) ON DELETE RESTRICT,
+    CONSTRAINT fk_ops_grn_item_po_item
+        FOREIGN KEY (po_item_id) REFERENCES ops_purchase_order_items(id) ON DELETE RESTRICT,
+    CONSTRAINT chk_ops_grn_item_qty CHECK (
+        quantity_received > 0
+        AND quantity_accepted >= 0
+        AND quantity_rejected >= 0
+        AND quantity_accepted + quantity_rejected = quantity_received
+    )
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- Supplier invoice to finance ledger reconciliation.
+
+CREATE TABLE ops_supplier_invoices (
+    id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    supplier_invoice_no VARCHAR(60) NOT NULL,
+    purchase_order_id INT UNSIGNED NOT NULL,
+    project_code VARCHAR(40) NOT NULL,
+    supplier_id INT DEFAULT NULL,
+    supplier_name VARCHAR(150) NOT NULL,
+    invoice_date DATE NOT NULL,
+    due_date DATE DEFAULT NULL,
+    invoice_amount DECIMAL(15,2) NOT NULL,
+    status ENUM('Matched', 'Paid') NOT NULL DEFAULT 'Matched',
+    finance_transaction_id INT UNSIGNED NOT NULL,
+    matched_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    paid_at DATETIME DEFAULT NULL,
+    notes TEXT,
+    created_by VARCHAR(120) DEFAULT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_ops_supplier_invoice_no (supplier_invoice_no),
+    UNIQUE KEY uq_ops_supplier_invoice_po (purchase_order_id),
+    UNIQUE KEY uq_ops_supplier_invoice_finance (finance_transaction_id),
+    KEY idx_ops_supplier_invoice_project_status (project_code, status),
+    CONSTRAINT fk_ops_supplier_invoice_po
+        FOREIGN KEY (purchase_order_id) REFERENCES ops_purchase_orders(id) ON DELETE RESTRICT,
+    CONSTRAINT fk_ops_supplier_invoice_supplier
+        FOREIGN KEY (supplier_id) REFERENCES contractors_suppliers(id) ON DELETE RESTRICT,
+    CONSTRAINT fk_ops_supplier_invoice_finance
+        FOREIGN KEY (finance_transaction_id) REFERENCES finance_transactions(id) ON DELETE RESTRICT,
+    CONSTRAINT chk_ops_supplier_invoice_amount CHECK (invoice_amount > 0),
+    CONSTRAINT chk_ops_supplier_invoice_dates CHECK (due_date IS NULL OR due_date >= invoice_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+
+-- Applied migration history; the CLI creates/maintains this table as well.
+CREATE TABLE `schema_migrations` (
+  `version` varchar(40) NOT NULL,
+  `migration_name` varchar(180) NOT NULL,
+  `checksum` char(64) NOT NULL,
+  `applied_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`version`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- Hierarchical work breakdown structure. Existing schedules remain valid;
+-- new tasks can be assigned to a leaf WBS node and carry a relative weight.
+CREATE TABLE `ops_wbs_nodes` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `project_code` varchar(40) NOT NULL,
+  `wbs_code` varchar(40) NOT NULL,
+  `node_name` varchar(200) NOT NULL,
+  `parent_id` int unsigned DEFAULT NULL,
+  `weight_percent` decimal(5,2) NOT NULL DEFAULT '100.00',
+  `sort_order` int NOT NULL DEFAULT '0',
+  `description` text,
+  `created_by` varchar(120) DEFAULT NULL,
+  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_ops_wbs_project_code` (`project_code`,`wbs_code`),
+  KEY `idx_ops_wbs_parent` (`project_code`,`parent_id`,`sort_order`),
+  KEY `idx_ops_wbs_parent_project` (`parent_id`,`project_code`),
+  UNIQUE KEY `uq_ops_wbs_id_project` (`id`,`project_code`),
+  CONSTRAINT `fk_ops_wbs_parent` FOREIGN KEY (`parent_id`,`project_code`) REFERENCES `ops_wbs_nodes` (`id`,`project_code`) ON DELETE RESTRICT,
+  CONSTRAINT `chk_ops_wbs_weight` CHECK ((`weight_percent` > 0) and (`weight_percent` <= 100))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+ALTER TABLE `ops_schedule_tasks`
+  ADD COLUMN `wbs_node_id` int unsigned DEFAULT NULL,
+  ADD COLUMN `weight_percent` decimal(5,2) NOT NULL DEFAULT '100.00',
+  ADD COLUMN `predecessor_task_id` int unsigned DEFAULT NULL,
+  ADD KEY `idx_ops_schedule_wbs_node` (`wbs_node_id`),
+  ADD KEY `idx_ops_schedule_predecessor` (`predecessor_task_id`),
+  ADD KEY `idx_ops_schedule_wbs_project` (`wbs_node_id`,`project_code`),
+  ADD KEY `idx_ops_schedule_predecessor_project` (`predecessor_task_id`,`project_code`),
+  ADD UNIQUE KEY `uq_ops_schedule_id_project` (`id`,`project_code`);
+
+ALTER TABLE `ops_schedule_tasks`
+  ADD CONSTRAINT `fk_ops_schedule_wbs_node`
+  FOREIGN KEY (`wbs_node_id`,`project_code`)
+  REFERENCES `ops_wbs_nodes` (`id`,`project_code`) ON DELETE RESTRICT;
+
+ALTER TABLE `ops_schedule_tasks`
+  ADD CONSTRAINT `fk_ops_schedule_predecessor`
+  FOREIGN KEY (`predecessor_task_id`,`project_code`)
+  REFERENCES `ops_schedule_tasks` (`id`,`project_code`) ON DELETE RESTRICT;
+

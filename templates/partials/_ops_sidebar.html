@@ -1,82 +1,124 @@
 {% set ep = request.endpoint or '' %}
 {% set nav = active_nav if active_nav is defined else '' %}
 {% set company_code = (company.short_code if company and company.short_code else 'ERP') %}
-{% set full_name = session.get('full_name') or 'Operations User' %}
+{% set full_name = session.get('full_name') or 'Signed-in user' %}
 {% set user_role = (session.get('role') or 'Operations') %}
+{% set role_key = user_role|lower|replace('_', ' ')|replace('-', ' ')|trim %}
+{% set granted = g.admin_permissions if g.admin_permissions is defined else [] %}
+{% set is_global_ops = '*' in granted %}
+{% set can_overview = is_global_ops or 'operations.view' in granted %}
+{% set can_work_dashboard = can_overview %}
+{% set can_contracts = is_global_ops or 'contracts.view' in granted %}
+{% set can_schedule = is_global_ops or 'schedules.view' in granted %}
+{% set can_procurement_page = is_global_ops or 'procurement.view' in granted %}
+{% set can_inventory_page = is_global_ops or 'inventory.view' in granted %}
+{% set can_quality_page = is_global_ops or 'quality.view' in granted %}
 
-<aside class="sidebar" id="sidebar">
+<aside class="sidebar" id="sidebar" aria-label="Main navigation">
   <div>
     <div class="brand">
       <div class="brand-badge">{{ company_code }}</div>
       <div>
-        <strong>Operations ERP</strong>
-        <small>Execution &amp; Field Control</small>
+        <strong>{{ company.name if company and company.name else (company.company_name if company and company.company_name else 'Operations ERP') }}</strong>
+        <small>Project execution workspace</small>
       </div>
     </div>
 
     <div class="nav-group">Operations</div>
     <ul class="nav-list">
-      <li>
-        <a href="{{ url_for('ops_overview.operational_overview') }}" class="nav-link {% if nav == 'operational_overview' or ep == 'ops_overview.operational_overview' %}active{% endif %}">
+      {% if can_overview %}
+<li>
+        <a href="{{ url_for('ops_overview.operational_overview') }}" class="nav-link {% if nav == 'operational_overview' or ep == 'ops_overview.operational_overview' %}active{% endif %}" aria-current="{% if nav == 'operational_overview' or ep == 'ops_overview.operational_overview' %}page{% endif %}">
           <svg class="nav-ico" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 14l4-4 3 3 5-6"/></svg>
           <span>Operational Overview</span>
         </a>
       </li>
-      <li>
-        <a href="{{ url_for('ops_overview.operational_work_dashboard') }}" class="nav-link {% if nav == 'work_dashboard' or ep == 'ops_overview.operational_work_dashboard' %}active{% endif %}">
+{% endif %}
+      {% if can_work_dashboard %}
+<li>
+        <a href="{{ url_for('ops_overview.operational_work_dashboard') }}" class="nav-link {% if nav == 'work_dashboard' or ep == 'ops_overview.operational_work_dashboard' %}active{% endif %}" aria-current="{% if nav == 'work_dashboard' or ep == 'ops_overview.operational_work_dashboard' %}page{% endif %}">
           <svg class="nav-ico" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="5" rx="1.5"/><rect x="13" y="10" width="8" height="11" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/></svg>
           <span>Work Dashboard</span>
         </a>
       </li>
-      <li>
-        <a href="{{ url_for('ops_overview.ops_contracts_page') }}" class="nav-link {% if nav == 'contracts' or ep == 'ops_overview.ops_contracts_page' %}active{% endif %}">
+{% endif %}
+      {% if can_contracts %}
+<li>
+        <a href="{{ url_for('ops_overview.ops_contracts_page') }}" class="nav-link {% if nav == 'contracts' or ep == 'ops_overview.ops_contracts_page' %}active{% endif %}" aria-current="{% if nav == 'contracts' or ep == 'ops_overview.ops_contracts_page' %}page{% endif %}">
           <svg class="nav-ico" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
           <span>Contracts &amp; VOs</span>
         </a>
       </li>
-      <li>
-        <a href="{{ url_for('ops_overview.ops_scheduling_page') }}" class="nav-link {% if nav == 'scheduling' or ep == 'ops_overview.ops_scheduling_page' %}active{% endif %}">
+{% endif %}
+      {% if can_schedule %}
+<li>
+        <a href="{{ url_for('ops_overview.ops_scheduling_page') }}" class="nav-link {% if nav == 'scheduling' or ep == 'ops_overview.ops_scheduling_page' %}active{% endif %}" aria-current="{% if nav == 'scheduling' or ep == 'ops_overview.ops_scheduling_page' %}page{% endif %}">
           <svg class="nav-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
           <span>Planning &amp; Schedule</span>
         </a>
       </li>
-      <li>
-        <a href="{{ url_for('ops_overview.ops_procurement_page') }}" class="nav-link {% if nav == 'procurement' or ep == 'ops_overview.ops_procurement_page' %}active{% endif %}">
+{% endif %}
+      {% if can_procurement_page %}
+<li>
+        <a href="{{ url_for('ops_overview.ops_procurement_page') }}" class="nav-link {% if nav == 'procurement' or ep == 'ops_overview.ops_procurement_page' %}active{% endif %}" aria-current="{% if nav == 'procurement' or ep == 'ops_overview.ops_procurement_page' %}page{% endif %}">
           <svg class="nav-ico" viewBox="0 0 24 24"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>
           <span>Procurement &amp; MRs</span>
         </a>
       </li>
-      <li>
-        <a href="{{ url_for('ops_overview.ops_inventory_page') }}" class="nav-link {% if nav == 'inventory' or ep == 'ops_overview.ops_inventory_page' %}active{% endif %}">
+{% endif %}
+      {% if can_inventory_page %}
+<li>
+        <a href="{{ url_for('ops_overview.ops_inventory_page') }}" class="nav-link {% if nav == 'inventory' or ep == 'ops_overview.ops_inventory_page' %}active{% endif %}" aria-current="{% if nav == 'inventory' or ep == 'ops_overview.ops_inventory_page' %}page{% endif %}">
           <svg class="nav-ico" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
           <span>Inventory &amp; Stock</span>
         </a>
       </li>
-      <li>
-        <a href="{{ url_for('ops_overview.ops_quality_safety_page') }}" class="nav-link {% if nav == 'quality_safety' or ep == 'ops_overview.ops_quality_safety_page' %}active{% endif %}">
+{% endif %}
+      {% if can_quality_page %}
+<li>
+        <a href="{{ url_for('ops_overview.ops_quality_safety_page') }}" class="nav-link {% if nav == 'quality_safety' or ep == 'ops_overview.ops_quality_safety_page' %}active{% endif %}" aria-current="{% if nav == 'quality_safety' or ep == 'ops_overview.ops_quality_safety_page' %}page{% endif %}">
           <svg class="nav-ico" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
           <span>Quality &amp; Safety</span>
         </a>
       </li>
+{% endif %}
       {% if user_role|lower in ('admin', 'administrator', 'system administrator', 'super admin') %}
       <li>
-        <a href="{{ url_for('auth.dashboard') }}" class="nav-link {% if ep == 'auth.dashboard' %}active{% endif %}">
+        <a href="{{ url_for('auth.dashboard') }}" class="nav-link {% if ep == 'auth.dashboard' %}active{% endif %}" aria-current="{% if ep == 'auth.dashboard' %}page{% endif %}">
           <svg class="nav-ico" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
           <span>Admin Dashboard</span>
         </a>
       </li>
       {% endif %}
+
+      </ul>
+
+      {% if role_key == 'managing director' or role_key == 'md' %}
+      <div class="nav-group">Executive oversight</div>
+      <ul class="nav-list">
+        <li><a href="{{ url_for('admin.finance_management') }}" class="nav-link {% if ep == 'admin.finance_management' %}active{% endif %}" {% if ep == 'admin.finance_management' %}aria-current="page"{% endif %}><span class="nav-ico nav-code">FN</span><span>Finance ledger</span></a></li>
+        <li><a href="{{ url_for('admin.invoices_billing') }}" class="nav-link {% if ep == 'admin.invoices_billing' %}active{% endif %}" {% if ep == 'admin.invoices_billing' %}aria-current="page"{% endif %}><span class="nav-ico nav-code">AR</span><span>Invoices &amp; billing</span></a></li>
+        <li><a href="{{ url_for('admin.procurement_management') }}" class="nav-link {% if ep == 'admin.procurement_management' %}active{% endif %}" {% if ep == 'admin.procurement_management' %}aria-current="page"{% endif %}><span class="nav-ico nav-code">PR</span><span>Procurement register</span></a></li>
+        <li><a href="{{ url_for('admin.reports_analytics') }}" class="nav-link {% if ep == 'admin.reports_analytics' %}active{% endif %}" {% if ep == 'admin.reports_analytics' %}aria-current="page"{% endif %}><span class="nav-ico nav-code">RP</span><span>Reports &amp; analytics</span></a></li>
+        <li><a href="{{ url_for('admin.audit_logs') }}" class="nav-link {% if ep == 'admin.audit_logs' %}active{% endif %}" {% if ep == 'admin.audit_logs' %}aria-current="page"{% endif %}><span class="nav-ico nav-code">AU</span><span>Audit trail</span></a></li>
+      </ul>
+      {% endif %}
+
+      <ul class="nav-list">
       <li>
-        <a href="{{ url_for('auth.profile') }}" class="nav-link {% if ep == 'auth.profile' %}active{% endif %}">
+        <a href="{{ url_for('auth.profile') }}" class="nav-link {% if ep == 'auth.profile' %}active{% endif %}" aria-current="{% if ep == 'auth.profile' %}page{% endif %}">
           <svg class="nav-ico" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
           <span>My Profile</span>
         </a>
       </li>
       <li>
-        <a href="{{ url_for('auth.logout') }}" class="nav-link">
-          <svg class="nav-ico" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
-          <span>Logout</span>
-        </a>
+        <form method="POST" action="{{ url_for('auth.logout') }}" class="logout-form">
+          {{ csrf_field() }}
+          <button type="submit" class="nav-link" style="width:100%;border:0;background:transparent;text-align:left;">
+            <svg class="nav-ico" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+            <span>Logout</span>
+          </button>
+        </form>
       </li>
     </ul>
   </div>

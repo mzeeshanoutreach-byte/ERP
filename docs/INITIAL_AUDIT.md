@@ -1,4 +1,6 @@
-# Initial codebase audit and development handoff
+# Initial codebase audit (historical baseline)
+
+> This document records the first setup-pass findings. For the latest review-branch fixes and current release blockers, use [PRODUCTION_AUDIT.md](PRODUCTION_AUDIT.md), [SECURITY_REVIEW.md](SECURITY_REVIEW.md) and [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md). and development handoff
 
 ## Review scope
 

@@ -125,6 +125,9 @@
     .btn-secondary { background: #fff; color: var(--navy); border-color: var(--border); }
     body.sidebar-collapsed .sidebar { width: 0; padding: 0; overflow: hidden; }
   </style>
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <script defer src="{{ url_for('static', filename='js/csrf.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/erp-refinement.css') }}">
 </head>
 <body>
   {% include "partials/_sidebar.html" %}
@@ -132,7 +135,7 @@
     <header class="topbar">
       <button type="button" id="menuBtn" class="btn btn-secondary" style="padding:6px 11px;">&#9776;</button>
       <div style="display:flex;align-items:center;gap:10px;">
-        <span class="pill-online">System Online</span>
+        <span class="pill-online">Access required</span>
         <span class="chip-admin">ER ERP Admin</span>
       </div>
     </header>

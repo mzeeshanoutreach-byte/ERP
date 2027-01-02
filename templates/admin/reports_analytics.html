@@ -206,6 +206,9 @@
       .kpi-grid { grid-template-columns: 1fr; }
     }
   </style>
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <script defer src="{{ url_for('static', filename='js/csrf.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/erp-refinement.css') }}">
 </head>
 <body>
   <div class="erp-shell">
@@ -219,7 +222,7 @@
           <input type="text" class="topbar-search" id="quickSearch" value="{{ q }}" placeholder="Search anything..." />
         </div>
         <div class="topbar-right">
-          <span class="pill-online">System Online</span>
+          <span class="status-dot">Reporting workspace</span>
           <span id="topbarDateTime" style="color:#475569; font-weight:500; white-space:nowrap;"></span>
           <button type="button" class="bell-btn" title="Notifications" aria-label="Notifications">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -239,11 +242,13 @@
         <div class="page-banner">
           <div>
             <h1>Reports &amp; Analytics</h1>
-            <p>View detailed reports, project status breakdowns, and financial analytics.</p>
+            <p>Maintain report definitions and export current ERP records in CSV format.</p>
           </div>
           <div class="banner-actions">
             <span class="pill-db">{{ 'DB Connected' if db_connected else 'DB Unavailable' }}</span>
-            <button type="button" class="btn-primary-erp" onclick="openReportModal()">+ Generate Report</button>
+            {% if '*' in g.admin_permissions or 'admin.system' in g.admin_permissions %}
+<button type="button" class="btn-primary-erp" onclick="openReportModal()">+ New Report Definition</button>
+{% endif %}
           </div>
         </div>
 
@@ -279,7 +284,7 @@
           </div>
           <div class="kpi-card">
             <div>
-              <div class="kpi-label">Downloads</div>
+              <div class="kpi-label">CSV exports</div>
               <div class="kpi-value">{{ stats.downloads_total }}</div>
             </div>
             <span class="kpi-chip">DL</span>
@@ -300,7 +305,11 @@
               <span class="panel-meta">Live DB</span>
             </div>
             <div class="panel-body">
-              <svg id="projectsStatusChart" viewBox="0 0 520 200" width="100%" height="200"></svg>
+              {% if project_status_data_available %}
+                <svg id="projectsStatusChart" viewBox="0 0 520 200" width="100%" height="200"></svg>
+              {% else %}
+                <p class="empty-state" role="status">Project status data is unavailable. Check the database connection and try again.</p>
+              {% endif %}
             </div>
           </div>
 
@@ -310,27 +319,31 @@
               <span class="panel-meta">Share %</span>
             </div>
             <div class="panel-body">
-              <div class="breakdown-list">
-                <div class="breakdown-item">
-                  <span class="breakdown-left"><i class="dot-b" style="background:#2563eb;"></i>Materials</span>
-                  <strong>{{ expense_breakdown.Materials }}%</strong>
+              {% if expense_data_available %}
+                <div class="breakdown-list">
+                  <div class="breakdown-item">
+                    <span class="breakdown-left"><i class="dot-b" style="background:#2563eb;"></i>Materials</span>
+                    <strong>{{ expense_breakdown.Materials }}%</strong>
+                  </div>
+                  <div class="breakdown-item">
+                    <span class="breakdown-left"><i class="dot-b" style="background:#f59e0b;"></i>Labor</span>
+                    <strong>{{ expense_breakdown.Labor }}%</strong>
+                  </div>
+                  <div class="breakdown-item">
+                    <span class="breakdown-left"><i class="dot-b" style="background:#0f9d8a;"></i>Others</span>
+                    <strong>{{ expense_breakdown.Others }}%</strong>
+                  </div>
                 </div>
-                <div class="breakdown-item">
-                  <span class="breakdown-left"><i class="dot-b" style="background:#f59e0b;"></i>Labor</span>
-                  <strong>{{ expense_breakdown.Labor }}%</strong>
-                </div>
-                <div class="breakdown-item">
-                  <span class="breakdown-left"><i class="dot-b" style="background:#0f9d8a;"></i>Others</span>
-                  <strong>{{ expense_breakdown.Others }}%</strong>
-                </div>
-              </div>
+              {% else %}
+                <p class="empty-state" role="status">No categorized expense records are available for this breakdown.</p>
+              {% endif %}
             </div>
           </div>
         </div>
 
         <div class="panel-card">
           <div class="panel-head">
-            <h2>Reports Directory ({{ active_tab }})</h2>
+            <h2>Report Register · {{ active_tab }}</h2>
             <span class="panel-meta">{{ reports_data|length }} report(s)</span>
           </div>
           <div class="panel-body">
@@ -366,18 +379,25 @@
                       </td>
                       <td>
                         <div class="action-btns">
-                          <button type="button" class="btn-sm" onclick="downloadReport({{ row.id }})">Export</button>
-                          <button type="button" class="btn-sm"
+                          <button type="button" class="btn-sm" data-export-id="{{ row.id }}"
+                            {% if '*' in g.admin_permissions or 'reports.export' in g.admin_permissions %}
+onclick="downloadReport({{ row.id }})"
+{% endif %}
+                            {% if row.status != 'Ready' %}disabled title="Only Ready report definitions can be exported"{% endif %}>Export CSV</button>
+                          {% if '*' in g.admin_permissions %}
+<button type="button" class="btn-sm"
                             data-id="{{ row.id }}"
                             data-code="{{ row.report_code|e }}"
                             data-title="{{ row.report_title|e }}"
                             data-category="{{ row.category }}"
-                            data-downloads="{{ row.downloads_count or 0 }}"
                             data-date="{{ row.generated_date }}"
                             data-status="{{ row.status }}"
                             data-notes="{{ (row.summary_notes or '')|e }}"
                             onclick="openReportModal(this)">Edit</button>
-                          <button type="button" class="btn-sm danger" onclick="deleteReport({{ row.id }})">Delete</button>
+{% endif %}
+                          {% if '*' in g.admin_permissions or 'admin.system' in g.admin_permissions %}
+<button type="button" class="btn-sm danger" onclick="deleteReport({{ row.id }})">Delete</button>
+{% endif %}
                         </div>
                       </td>
                     </tr>
@@ -414,13 +434,14 @@
 
   <div class="modal-backdrop-erp" id="reportModal">
     <div class="modal-card-erp">
-      <h3 id="reportModalTitle" style="margin-top:0;">Generate Report</h3>
+      <h3 id="reportModalTitle" style="margin-top:0;">New Report Definition</h3>
+      <p class="form-help">Saving a definition does not create a snapshot. Export generates a fresh CSV from current ERP records.</p>
       <form id="reportForm" onsubmit="submitReportForm(event)">
         <input type="hidden" id="rptId" />
         <div class="form-grid-2">
           <div class="form-group">
             <label for="rptCode">Report Code</label>
-            <input type="text" id="rptCode" placeholder="RPT-006" required />
+            <input type="text" id="rptCode" maxlength="32" placeholder="RPT-006" required />
           </div>
           <div class="form-group">
             <label for="rptCategory">Category</label>
@@ -435,7 +456,7 @@
         </div>
         <div class="form-group">
           <label for="rptTitle">Report Title</label>
-          <input type="text" id="rptTitle" required />
+          <input type="text" id="rptTitle" maxlength="180" required />
         </div>
         <div class="form-grid-2">
           <div class="form-group">
@@ -450,10 +471,6 @@
               <option value="Draft">Draft</option>
             </select>
           </div>
-        </div>
-        <div class="form-group">
-          <label for="rptDownloads">Downloads</label>
-          <input type="number" min="0" id="rptDownloads" value="0" />
         </div>
         <div class="form-group">
           <label for="rptNotes">Summary Notes</label>
@@ -517,11 +534,10 @@
       document.getElementById("rptCode").value = btn ? btn.dataset.code : "";
       document.getElementById("rptTitle").value = btn ? btn.dataset.title : "";
       document.getElementById("rptCategory").value = btn ? btn.dataset.category : "{{ active_tab }}";
-      document.getElementById("rptDownloads").value = btn ? btn.dataset.downloads : "0";
       document.getElementById("rptDate").value = btn ? btn.dataset.date : today;
       document.getElementById("rptStatus").value = btn ? btn.dataset.status : "Ready";
       document.getElementById("rptNotes").value = btn ? btn.dataset.notes : "";
-      document.getElementById("reportModalTitle").textContent = btn ? "Edit Report" : "Generate Report";
+      document.getElementById("reportModalTitle").textContent = btn ? "Edit Report Definition" : "New Report Definition";
       document.getElementById("reportModal").classList.add("open");
     }
 
@@ -536,7 +552,6 @@
         report_code: document.getElementById("rptCode").value.trim(),
         report_title: document.getElementById("rptTitle").value.trim(),
         category: document.getElementById("rptCategory").value,
-        downloads_count: Number(document.getElementById("rptDownloads").value || 0),
         generated_date: document.getElementById("rptDate").value,
         status: document.getElementById("rptStatus").value,
         summary_notes: document.getElementById("rptNotes").value.trim()
@@ -555,13 +570,38 @@
     }
 
     async function downloadReport(id) {
-      const res = await fetch(`/admin/api/reports-analytics/${id}/download`, { method: "POST" });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        alert(data.error || "Could not record export.");
-        return;
+      const button = document.querySelector(`[data-export-id="${id}"]`);
+      if (button) {
+        button.disabled = true;
+        button.textContent = "Preparing…";
       }
-      window.location.reload();
+      try {
+        const res = await fetch(`/admin/api/reports-analytics/${id}/download`, { method: "POST" });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.error || "The report could not be exported.");
+        }
+        const blob = await res.blob();
+        const disposition = res.headers.get("Content-Disposition") || "";
+        const filenameMatch = disposition.match(/filename="?([^";]+)"?/i);
+        const filename = filenameMatch ? filenameMatch[1] : `erp-report-${id}.csv`;
+        const objectUrl = URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = objectUrl;
+        anchor.download = filename;
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+        window.location.reload();
+      } catch (error) {
+        alert(error.message || "The report could not be exported.");
+      } finally {
+        if (button) {
+          button.disabled = false;
+          button.textContent = "Export CSV";
+        }
+      }
     }
 
     async function deleteReport(id) {

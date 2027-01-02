@@ -158,6 +158,9 @@
       .kpi-grid { grid-template-columns: 1fr; }
     }
   </style>
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <script defer src="{{ url_for('static', filename='js/csrf.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/erp-refinement.css') }}">
 </head>
 <body>
   <div class="erp-shell">
@@ -171,7 +174,7 @@
           <input type="text" class="topbar-search" id="quickSearch" value="{{ q }}" placeholder="Search anything..." />
         </div>
         <div class="topbar-right">
-          <span class="pill-online">System Online</span>
+          <span class="status-dot">Finance ledger</span>
           <span id="topbarDate" style="color:#475569; font-weight:500;"></span>
           <div class="admin-chip"><span class="admin-avatar">ER</span><span>ERP Admin</span></div>
         </div>
@@ -183,7 +186,9 @@
             <h1>Finance Management</h1>
             <p>Track financial records and reports</p>
           </div>
-          <button type="button" class="btn-primary-erp" onclick="openFinanceModal()">+ Add Entry</button>
+          {% if '*' in g.admin_permissions or 'finance.create' in g.admin_permissions %}
+<button type="button" class="btn-primary-erp" onclick="openFinanceModal()">+ Add Entry</button>
+{% endif %}
         </div>
 
         {% with messages = get_flashed_messages(with_categories=true) %}
@@ -194,29 +199,32 @@
           {% endif %}
         {% endwith %}
 
+        <p class="data-note" role="note">Financial KPIs and the trend chart include Cleared transactions only. Pending and Draft entries remain visible in the ledger but are excluded from totals.</p>
         <div class="kpi-grid">
           <div class="kpi-card">
-            <div class="kpi-label">Total Revenue</div>
+            <div class="kpi-label">Cleared Revenue</div>
             <div class="kpi-value">PKR {{ "{:,.0f}".format(stats.total_revenue) }}</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">Total Expenses</div>
+            <div class="kpi-label">Cleared Expenses</div>
             <div class="kpi-value">PKR {{ "{:,.0f}".format(stats.total_expenses) }}</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">Profit</div>
+            <div class="kpi-label">Net Profit</div>
             <div class="kpi-value">PKR {{ "{:,.0f}".format(stats.profit) }}</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">Growth</div>
-            <div class="kpi-value">{{ stats.growth_pct }}%</div>
+            <div class="kpi-label">Profit Margin</div>
+            <div class="kpi-value">{{ stats.profit_margin }}%</div>
           </div>
         </div>
 
         <div class="panel-card">
           <div class="panel-head">
             <h2 style="margin:0; font-size:15.5px;">Financial Overview &amp; Ledger</h2>
-            <button type="button" class="btn-primary-erp" onclick="openFinanceModal()">+ Add Entry</button>
+            {% if '*' in g.admin_permissions or 'finance.create' in g.admin_permissions %}
+<button type="button" class="btn-primary-erp" onclick="openFinanceModal()">+ Add Entry</button>
+{% endif %}
           </div>
           <div class="panel-body">
             <div class="tabs-bar">
@@ -231,7 +239,11 @@
                 <span><i class="dot-rev"></i>Revenue</span>
                 <span><i class="dot-exp"></i>Expenses</span>
               </div>
-              <svg id="financeChart" viewBox="0 0 760 220" width="100%" height="220"></svg>
+              {% if chart_labels %}
+                <svg id="financeChart" viewBox="0 0 760 220" width="100%" height="220"></svg>
+              {% else %}
+                <p class="empty-state" role="status">No cleared financial entries in the last six months.</p>
+              {% endif %}
             </div>
 
             <div style="overflow-x:auto;">
@@ -245,6 +257,7 @@
                     <th>Title</th>
                     <th>Amount</th>
                     <th>Status</th>
+                    <th>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -256,11 +269,26 @@
                       <td>{{ row.category }}</td>
                       <td>{{ row.title }}</td>
                       <td>PKR {{ "{:,.2f}".format(row.amount or 0) }}</td>
-                      <td>{{ row.status }}</td>
+                      <td>
+                        {% if row.status == 'Cleared' %}
+                          <span class="badge-st st-approved">Cleared</span>
+                        {% elif row.status == 'Pending' %}
+                          <span class="badge-st st-pending">Pending</span>
+                        {% else %}
+                          <span class="badge-st">Draft</span>
+                        {% endif %}
+                      </td>
+                      <td>
+                        {% if row.status in ['Pending', 'Draft'] and ('*' in g.admin_permissions or 'finance.approve' in g.admin_permissions) %}
+                          <button type="button" class="btn-sm" onclick="clearFinanceEntry({{ row.id }})">Clear entry</button>
+                        {% else %}
+                          <span class="muted">—</span>
+                        {% endif %}
+                      </td>
                     </tr>
                   {% else %}
                     <tr>
-                      <td colspan="7" style="text-align:center; color:#64748b; padding:22px;">
+                      <td colspan="8" style="text-align:center; color:#64748b; padding:22px;">
                         No finance records found.
                       </td>
                     </tr>
@@ -268,6 +296,20 @@
                 </tbody>
               </table>
             </div>
+            {% if total_pages > 1 %}
+              <nav class="pagination" aria-label="Finance ledger pages">
+                <span>Showing {{ ((page - 1) * page_size) + 1 }}–{{ ((page - 1) * page_size) + entries|length }} of {{ total_entries }} entries</span>
+                <div class="pagination-actions">
+                  {% if page > 1 %}
+                    <a class="btn-sm" href="{{ url_for('admin.finance_management', tab=active_tab, q=q, page=page - 1) }}">Previous</a>
+                  {% endif %}
+                  <span>Page {{ page }} of {{ total_pages }}</span>
+                  {% if page < total_pages %}
+                    <a class="btn-sm" href="{{ url_for('admin.finance_management', tab=active_tab, q=q, page=page + 1) }}">Next</a>
+                  {% endif %}
+                </div>
+              </nav>
+            {% endif %}
           </div>
         </div>
       </main>
@@ -291,6 +333,7 @@
   <div class="modal-backdrop-erp" id="financeModal">
     <div class="modal-card-erp">
       <h3 style="margin-top:0;">Add Finance Entry</h3>
+      <p class="form-help">Ledger entries are append-only. Pending and Draft entries do not affect cleared financial KPIs.</p>
       <form id="financeForm" onsubmit="submitFinanceForm(event)">
         <div class="form-group">
           <label for="finDate">Date</label>
@@ -318,10 +361,10 @@
         <div class="form-group">
           <label for="finStatus">Status</label>
           <select id="finStatus">
-            <option value="Cleared">Cleared</option>
-            <option value="Pending">Pending</option>
             <option value="Draft">Draft</option>
+            <option value="Pending">Pending</option>
           </select>
+          <small class="form-help">Clearing a transaction is a separate approval action and is recorded in the audit history.</small>
         </div>
         <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:14px;">
           <button type="button" class="btn-sm" onclick="closeFinanceModal()">Cancel</button>
@@ -344,7 +387,7 @@
       const rev = {{ revenue_series | tojson }};
       const exp = {{ expense_series | tojson }};
       const svg = document.getElementById("financeChart");
-      if (!svg) return;
+      if (!svg || !labels.length) return;
 
       const maxVal = Math.max(1, ...rev, ...exp);
       const padL = 44, padR = 20, padT = 16, padB = 34;
@@ -388,6 +431,20 @@
 
     function closeFinanceModal() {
       document.getElementById("financeModal").classList.remove("open");
+    }
+
+    async function clearFinanceEntry(id) {
+      if (!confirm("Clear this finance entry? It will be included in approved financial totals.")) return;
+      const res = await fetch(`/admin/api/finance-transactions/${id}/clear`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" }
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        alert(data.error || "The finance entry could not be cleared.");
+        return;
+      }
+      window.location.reload();
     }
 
     async function submitFinanceForm(e) {

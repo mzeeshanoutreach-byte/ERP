@@ -190,6 +190,9 @@
       .kpi-grid { grid-template-columns: 1fr; }
     }
   </style>
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <script defer src="{{ url_for('static', filename='js/csrf.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/erp-refinement.css') }}">
 </head>
 <body>
   <div class="erp-shell">
@@ -203,7 +206,7 @@
           <input type="text" class="topbar-search" id="quickSearch" value="{{ filters.q }}" placeholder="Search anything..." />
         </div>
         <div class="topbar-right">
-          <span class="pill-online">System Online</span>
+          <span class="status-dot">Legacy stock register</span>
           <span id="topbarDateTime" style="color:#475569; font-weight:500; white-space:nowrap;"></span>
           <button type="button" class="bell-btn" title="Notifications" aria-label="Notifications">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -227,7 +230,9 @@
           </div>
           <div class="banner-actions">
             <span class="pill-db">{{ 'DB Connected' if db_connected else 'DB Unavailable' }}</span>
-            <button type="button" class="btn-primary-erp" onclick="openStoreModal()">+ Add Item</button>
+            {% if '*' in g.admin_permissions or 'admin.system' in g.admin_permissions %}
+<button type="button" class="btn-primary-erp" onclick="openStoreModal()">+ Add Item</button>
+{% endif %}
           </div>
         </div>
 
@@ -324,7 +329,8 @@
                       </td>
                       <td>
                         <div class="action-btns">
-                          <button type="button" class="btn-sm"
+                          {% if '*' in g.admin_permissions %}
+<button type="button" class="btn-sm"
                             data-id="{{ row.id }}"
                             data-code="{{ row.item_code|e }}"
                             data-name="{{ row.item_name|e }}"
@@ -336,7 +342,10 @@
                             data-status="{{ row.status }}"
                             data-notes="{{ (row.notes or '')|e }}"
                             onclick="openStoreModal(this)">Edit</button>
-                          <button type="button" class="btn-sm danger" onclick="deleteStoreItem({{ row.id }})">Delete</button>
+{% endif %}
+                          {% if '*' in g.admin_permissions or 'admin.system' in g.admin_permissions %}
+<button type="button" class="btn-sm danger" onclick="deleteStoreItem({{ row.id }})">Delete</button>
+{% endif %}
                         </div>
                       </td>
                     </tr>

@@ -334,8 +334,11 @@
             }
         }
     </style>
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <script defer src="{{ url_for('static', filename='js/csrf.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/erp-refinement.css') }}">
 </head>
-<body>
+<body class="erp-auth-page">
     <div class="page-shell">
         <div class="left-pane">
             <div class="brand-row">
@@ -344,40 +347,41 @@
             </div>
 
             <div class="left-main">
-                <span class="pill-tag">Internal ERP</span>
-                <h1>{{ company.company_name }}</h1>
-                <p>{{ company.tagline }}</p>
+                <span class="pill-tag">Project workspace</span>
+                <h1>Keep project work moving, from site to office.</h1>
+                <p>Keep contract commitments, site progress, material requests and financial decisions connected across your projects.</p>
             </div>
 
             <div class="left-foot">
-                Authorized Workspace Access
+                For authorized team members
             </div>
         </div>
 
         <div class="right-pane">
-            <div class="auth-card">
-                <h2>Welcome back</h2>
-                <p class="sub">Sign in to continue to {{ company.company_name }}</p>
+            <main class="auth-card" aria-labelledby="signin-title" aria-describedby="signin-description">
+                <h2 id="signin-title">Sign in</h2>
+                <p class="sub" id="signin-description">Use your work email and password. Your access follows your role and project assignments.</p>
 
                 {% with messages = get_flashed_messages() %}
                     {% if messages %}
                         {% for message in messages %}
-                            <div class="alert-error">{{ message }}</div>
+                            <div class="alert-error" role="alert">{{ message }}</div>
                         {% endfor %}
                     {% endif %}
                 {% endwith %}
 
-                <form method="POST" action="{{ url_for('auth.login') }}">
+                <form id="loginForm" method="POST" action="/login">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <div class="group">
-                        <label for="email">Email Address</label>
-                        <input type="email" id="email" name="email" placeholder="name@company.com" required autofocus>
+                        <label for="email">Work email</label>
+                        <input type="email" id="email" name="email" placeholder="you@company.com" value="{{ request.form.get('email', '') }}" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required autofocus>
                     </div>
 
                     <div class="group">
                         <label for="password">Password</label>
                         <div class="pw-box">
-                            <input type="password" id="password" name="password" placeholder="Enter your password" required>
-                            <button type="button" class="pw-toggle" onclick="togglePassword()">Show</button>
+                            <input type="password" id="password" name="password" placeholder="Enter your password" autocomplete="current-password" required>
+                            <button type="button" class="pw-toggle" aria-controls="password" aria-pressed="false" onclick="togglePassword()">Show</button>
                         </div>
                     </div>
 
@@ -391,29 +395,29 @@
 
                     <button type="submit" class="submit-btn">Sign In</button>
                 </form>
-            </div>
+            </main>
         </div>
     </div>
 
     <div id="forgotModal" class="modal-overlay" onclick="closeOnBackdrop(event)">
-        <div class="modal-panel">
-            <h3>Request Password Reset</h3>
-            <p>Submit a request for administrator review. An administrator can issue a one-time password setup link after reviewing your request.</p>
+        <section class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="forgot-title">
+            <h3 id="forgot-title">Need help signing in?</h3>
+            <p>Send a request to your administrator. Once approved, you will receive a one-time link to set a new password.</p>
 
             <div class="group" style="margin-bottom: 12px;">
-                <label for="resetEmail">Email Address</label>
+                <label for="resetEmail">Work email</label>
                 <input type="email" id="resetEmail" placeholder="name@company.com" required>
             </div>
             <div class="group" style="margin-bottom: 12px;">
-                <label for="resetReason">Reason (Optional)</label>
+                <label for="resetReason">Reason (optional)</label>
                 <input type="text" id="resetReason" maxlength="255" placeholder="Forgot password">
             </div>
-            <div id="resetConfirmation" class="modal-msg"></div>
+            <div id="resetConfirmation" class="modal-msg" role="status" aria-live="polite"></div>
             <div class="modal-btns">
                 <button type="button" class="btn-sec" onclick="closeForgotModal()">Close</button>
-                <button type="button" id="requestAdminBtn" class="btn-pri" onclick="requestAdminReset()">Submit Request</button>
+                <button type="button" id="requestAdminBtn" class="btn-pri" onclick="requestAdminReset()">Send request</button>
             </div>
-        </div>
+        </section>
     </div>
 
     <script>
@@ -423,9 +427,11 @@
             if (input.type === "password") {
                 input.type = "text";
                 btn.textContent = "Hide";
+                btn.setAttribute("aria-pressed", "true");
             } else {
                 input.type = "password";
                 btn.textContent = "Show";
+                btn.setAttribute("aria-pressed", "false");
             }
         }
 

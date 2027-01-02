@@ -661,6 +661,9 @@
 
     /* === [CSS: NEW MODULES APPEND HERE — DO NOT EDIT ABOVE] === */
   </style>
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <script defer src="{{ url_for('static', filename='js/csrf.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/erp-refinement.css') }}">
 </head>
 <body>
 <!-- === [HTML: JINJA CONTEXT] === -->
@@ -670,7 +673,7 @@
 {% set changes_list = recent_changes if recent_changes is defined else [] %}
 {% set counts_map = role_user_counts if role_user_counts is defined else {} %}
 {% set q_val = search_q if search_q is defined else '' %}
-{% set full_name = session.get('full_name') or 'System Administrator' %}
+{% set full_name = session.get('full_name') or session.get('email') or 'Team member' %}
 {% set dash_url = url_for('auth.dashboard') %}
 
 <div class="roles-page" id="rolesPageRoot">
@@ -691,12 +694,9 @@
         </form>
       </div>
       <div class="topbar-right">
-        <span class="status-dot">System Online</span>
+        <span class="status-dot">Role access</span>
         <span class="date-chip" id="rolesDatePill"></span>
-        <button type="button" class="bell-btn" aria-label="Notifications">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
-          <span class="bell-badge">1</span>
-        </button>
+
         <span class="profile-trigger">
           <span class="avatar-circle">{{ full_name[:2]|upper }}</span>
           <span>{{ full_name }}</span>
@@ -724,7 +724,7 @@
           <h4>Roles &amp; Permissions</h4>
           <div class="small">Manage role-based access across the ERP system</div>
         </div>
-        <div class="hero-tag">RBAC Active</div>
+        <div class="hero-tag">Access management</div>
       </section>
 
       <!-- === [MODULE: KPI STAT CARDS] === -->
@@ -745,14 +745,14 @@
         </div>
         <div class="kpi-card">
           <div>
-            <div class="small">Active Roles</div>
+            <div class="small">Configured Roles</div>
             <div class="fs-4">{{ active_roles if active_roles is defined else role_list|length }}</div>
           </div>
           <div class="kpi-badge">AC</div>
         </div>
         <div class="kpi-card">
           <div>
-            <div class="small">Customized Permissions</div>
+            <div class="small">Permissions in Use</div>
             <div class="fs-4">{{ customized_permissions_count if customized_permissions_count is defined else 0 }}</div>
           </div>
           <div class="kpi-badge">PM</div>
@@ -765,7 +765,9 @@
           <div class="erp-card d-flex flex-column">
             <div class="erp-card-hdr">
               <span class="erp-hdr-title">Roles</span>
+              {% if '*' in g.admin_permissions or 'roles.create' in g.admin_permissions %}
               <button type="button" class="btn-teal" data-bs-toggle="modal" data-bs-target="#addRoleModal">+ Add</button>
+              {% endif %}
             </div>
             <div class="role-list-scroll flex-grow-1">
               {% set role_icons = {
@@ -796,12 +798,15 @@
               {% else %}
                 <div class="p-3 text-muted">No roles found.</div>
               {% endfor %}
+              {% if '*' in g.admin_permissions %}
               <div class="p-2 border-top bg-light">
-                <form method="POST" action="{{ url_for('admin.roles_permissions') }}" onsubmit="return confirm('Add missing default ERP role templates?');">
+                <form method="POST" action="{{ url_for('admin.roles_permissions') }}" onsubmit="return confirm('Verify and load missing default ERP role templates? Existing permission assignments will be preserved.');">
+                  {{ csrf_field() }}
                   <input type="hidden" name="form_type" value="seed_default_roles" />
-                  <button type="submit" class="btn-erp-light w-100 py-1">Load Default ERP Roles</button>
+                  <button type="submit" class="btn-erp-light w-100 py-1">Verify default role templates</button>
                 </form>
               </div>
+              {% endif %}
             </div>
           </div>
         </div>
@@ -814,11 +819,14 @@
             </div>
             {% if selected_role %}
               <form method="POST" action="{{ url_for('admin.update_role_permissions', role_id=selected_role.id) }}" id="matrixForm">
+          {{ csrf_field() }}
                 <div class="p-2 border-bottom bg-light d-flex flex-wrap gap-2 align-items-center justify-content-between">
                   <input type="text" id="permFilter" class="form-control form-control-sm" style="max-width: 220px;" placeholder="Filter permissions..." />
                   <div class="d-flex gap-1">
+                    {% if '*' in g.admin_permissions or 'roles.assign' in g.admin_permissions %}
                     <button type="button" class="btn-erp-light py-1" id="selectAllBtn">Select All</button>
                     <button type="button" class="btn-erp-light py-1" id="clearAllBtn">Clear All</button>
+                    {% endif %}
                   </div>
                 </div>
                 {% set actions = ['view', 'create', 'edit', 'delete', 'approve', 'export', 'other'] %}
@@ -867,7 +875,7 @@
                             <td>
                               {% if cell_perms %}
                                 {% for p in cell_perms %}
-                                  <input type="checkbox" class="perm-cb {{ 'ms-1' if not loop.first else '' }}" name="permission_ids" value="{{ p.id }}" onchange="updateAssignedCount()" {{ 'checked' if p.id in selected_perms else '' }} />
+                                  <input type="checkbox" class="perm-cb {{ 'ms-1' if not loop.first else '' }}" name="permission_ids" value="{{ p.id }}" onchange="updateAssignedCount()" {{ 'checked' if p.id in selected_perms else '' }} {% if '*' not in g.admin_permissions and 'roles.assign' not in g.admin_permissions %}disabled{% endif %} />
                                 {% endfor %}
                               {% else %}<span class="text-muted">—</span>{% endif %}
                             </td>
@@ -893,8 +901,12 @@
                   </table>
                 </div>
                 <div class="p-2 border-top bg-light d-flex justify-content-end gap-2">
+                  {% if '*' in g.admin_permissions or 'roles.assign' in g.admin_permissions %}
                   <button type="reset" class="btn-erp-light py-1" onclick="setTimeout(updateAssignedCount, 0)">Reset</button>
-                  <button type="submit" class="btn-teal py-1">Save</button>
+                  <button type="submit" class="btn-teal py-1">Save permissions</button>
+                  {% else %}
+                  <span class="text-muted small">Read-only permission matrix</span>
+                  {% endif %}
                 </div>
               </form>
             {% else %}
@@ -908,7 +920,7 @@
           <div class="erp-card">
             <div class="erp-card-hdr">
               <span class="erp-hdr-title">Role Details</span>
-              {% if selected_role %}<button type="button" class="btn-erp-light py-0 px-2" onclick="openEditModal()">Edit</button>{% endif %}
+              {% if selected_role and ('*' in g.admin_permissions or 'roles.edit' in g.admin_permissions) %}<button type="button" class="btn-erp-light py-0 px-2" onclick="openEditModal()">Edit</button>{% endif %}
             </div>
             <div class="p-3">
               {% if selected_role %}
@@ -917,8 +929,9 @@
                 <div class="mb-3"><div class="text-muted" style="font-size:11.2px;">Description</div><div style="color:var(--text);">{{ selected_role.description or 'No description provided.' }}</div></div>
                 <div class="mb-3"><div class="text-muted" style="font-size:11.2px;">Assigned Users</div><div class="fw-semibold" style="color:var(--navy);">{{ sel_users }} {{ 'user' if sel_users == 1 else 'users' }}</div></div>
                 <div class="mb-3"><div class="text-muted" style="font-size:11.2px;">Assigned Permissions</div><div class="fw-semibold" style="color:var(--navy);">{{ selected_perms|length }} / {{ perm_list|length }}</div></div>
-                {% if not selected_role.is_system_role %}
-                  <form method="POST" action="{{ url_for('admin.roles_permissions') }}" onsubmit="return confirm('Delete custom role?');">
+                {% if not selected_role.is_system_role and ('*' in g.admin_permissions or 'roles.delete' in g.admin_permissions) %}
+                  <form method="POST" action="{{ url_for('admin.roles_permissions') }}" onsubmit="return confirm('Delete this custom role? This cannot be undone.');">
+          {{ csrf_field() }}
                     <input type="hidden" name="form_type" value="delete_role" />
                     <input type="hidden" name="role_id" value="{{ selected_role.id }}" />
                     <button type="submit" class="btn btn-sm btn-outline-danger w-100" {% if sel_users > 0 %}disabled{% endif %}>Delete Role</button>
@@ -961,11 +974,12 @@
   </div>
 
   <!-- === [MODULE: EDIT ROLE MODAL] === -->
-  {% if selected_role %}
+  {% if selected_role and ('*' in g.admin_permissions or 'roles.edit' in g.admin_permissions) %}
   <div class="modal-backdrop-custom" id="editRoleModal" onclick="if(event.target===this)closeEditModal()">
     <div class="modal-card-custom">
       <h5 class="mb-3" style="font-size:15px; font-weight:700;">Edit Role</h5>
       <form method="POST" action="{{ url_for('admin.roles_permissions') }}">
+          {{ csrf_field() }}
         <input type="hidden" name="form_type" value="edit_role" />
         <input type="hidden" name="role_id" value="{{ selected_role.id }}" />
         <div class="mb-3"><label class="form-label">Role Name</label><input type="text" class="form-control" name="role_name" value="{{ selected_role.role_name }}" {% if selected_role.is_system_role %}readonly{% endif %} required /></div>
@@ -981,9 +995,11 @@
 </div>
 
 <!-- === [MODULE: ADD ROLE MODAL] === -->
+{% if '*' in g.admin_permissions or 'roles.create' in g.admin_permissions %}
 <div class="modal fade" id="addRoleModal" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog">
     <form class="modal-content" method="POST" action="{{ url_for('admin.create_role') }}">
+          {{ csrf_field() }}
       <div class="modal-header"><h5 class="modal-title" style="font-size:15px; font-weight:700;">Add Role</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
       <div class="modal-body">
         <div class="mb-3"><label class="form-label">Role Name</label><input type="text" class="form-control" name="role_name" required /></div>
@@ -996,6 +1012,7 @@
     </form>
   </div>
 </div>
+{% endif %}
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script>

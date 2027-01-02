@@ -62,6 +62,7 @@
 
     .filter-bar { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; display: flex; gap: 10px; flex-wrap: wrap; align-items: end; }
     .field { display: flex; flex-direction: column; gap: 4px; }
+    .field[hidden] { display: none !important; }
     .field label { font-size: 11px; color: var(--text-muted); font-weight: 600; }
     .field input, .field select { border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; font-family: inherit; font-size: 12px; background: #fff; color: var(--text-main); }
 
@@ -97,6 +98,9 @@
       .modal-grid { grid-template-columns: 1fr; }
     }
   </style>
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <script defer src="{{ url_for('static', filename='js/csrf.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/erp-refinement.css') }}">
 </head>
 <body>
   {% include "partials/_ops_sidebar.html" %}
@@ -115,13 +119,15 @@
     <section class="hero">
       <div>
         <h1>Planning &amp; Scheduling</h1>
-        <p>
-          DB: <strong>{{ 'Connected' if db_connected else 'Unavailable' }}</strong> ·
-          Unread Alerts: <strong>{{ unread_alerts_count }}</strong>
-        </p>
+        <p>Plan work by WBS, compare baseline with actual progress and bring schedule risks into view. <span class="hero-meta">Open alerts: <strong>{{ unread_alerts_count }}</strong></span></p>
       </div>
       <div class="hero-actions">
-        <button type="button" class="btn btn-light" onclick="openModal('taskModal')">+ New Task</button>
+        {% if '*' in g.admin_permissions or 'schedules.create' in g.admin_permissions %}
+          <button type="button" class="btn btn-light" onclick="openModal('taskModal')">+ New Schedule Task</button>
+        {% endif %}
+        {% if '*' in g.admin_permissions or 'wbs.create' in g.admin_permissions %}
+          <button type="button" class="btn btn-light" onclick="openWbsCreateModal()">+ Add WBS Package</button>
+        {% endif %}
         <a class="btn btn-light" href="{{ url_for('ops_overview.operational_overview') }}">← Overview</a>
       </div>
     </section>
@@ -132,6 +138,9 @@
       <div class="kpi-card"><div class="kpi-label">Avg Actual</div><div class="kpi-val">{{ schedule_summary.avg_actual }}%</div></div>
       <div class="kpi-card"><div class="kpi-label">Delayed</div><div class="kpi-val">{{ schedule_summary.delayed }}</div></div>
       <div class="kpi-card"><div class="kpi-label">Completed</div><div class="kpi-val">{{ schedule_summary.completed }}</div></div>
+      <div class="kpi-card"><div class="kpi-label">WBS Baseline Projects</div><div class="kpi-val">{{ schedule_summary.wbs_project_count }}</div></div>
+      <div class="kpi-card"><div class="kpi-label">Weighted Planned</div><div class="kpi-val">{{ schedule_summary.avg_planned }}%</div></div>
+      <div class="kpi-card"><div class="kpi-label">Weighted Actual</div><div class="kpi-val">{{ schedule_summary.avg_actual }}%</div></div>
     </section>
 
     <form method="get" action="{{ url_for('ops_overview.ops_scheduling_page') }}" class="filter-bar">
@@ -154,6 +163,48 @@
 
     <section class="panel">
       <div class="panel-head">
+        <div>
+          <h2 class="panel-title">Work Breakdown Structure</h2>
+          <p style="font-size:11px;color:var(--text-muted);margin-top:3px;">Build the project hierarchy first, allocate sibling weights, then assign schedule tasks to leaf packages. Unallocated weight contributes no earned progress.</p>
+        </div>
+        <span style="font-size:12px;color:var(--text-muted);">{{ wbs_nodes|length }} WBS nodes</span>
+      </div>
+      {% if wbs_unassigned_count > 0 %}
+        <div class="flash-item" style="margin-bottom:12px;border-left-color:#d97706;">
+          {{ wbs_unassigned_count }} existing schedule task(s) still need WBS assignment. Project progress will continue using its existing figures until every task is mapped to a leaf package.
+        </div>
+      {% endif %}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>WBS</th><th>Package</th><th>Project</th><th>Parent</th><th>Weight</th><th>Level</th><th>Actions</th></tr></thead>
+          <tbody>
+          {% for node in wbs_nodes %}
+            <tr>
+              <td><strong>{{ node.wbs_code }}</strong></td>
+              <td><span style="display:inline-block;padding-left:{{ node.depth * 18 }}px;">{% if node.depth > 0 %}↳ {% endif %}{{ node.node_name }}</span></td>
+              <td>{{ node.project_code }}</td>
+              <td>{{ node.parent_wbs_code or 'Project root' }}</td>
+              <td>{{ node.weight_percent|float }}%</td>
+              <td>{{ node.depth + 1 }}</td>
+              <td style="white-space:nowrap;">
+                {% if '*' in g.admin_permissions or 'wbs.edit' in g.admin_permissions %}
+                  <button type="button" class="btn btn-sm btn-light" onclick='openWbsEditModal({{ node.id }}, {{ node.node_name|tojson }}, {{ node.weight_percent|float }}, {{ node.sort_order }}, {{ node.description|default("", true)|tojson }})'>Edit</button>
+                {% endif %}
+                {% if '*' in g.admin_permissions or 'wbs.delete' in g.admin_permissions %}
+                  <button type="button" class="btn btn-sm btn-light" onclick='deleteWbsNode({{ node.id }}, {{ node.wbs_code|tojson }})'>Delete</button>
+                {% endif %}
+              </td>
+            </tr>
+          {% else %}
+            <tr><td colspan="7" style="color:var(--text-muted);">No WBS baseline has been created for the selected projects. Add root packages whose weights reflect their share of the project, then add child packages as needed.</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
         <h2 class="panel-title">WBS &amp; Baseline vs Actual Schedule</h2>
         <span style="font-size:12px;color:var(--text-muted);">{{ tasks|length }} tasks</span>
       </div>
@@ -166,6 +217,8 @@
               <th>Project</th>
               <th>Task</th>
               <th>Owner</th>
+              <th>Predecessor</th>
+              <th>Weight</th>
               <th>Window</th>
               <th>Planned</th>
               <th>Actual</th>
@@ -179,10 +232,16 @@
                 {% set st = (t.status or 'Not Started')|lower %}
                 <tr>
                   <td><strong>{{ t.task_code }}</strong></td>
-                  <td>{{ t.wbs_code }}</td>
+                  <td>
+                    {% if t.project_code in wbs_project_codes and not t.wbs_node_id %}
+                      <span class="badge badge-pending">Needs WBS assignment</span>
+                    {% else %}{{ t.assigned_wbs_code or t.wbs_code }}{% endif %}
+                  </td>
                   <td>{{ t.project_code }}</td>
                   <td>{{ t.task_title }}</td>
-                  <td>{{ t.owner_role }}</td>
+                  <td>{{ t.owner_role or 'Unassigned' }}</td>
+                  <td>{{ t.predecessor_task_code or '—' }}</td>
+                  <td>{{ t.weight_percent|float }}%</td>
                   <td>{{ t.start_date }} → {{ t.due_date }}</td>
                   <td>{{ t.planned_pct|float }}%</td>
                   <td>
@@ -194,13 +253,18 @@
                       {{ t.status }}
                     </span>
                   </td>
-                  <td>
-                    <button type="button" class="btn btn-sm btn-light" onclick="openProgressModal({{ t.id }}, {{ t.actual_pct|float }}, '{{ t.status }}')">Update</button>
+                  <td style="white-space:nowrap;">
+                    {% if not t.wbs_node_id and t.project_code in wbs_project_codes and ('*' in g.admin_permissions or 'schedules.edit' in g.admin_permissions) %}
+                      <button type="button" class="btn btn-sm btn-light" onclick='openAssignWbsModal({{ t.id }}, {{ t.project_code|tojson }})'>Assign to WBS</button>
+                    {% endif %}
+                    {% if '*' in g.admin_permissions or 'progress.edit' in g.admin_permissions %}
+                      <button type="button" class="btn btn-sm btn-light" onclick="openProgressModal({{ t.id }}, {{ t.actual_pct|float }})">Update progress</button>
+                    {% else %}<span style="color:var(--text-muted);">View only</span>{% endif %}
                   </td>
                 </tr>
               {% endfor %}
             {% else %}
-              <tr><td colspan="10">No schedule tasks found.</td></tr>
+              <tr><td colspan="12">No schedule tasks found for the selected projects.</td></tr>
             {% endif %}
           </tbody>
         </table>
@@ -213,27 +277,100 @@
       <h3 style="font-size:15px;color:var(--navy);">New Schedule Task</h3>
       <div class="modal-grid">
         <div class="field"><label for="tCode">Task Code</label><input id="tCode" placeholder="SCH-2026-004" /></div>
-        <div class="field"><label for="tWbs">WBS Code</label><input id="tWbs" value="1.3" /></div>
-        <div class="field"><label for="tProject">Project Code</label><input id="tProject" placeholder="PRJ-CIV-01" list="projectCodesList" /></div>
+        <div class="field"><label for="tProject">Project</label>
+          <select id="tProject" required onchange="refreshScheduleChoices()">
+            <option value="">Select project</option>
+            {% for p in projects %}<option value="{{ p.project_code }}">{{ p.project_code }} — {{ p.project_name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="field" id="tWbsLeafWrap"><label for="tWbsNode">WBS leaf package</label>
+          <select id="tWbsNode"><option value="">Select a WBS leaf</option>
+            {% for node in wbs_leaf_nodes %}<option value="{{ node.id }}" data-project="{{ node.project_code }}">{{ node.wbs_code }} — {{ node.node_name }} ({{ node.project_code }})</option>{% endfor %}
+          </select>
+        </div>
+        <div class="field" id="tLegacyWbsWrap"><label for="tWbs">Legacy WBS code (without a baseline)</label><input id="tWbs" value="1.0" maxlength="40" /></div>
+        <div class="field"><label for="tWeight">Task weight within WBS (%)</label><input id="tWeight" type="number" min="0.01" max="100" step="0.01" value="100" required /></div>
+        <div class="field"><label for="tPredecessor">Finish-to-start predecessor</label>
+          <select id="tPredecessor"><option value="">No predecessor</option>
+            {% for task in tasks %}<option value="{{ task.id }}" data-project="{{ task.project_code }}">{{ task.task_code }} — {{ task.task_title }} ({{ task.project_code }})</option>{% endfor %}
+          </select>
+        </div>
         <div class="field"><label for="tOwner">Owner Role</label><input id="tOwner" value="Planning Engineer" /></div>
-        <div class="field"><label for="tStart">Start Date</label><input id="tStart" type="date" value="2026-12-01" /></div>
-        <div class="field"><label for="tDue">Due Date</label><input id="tDue" type="date" value="2027-02-28" /></div>
+        <div class="field"><label for="tStart">Start Date</label><input id="tStart" type="date" required /></div>
+        <div class="field"><label for="tDue">Due Date</label><input id="tDue" type="date" required /></div>
         <div class="field"><label for="tPlanned">Planned %</label><input id="tPlanned" type="number" step="0.5" value="0" /></div>
         <div class="field"><label for="tActual">Actual %</label><input id="tActual" type="number" step="0.5" value="0" /></div>
       </div>
       <div class="field"><label for="tTitle">Task Title</label><input id="tTitle" placeholder="Slab Formwork & Shuttering" /></div>
-      <div class="field">
-        <label for="tStatus">Status</label>
-        <select id="tStatus">
-          <option value="Not Started">Not Started</option>
-          <option value="In Progress">In Progress</option>
-          <option value="Delayed">Delayed</option>
-          <option value="Completed">Completed</option>
-        </select>
-      </div>
+      <p style="font-size:11px;color:var(--text-muted);">Status is calculated automatically from actual progress and the task due date.</p>
       <div class="modal-actions">
         <button type="button" class="btn btn-light" onclick="closeModal('taskModal')">Cancel</button>
         <button type="button" class="btn btn-teal" onclick="submitTask()">Save Task</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="wbsCreateModal" class="modal-backdrop">
+    <div class="modal-card">
+      <h3 style="font-size:15px;color:var(--navy);">Add WBS Package</h3>
+      <div class="modal-grid">
+        <div class="field"><label for="wbsProject">Project</label>
+          <select id="wbsProject" required onchange="refreshWbsParents()">
+            <option value="">Select project</option>
+            {% for p in projects %}<option value="{{ p.project_code }}">{{ p.project_code }} — {{ p.project_name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="field"><label for="wbsParent">Parent package (blank for root)</label>
+          <select id="wbsParent" onchange="suggestWbsCode()"><option value="">Project root</option>
+            {% for node in wbs_nodes %}<option value="{{ node.id }}" data-project="{{ node.project_code }}" data-code="{{ node.wbs_code }}">{{ node.wbs_code }} — {{ node.node_name }} ({{ node.project_code }})</option>{% endfor %}
+          </select>
+        </div>
+        <div class="field"><label for="wbsCode">WBS Code</label><input id="wbsCode" maxlength="40" placeholder="1 or 1.1" required /></div>
+        <div class="field"><label for="wbsName">Package / Activity</label><input id="wbsName" maxlength="200" required /></div>
+        <div class="field"><label for="wbsWeight">Weight within parent (%)</label><input id="wbsWeight" type="number" min="0.01" max="100" step="0.01" value="100" required /></div>
+        <div class="field"><label for="wbsSort">Display order</label><input id="wbsSort" type="number" min="0" max="1000000" value="0" /></div>
+      </div>
+      <div class="field"><label for="wbsDescription">Description</label><textarea id="wbsDescription" rows="2" maxlength="2000"></textarea></div>
+      <p style="font-size:11px;color:var(--text-muted);">Sibling weights cannot exceed 100%. Tasks can only be assigned to leaf packages. A package with tasks cannot later be converted into a parent.</p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-light" onclick="closeModal('wbsCreateModal')">Cancel</button>
+        <button type="button" class="btn btn-teal" onclick="submitWbsCreate()">Add Package</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="wbsEditModal" class="modal-backdrop">
+    <div class="modal-card">
+      <h3 style="font-size:15px;color:var(--navy);">Edit WBS Package</h3>
+      <input type="hidden" id="wbsEditId" />
+      <div class="field"><label for="wbsEditName">Package name</label><input id="wbsEditName" maxlength="200" required /></div>
+      <div class="modal-grid">
+        <div class="field"><label for="wbsEditWeight">Weight within parent (%)</label><input id="wbsEditWeight" type="number" min="0.01" max="100" step="0.01" required /></div>
+        <div class="field"><label for="wbsEditSort">Display order</label><input id="wbsEditSort" type="number" min="0" max="1000000" required /></div>
+      </div>
+      <div class="field"><label for="wbsEditDescription">Description</label><textarea id="wbsEditDescription" rows="2" maxlength="2000"></textarea></div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-light" onclick="closeModal('wbsEditModal')">Cancel</button>
+        <button type="button" class="btn btn-teal" onclick="submitWbsUpdate()">Save Changes</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="assignWbsModal" class="modal-backdrop">
+    <div class="modal-card">
+      <h3 style="font-size:15px;color:var(--navy);">Assign Existing Task to WBS</h3>
+      <input type="hidden" id="assignWbsTaskId" />
+      <div class="field"><label for="assignWbsNode">Leaf WBS package</label>
+        <select id="assignWbsNode" required>
+          <option value="">Select leaf package</option>
+          {% for node in wbs_leaf_nodes %}<option value="{{ node.id }}" data-project="{{ node.project_code }}">{{ node.project_code }} — {{ node.wbs_code }} — {{ node.node_name }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="field"><label for="assignWbsWeight">Task weight within package (%)</label><input id="assignWbsWeight" type="number" min="0.01" max="100" step="0.01" value="100" required /></div>
+      <p style="font-size:11px;color:var(--text-muted);">Assign every existing task before the project switches to weighted WBS progress. Task weights inside a leaf package cannot exceed 100%.</p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-light" onclick="closeModal('assignWbsModal')">Cancel</button>
+        <button type="button" class="btn btn-teal" onclick="submitAssignWbs()">Assign Task</button>
       </div>
     </div>
   </div>
@@ -243,15 +380,7 @@
       <h3 style="font-size:15px;color:var(--navy);">Update Progress</h3>
       <input type="hidden" id="pTaskId" />
       <div class="field"><label for="pActual">Actual %</label><input id="pActual" type="number" step="0.5" min="0" max="100" /></div>
-      <div class="field">
-        <label for="pStatus">Status</label>
-        <select id="pStatus">
-          <option value="Not Started">Not Started</option>
-          <option value="In Progress">In Progress</option>
-          <option value="Delayed">Delayed</option>
-          <option value="Completed">Completed</option>
-        </select>
-      </div>
+      <p style="font-size:11px;color:var(--text-muted);">The system recalculates the task status after you save progress.</p>
       <div class="modal-actions">
         <button type="button" class="btn btn-light" onclick="closeModal('progressModal')">Cancel</button>
         <button type="button" class="btn btn-teal" onclick="submitProgress()">Save Progress</button>
@@ -266,42 +395,175 @@
   <script>
     function openModal(id) { document.getElementById(id).classList.add("open"); }
     function closeModal(id) { document.getElementById(id).classList.remove("open"); }
-    function openProgressModal(id, actual, status) {
+
+    async function postSchedule(url, payload, method = "POST", defaultError = "The schedule change could not be saved.") {
+      try {
+        const response = await fetch(url, {
+          method,
+          headers: { "Content-Type": "application/json" },
+          body: payload === null ? undefined : JSON.stringify(payload)
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || !result.ok) throw new Error(result.error || defaultError);
+        location.reload();
+      } catch (error) {
+        alert(error.message || defaultError);
+      }
+    }
+
+    function refreshScheduleChoices() {
+      const project = document.getElementById("tProject").value;
+      const wbs = document.getElementById("tWbsNode");
+      const predecessor = document.getElementById("tPredecessor");
+      let leafCount = 0;
+      Array.from(wbs.options).forEach((option, index) => {
+        if (index === 0) return;
+        const allowed = option.dataset.project === project;
+        option.hidden = !allowed;
+        option.disabled = !allowed;
+        if (allowed) leafCount += 1;
+      });
+      Array.from(predecessor.options).forEach((option, index) => {
+        if (index === 0) return;
+        const allowed = option.dataset.project === project;
+        option.hidden = !allowed;
+        option.disabled = !allowed;
+      });
+      document.getElementById("tWbsLeafWrap").hidden = leafCount === 0;
+      document.getElementById("tLegacyWbsWrap").hidden = leafCount > 0;
+      if (leafCount === 0) wbs.value = "";
+      if (wbs.selectedOptions[0]?.disabled) wbs.value = "";
+      if (predecessor.selectedOptions[0]?.disabled) predecessor.value = "";
+    }
+
+    function refreshWbsParents() {
+      const project = document.getElementById("wbsProject").value;
+      const parent = document.getElementById("wbsParent");
+      Array.from(parent.options).forEach((option, index) => {
+        if (index === 0) return;
+        const allowed = option.dataset.project === project;
+        option.hidden = !allowed;
+        option.disabled = !allowed;
+      });
+      parent.value = "";
+      document.getElementById("wbsCode").value = "";
+    }
+
+    function suggestWbsCode() {
+      const parent = document.getElementById("wbsParent");
+      const selected = parent.options[parent.selectedIndex];
+      const code = selected?.dataset?.code;
+      if (!code) return;
+      const prefix = code + ".";
+      const siblings = Array.from(parent.options)
+        .filter(option => option.dataset.project === document.getElementById("wbsProject").value && option.dataset.code?.startsWith(prefix))
+        .map(option => Number(option.dataset.code.slice(prefix.length).split(".")[0]))
+        .filter(Number.isFinite);
+      const next = siblings.length ? Math.max(...siblings) + 1 : 1;
+      document.getElementById("wbsCode").value = prefix + next;
+    }
+
+    function openWbsCreateModal() {
+      document.getElementById("wbsProject").value = "";
+      document.getElementById("wbsParent").value = "";
+      document.getElementById("wbsCode").value = "";
+      document.getElementById("wbsName").value = "";
+      document.getElementById("wbsWeight").value = "100";
+      document.getElementById("wbsSort").value = "0";
+      document.getElementById("wbsDescription").value = "";
+      refreshWbsParents();
+      openModal("wbsCreateModal");
+    }
+
+    async function submitWbsCreate() {
+      const payload = {
+        project_code: document.getElementById("wbsProject").value,
+        parent_id: document.getElementById("wbsParent").value || null,
+        wbs_code: document.getElementById("wbsCode").value.trim(),
+        node_name: document.getElementById("wbsName").value.trim(),
+        weight_percent: document.getElementById("wbsWeight").value,
+        sort_order: document.getElementById("wbsSort").value,
+        description: document.getElementById("wbsDescription").value.trim()
+      };
+      await postSchedule("{{ url_for('ops_overview.ops_wbs_node_create_api') }}", payload, "POST", "Could not add WBS package.");
+    }
+
+    function openWbsEditModal(id, name, weight, sortOrder, description) {
+      document.getElementById("wbsEditId").value = id;
+      document.getElementById("wbsEditName").value = name;
+      document.getElementById("wbsEditWeight").value = weight;
+      document.getElementById("wbsEditSort").value = sortOrder;
+      document.getElementById("wbsEditDescription").value = description || "";
+      openModal("wbsEditModal");
+    }
+
+    async function submitWbsUpdate() {
+      const id = document.getElementById("wbsEditId").value;
+      const payload = {
+        node_name: document.getElementById("wbsEditName").value.trim(),
+        weight_percent: document.getElementById("wbsEditWeight").value,
+        sort_order: document.getElementById("wbsEditSort").value,
+        description: document.getElementById("wbsEditDescription").value.trim()
+      };
+      await postSchedule(`/operations/api/wbs-nodes/${id}/update`, payload, "POST", "Could not update WBS package.");
+    }
+
+    async function deleteWbsNode(id, code) {
+      if (!window.confirm(`Delete empty WBS package ${code}? Packages with children or assigned tasks cannot be deleted.`)) return;
+      await postSchedule(`/operations/api/wbs-nodes/${id}`, null, "DELETE", "Could not delete WBS package.");
+    }
+
+    function openAssignWbsModal(taskId, projectCode) {
+      const select = document.getElementById("assignWbsNode");
+      document.getElementById("assignWbsTaskId").value = taskId;
+      document.getElementById("assignWbsWeight").value = "100";
+      Array.from(select.options).forEach((option, index) => {
+        if (index === 0) return;
+        const allowed = option.dataset.project === projectCode;
+        option.hidden = !allowed;
+        option.disabled = !allowed;
+      });
+      select.value = "";
+      openModal("assignWbsModal");
+    }
+
+    async function submitAssignWbs() {
+      const taskId = document.getElementById("assignWbsTaskId").value;
+      await postSchedule(`/operations/api/schedule-tasks/${taskId}/assign-wbs`, {
+        wbs_node_id: document.getElementById("assignWbsNode").value,
+        weight_percent: document.getElementById("assignWbsWeight").value
+      }, "POST", "Could not assign the existing task to WBS.");
+    }
+
+    function openProgressModal(id, actual) {
       document.getElementById("pTaskId").value = id;
       document.getElementById("pActual").value = actual;
-      document.getElementById("pStatus").value = status;
       openModal("progressModal");
     }
+
     async function submitTask() {
       const payload = {
-        task_code: document.getElementById("tCode").value,
-        wbs_code: document.getElementById("tWbs").value,
+        task_code: document.getElementById("tCode").value.trim(),
+        wbs_code: document.getElementById("tWbs").value.trim(),
         project_code: document.getElementById("tProject").value,
-        owner_role: document.getElementById("tOwner").value,
+        wbs_node_id: document.getElementById("tWbsNode").value || null,
+        weight_percent: document.getElementById("tWeight").value,
+        predecessor_task_id: document.getElementById("tPredecessor").value || null,
+        owner_role: document.getElementById("tOwner").value.trim(),
         start_date: document.getElementById("tStart").value,
         due_date: document.getElementById("tDue").value,
         planned_pct: document.getElementById("tPlanned").value,
         actual_pct: document.getElementById("tActual").value,
-        task_title: document.getElementById("tTitle").value,
-        status: document.getElementById("tStatus").value
+        task_title: document.getElementById("tTitle").value.trim()
       };
-      const res = await fetch("{{ url_for('ops_overview.ops_schedule_task_create_api') }}", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
-      });
-      const data = await res.json();
-      if (data.ok) location.reload(); else alert(data.error || "Could not save task.");
+      await postSchedule("{{ url_for('ops_overview.ops_schedule_task_create_api') }}", payload, "POST", "Could not save schedule task.");
     }
+
     async function submitProgress() {
       const taskId = document.getElementById("pTaskId").value;
-      const payload = {
-        actual_pct: document.getElementById("pActual").value,
-        status: document.getElementById("pStatus").value
-      };
-      const res = await fetch(`/operations/api/schedule-tasks/${taskId}/progress`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
-      });
-      const data = await res.json();
-      if (data.ok) location.reload(); else alert(data.error || "Could not update progress.");
+      await postSchedule(`/operations/api/schedule-tasks/${taskId}/progress`, {
+        actual_pct: document.getElementById("pActual").value
+      }, "POST", "Could not update schedule progress.");
     }
   </script>
 </body>

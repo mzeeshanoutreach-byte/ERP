@@ -254,6 +254,9 @@
       .modal-grid { grid-template-columns: 1fr; }
     }
   </style>
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <script defer src="{{ url_for('static', filename='js/csrf.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/erp-refinement.css') }}">
 </head>
 <body>
   {% include "partials/_ops_sidebar.html" %}
@@ -272,10 +275,7 @@
     <section class="hero">
       <div>
         <h1>Contracts &amp; Variation Orders</h1>
-        <p>
-          DB: <strong>{{ 'Connected' if db_connected else 'Unavailable' }}</strong> ·
-          Unread Alerts: <strong>{{ unread_alerts_count }}</strong>
-        </p>
+        <p>Keep contract commitments and variation decisions visible across your projects. <span class="hero-meta">Open alerts: <strong>{{ unread_alerts_count }}</strong></span></p>
       </div>
       <div class="hero-actions">
         <button type="button" class="btn btn-light" onclick="openModal('contractModal')">+ New Contract</button>
@@ -408,10 +408,14 @@
                     </span>
                   </td>
                   <td>
-                    <div style="display:flex;gap:6px;">
-                      <button type="button" class="btn btn-sm btn-approve" onclick="setVoStatus({{ v.id }}, 'Approved')">Approve</button>
-                      <button type="button" class="btn btn-sm btn-reject" onclick="setVoStatus({{ v.id }}, 'Rejected')">Reject</button>
-                    </div>
+                    {% if vst == 'pending' %}
+                      <div style="display:flex;gap:6px;">
+                        <button type="button" class="btn btn-sm btn-approve" onclick="setVoStatus({{ v.id }}, 'Approved')">Approve</button>
+                        <button type="button" class="btn btn-sm btn-reject" onclick="setVoStatus({{ v.id }}, 'Rejected')">Reject</button>
+                      </div>
+                    {% else %}
+                      <span style="color:var(--text-muted);">Decision recorded</span>
+                    {% endif %}
                   </td>
                 </tr>
               {% endfor %}
@@ -447,11 +451,11 @@
         </div>
         <div class="field">
           <label for="cStart">Start Date</label>
-          <input id="cStart" type="date" value="2026-12-01" />
+          <input id="cStart" type="date" required />
         </div>
         <div class="field">
           <label for="cEnd">End Date</label>
-          <input id="cEnd" type="date" value="2027-06-30" />
+          <input id="cEnd" type="date" required />
         </div>
       </div>
       <div class="field">

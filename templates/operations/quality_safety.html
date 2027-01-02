@@ -80,6 +80,9 @@
       .modal-grid { grid-template-columns: 1fr; }
     }
   </style>
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <script defer src="{{ url_for('static', filename='js/csrf.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/erp-refinement.css') }}">
 </head>
 <body>
   {% include "partials/_ops_sidebar.html" %}
@@ -98,10 +101,7 @@
     <section class="hero">
       <div>
         <h1>Quality, Safety &amp; Site Logs</h1>
-        <p>
-          DB: <strong>{{ 'Connected' if db_connected else 'Unavailable' }}</strong> ·
-          Unread Alerts: <strong>{{ unread_alerts_count }}</strong>
-        </p>
+        <p>Keep inspections, safety observations and corrective actions together for each project. <span class="hero-meta">Open alerts: <strong>{{ unread_alerts_count }}</strong></span></p>
       </div>
       <div class="hero-actions">
         <button type="button" class="btn btn-light" onclick="openModal('qsModal')">+ New Log</button>
@@ -220,7 +220,7 @@
           </select>
         </div>
       </div>
-      <div class="field"><label for="qDate">Log Date</label><input id="qDate" type="date" value="2026-12-27" /></div>
+      <div class="field"><label for="qDate">Log Date</label><input id="qDate" type="date" required /></div>
       <div class="field"><label for="qTitle">Title</label><input id="qTitle" placeholder="PPE Inspection - Sector A" /></div>
       <div class="field"><label for="qDetails">Details</label><textarea id="qDetails" rows="3" placeholder="Observations, corrective actions, notes..."></textarea></div>
       <div class="modal-actions">
@@ -235,7 +235,18 @@
   </datalist>
 
   <script>
-    function openModal(id) { document.getElementById(id).classList.add("open"); }
+    function openModal(id) {
+      if (id === "qsModal") {
+        const field = document.getElementById("qDate");
+        const today = new Date();
+        field.value = [
+          today.getFullYear(),
+          String(today.getMonth() + 1).padStart(2, "0"),
+          String(today.getDate()).padStart(2, "0")
+        ].join("-");
+      }
+      document.getElementById(id).classList.add("open");
+    }
     function closeModal(id) { document.getElementById(id).classList.remove("open"); }
     async function submitQs() {
       const payload = {

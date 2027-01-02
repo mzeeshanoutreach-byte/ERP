@@ -224,6 +224,9 @@
       .kpi-grid { grid-template-columns: 1fr; }
     }
   </style>
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <script defer src="{{ url_for('static', filename='js/csrf.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/erp-refinement.css') }}">
 </head>
 <body>
   <div class="erp-shell">
@@ -237,7 +240,7 @@
           <input type="text" class="topbar-search" id="quickSearch" value="{{ filters.q }}" placeholder="Search anything..." />
         </div>
         <div class="topbar-right">
-          <span class="pill-online">System Online</span>
+          <span class="status-dot">Backup controls</span>
           <span id="topbarDateTime" style="color:#475569; font-weight:500; white-space:nowrap;"></span>
           <button type="button" class="bell-btn" title="Notifications" aria-label="Notifications">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -257,12 +260,16 @@
         <div class="page-banner">
           <div>
             <h1>Backup &amp; Restore</h1>
-            <p>Manage database backup and recovery snapshots safely.</p>
+            <p>Backup and restore are unavailable until a verified external backup provider is connected.</p>
           </div>
           <div class="banner-actions">
             <span class="pill-db">{{ 'DB Connected' if db_connected else 'DB Unavailable' }}</span>
-            <button type="button" class="btn-primary-erp" onclick="openBackupModal()">+ Create Backup</button>
+            <button type="button" class="btn-primary-erp" disabled title="Connect a tested external backup provider first.">Backup Unavailable</button>
           </div>
+        </div>
+
+        <div role="status" style="margin:0 0 16px; padding:14px 16px; border:1px solid #f59e0b; border-radius:10px; background:#fffbeb; color:#92400e;">
+          <strong>Important:</strong> Historical entries on this page are metadata records, not verified database snapshots. Create/restore is disabled. Configure managed MySQL backups/PITR before relying on recovery.
         </div>
 
         {% with messages = get_flashed_messages(with_categories=true) %}
@@ -282,7 +289,7 @@
                 </svg>
               </div>
               <div>
-                <div class="kpi-label">Total Backups</div>
+                <div class="kpi-label">Historical records</div>
                 <div class="kpi-value">{{ stats.total_backups }}</div>
               </div>
             </div>
@@ -297,7 +304,7 @@
                 </svg>
               </div>
               <div>
-                <div class="kpi-label">Successful</div>
+                <div class="kpi-label">Reported successful (unverified)</div>
                 <div class="kpi-value">{{ stats.successful_count }}</div>
               </div>
             </div>
@@ -312,7 +319,7 @@
                 </svg>
               </div>
               <div>
-                <div class="kpi-label">Restored</div>
+                <div class="kpi-label">Reported restores (unverified)</div>
                 <div class="kpi-value">{{ stats.restored_count }}</div>
               </div>
             </div>
@@ -327,7 +334,7 @@
                 </svg>
               </div>
               <div>
-                <div class="kpi-label">Archive Size (MB)</div>
+                <div class="kpi-label">Recorded size (unverified)</div>
                 <div class="kpi-value">{{ stats.total_size_mb }}</div>
               </div>
             </div>
@@ -343,13 +350,13 @@
               </svg>
             </div>
             <div>
-              <div style="font-size:12.5px; color:#64748b; font-weight:600;">Last Backup</div>
+              <div style="font-size:12.5px; color:#64748b; font-weight:600;">Last metadata record</div>
               {% if latest_backup %}
                 <div style="font-size:20px; font-weight:700; color:#0b2239; font-variant-numeric:tabular-nums;">
                   {{ latest_backup.created_at }}
                 </div>
                 <div style="margin-top:6px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                  <span class="badge-st st-ok">{{ latest_backup.status }}</span>
+                  <span class="badge-st st-wip">Unverified metadata</span>
                   <span style="font-size:12px; color:#475569;">{{ latest_backup.file_name }} · {{ latest_backup.file_size_mb }} MB</span>
                 </div>
               {% else %}
@@ -360,14 +367,14 @@
           </div>
 
          <div class="status-actions">
-            <button type="button" class="btn-outline-erp" onclick="openRestoreModal({{ latest_backup.id if latest_backup else 'null' }}, '{{ latest_backup.backup_code if latest_backup else 'Latest Snapshot' }}')">Restore Database</button>
+            <button type="button" class="btn-outline-erp" disabled title="Restore is disabled until an external backup provider is configured.">Restore Unavailable</button>
           </div>
         </div>
 
         <div class="panel-card">
           <div class="panel-head">
             <h2>Backup History</h2>
-            <span class="panel-meta">{{ backups_data|length }} snapshot(s)</span>
+            <span class="panel-meta">{{ backups_data|length }} metadata record(s)</span>
           </div>
           <div class="panel-body">
             <form method="GET" action="{{ url_for('admin.backup_restore') }}" class="toolbar">
@@ -415,21 +422,21 @@
                   </div>
                   <div class="history-right">
                     {% if row.status == 'Restored' %}
-                      <span class="badge-st st-rst">Restored</span>
+                      <span class="badge-st st-wip">Unverified metadata</span>
                     {% elif row.status == 'Failed' %}
-                      <span class="badge-st st-err">Failed</span>
+                      <span class="badge-st st-wip">Unverified metadata</span>
                     {% elif row.status == 'In Progress' %}
-                      <span class="badge-st st-wip">In Progress</span>
+                      <span class="badge-st st-wip">Unverified metadata</span>
                     {% else %}
-                      <span class="badge-st st-ok">Successful</span>
+                      <span class="badge-st st-wip">Unverified metadata</span>
                     {% endif %}
-                    <button type="button" class="btn-sm" onclick="openRestoreModal({{ row.id }}, '{{ row.backup_code|e }}')">Restore</button>
-                    <button type="button" class="btn-sm danger" onclick="deleteBackup({{ row.id }})">Delete</button>
+                    <button type="button" class="btn-sm" disabled title="Historical records are metadata only; restore is unavailable.">Restore unavailable</button>
+                    <button type="button" class="btn-sm danger" title="Remove this historical metadata record only; no backup file is affected." onclick="deleteBackup({{ row.id }})">Remove metadata</button>
                   </div>
                 </div>
               {% else %}
                 <div style="text-align:center; color:#64748b; padding:24px;">
-                  No backup snapshots found.
+                  No historical metadata records found.
                 </div>
               {% endfor %}
             </div>
@@ -453,56 +460,6 @@
     }
   </style>
 
-  <div class="modal-backdrop-erp" id="backupModal">
-    <div class="modal-card-erp">
-      <h3 style="margin-top:0;">Create Database Backup</h3>
-      <form id="backupForm" onsubmit="submitCreateBackup(event)">
-        <div class="form-group">
-          <label for="bakType">Backup Type</label>
-          <select id="bakType">
-            <option value="Full Database">Full Database</option>
-            <option value="Schema Only">Schema Only</option>
-            <option value="Incremental">Incremental</option>
-          </select>
-        </div>
-        <div class="form-group">
-          <label for="bakTarget">Storage Target</label>
-          <select id="bakTarget">
-            <option value="Local Disk">Local Disk</option>
-            <option value="S3 Vault">S3 Vault</option>
-            <option value="NAS">NAS</option>
-          </select>
-        </div>
-        <div class="form-group">
-          <label for="bakNotes">Notes</label>
-          <input type="text" id="bakNotes" placeholder="Pre-release DB backup" />
-        </div>
-        <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:14px;">
-          <button type="button" class="btn-sm" onclick="closeBackupModal()">Cancel</button>
-          <button type="submit" class="btn-primary-erp">Create Backup</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <div class="modal-backdrop-erp" id="restoreModal">
-    <div class="modal-card-erp">
-      <h3 style="margin-top:0;">Restore Database</h3>
-      <p id="restoreTargetLabel" style="font-size:12.5px; color:#475569; margin-top:0;"></p>
-      <form id="restoreForm" onsubmit="submitRestoreBackup(event)">
-        <input type="hidden" id="restoreId" />
-        <div class="form-group">
-          <label for="restoreConfirm">Type <strong>RESTORE</strong> to confirm</label>
-          <input type="text" id="restoreConfirm" placeholder="RESTORE" required />
-        </div>
-        <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:14px;">
-          <button type="button" class="btn-sm" onclick="closeRestoreModal()">Cancel</button>
-          <button type="submit" class="btn-primary-erp">Confirm Restore</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
   <script>
     (function () {
       const el = document.getElementById("topbarDateTime");
@@ -523,56 +480,6 @@
         if (q) { q.value = this.value.trim(); q.form.submit(); }
       }
     });
-
-    function openBackupModal() { document.getElementById("backupModal").classList.add("open"); }
-    function closeBackupModal() { document.getElementById("backupModal").classList.remove("open"); }
-
-    function openRestoreModal(id, code) {
-      document.getElementById("restoreId").value = id || "";
-      document.getElementById("restoreConfirm").value = "";
-      document.getElementById("restoreTargetLabel").textContent = `Target snapshot: ${code || "Latest Snapshot"}`;
-      document.getElementById("restoreModal").classList.add("open");
-    }
-    function closeRestoreModal() { document.getElementById("restoreModal").classList.remove("open"); }
-
-    async function submitCreateBackup(e) {
-      e.preventDefault();
-      const payload = {
-        backup_type: document.getElementById("bakType").value,
-        storage_target: document.getElementById("bakTarget").value,
-        notes: document.getElementById("bakNotes").value.trim()
-      };
-      const res = await fetch("{{ url_for('admin.create_backup_api') }}", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        alert(data.error || "Could not create backup.");
-        return;
-      }
-      window.location.reload();
-    }
-
-    async function submitRestoreBackup(e) {
-      e.preventDefault();
-      const payload = {
-        id: document.getElementById("restoreId").value || null,
-        confirm_text: document.getElementById("restoreConfirm").value.trim()
-      };
-      const res = await fetch("{{ url_for('admin.restore_backup_api') }}", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        alert(data.error || "Could not restore database.");
-        return;
-      }
-      window.location.reload();
-    }
 
     async function deleteBackup(id) {
       if (!confirm("Delete this backup record?")) return;

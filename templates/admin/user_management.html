@@ -107,6 +107,9 @@
 
     /* === [CSS: NEW MODULES APPEND HERE — DO NOT EDIT ABOVE] === */
   </style>
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <script defer src="{{ url_for('static', filename='js/csrf.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/erp-refinement.css') }}">
 </head>
 <body>
   <!-- === [HTML: JINJA CONTEXT] === -->
@@ -125,7 +128,7 @@
         <input type="search" class="search-box" id="quickTableFilter" placeholder="Search anything..." />
       </div>
       <div class="topbar-right">
-        <span class="status-dot">System Online</span>
+        <span class="status-dot">User directory</span>
         {% if current_datetime_str or current_date_str %}<span class="date-chip">{{ current_datetime_str or current_date_str }}</span>{% endif %}
 
         <div class="notif-menu" id="notifMenu">
@@ -155,7 +158,7 @@
               <small>{{ session.get('role') }}</small>
             </div>
             <a href="{{ url_for('auth.profile') }}" class="dropdown-item">My Profile</a>
-            <a href="{{ url_for('auth.logout') }}" class="dropdown-item danger">Log Out</a>
+            <form method="POST" action="{{ url_for('auth.logout') }}" style="margin:0;">{{ csrf_field() }}<button type="submit" class="dropdown-item danger" style="width:100%;border:0;background:transparent;text-align:left;cursor:pointer;">Log Out</button></form>
           </div>
         </div>
       </div>
@@ -170,9 +173,17 @@
       <section class="header-bar">
         <div>
           <h1>User Management</h1>
-          <p style="font-size:12.5px; opacity:.92;">Create, manage, and control ERP user accounts (admin-provisioned only; no public registration).</p>
+          <p style="font-size:12.5px; opacity:.92;">
+            {% if '*' in g.admin_permissions %}
+              Create and administer employee accounts, roles and project assignments. Public registration is disabled.
+            {% else %}
+              Read-only directory of user accounts, roles and project assignments.
+            {% endif %}
+          </p>
         </div>
-        <button type="button" class="btn btn-primary" onclick="resetFormForCreate()">+ Add New User</button>
+        {% if '*' in g.admin_permissions %}
+          <button type="button" class="btn btn-primary" onclick="resetFormForCreate()">+ Add New User</button>
+        {% endif %}
       </section>
 
       <!-- === [MODULE: KPI CARDS] === -->
@@ -244,8 +255,11 @@
                 <td><span class="badge b-{{ st|lower }}">{{ st }}</span></td>
                 <td>{{ u.last_login_at or 'Never' }}</td>
                 <td style="display:flex; gap:5px; flex-wrap:wrap;">
+                  {% if '*' in g.admin_permissions %}
+
                   <button type="button" class="btn btn-ghost btn-sm" data-user='{{ u|tojson|forceescape }}' onclick="fillEditFormFromBtn(this)">Edit</button>
                   <form method="POST" style="display:inline;">
+          {{ csrf_field() }}
                     <input type="hidden" name="user_id" value="{{ u.id }}" />
                     {% if st == 'Active' %}
                       <button class="btn btn-ghost btn-sm" name="action_type" value="deactivate">Deactivate</button>
@@ -257,6 +271,10 @@
                     {% endif %}
                     <button class="btn btn-ghost btn-sm" name="action_type" value="reset_password">Reset PW</button>
                   </form>
+                
+                  {% else %}
+                    <span class="muted">View only</span>
+                  {% endif %}
                 </td>
               </tr>
               {% else %}
@@ -281,10 +299,12 @@
 
       <!-- === [MODULE: ADD/EDIT FORM & ACCESS POLICY] === -->
       <section class="grid-split">
+        {% if '*' in g.admin_permissions %}
         <div class="panel" id="userFormPanel">
           <div class="panel-head"><span id="formTitle">Add New User</span><span>Admin Provisioning</span></div>
           <div class="panel-body">
             <form method="POST" id="userForm">
+          {{ csrf_field() }}
               <input type="hidden" name="action_type" id="actionType" value="create" />
               <input type="hidden" name="user_id" id="userId" value="" />
               <div class="form-grid">
@@ -334,6 +354,7 @@
             </form>
           </div>
         </div>
+        {% endif %}
 
         <div class="panel">
           <div class="panel-head"><span>Access &amp; Security</span><span>Policy</span></div>

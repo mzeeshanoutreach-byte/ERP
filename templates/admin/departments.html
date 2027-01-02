@@ -148,6 +148,9 @@
     @media (max-width: 860px) { body { flex-direction: column; } .sidebar { width: 100%; } .filters-row { grid-template-columns: 1fr 1fr; } }
     /* === [CSS: NEW MODULES APPEND HERE — DO NOT EDIT ABOVE] === */
   </style>
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <script defer src="{{ url_for('static', filename='js/csrf.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/erp-refinement.css') }}">
 </head>
 <body>
   {% set full_name = session.get('full_name') or 'System Administrator' %}
@@ -165,7 +168,7 @@
         <input type="search" class="search-box" id="topbarDeptSearch" placeholder="Search anything..." oninput="applyDeptFilters()" />
       </div>
       <div class="topbar-right">
-        <span class="status-dot">System Online</span>
+        <span class="status-dot">Department directory</span>
         <div class="profile-menu" id="profileMenu">
           <button type="button" class="profile-trigger" id="profileMenuBtn" aria-expanded="false">
             <span class="avatar-circle">{{ full_name[:2]|upper }}</span>
@@ -178,7 +181,7 @@
               <small>{{ session.get('role') }}</small>
             </div>
             <a href="{{ url_for('auth.profile') }}" class="dropdown-item">My Profile</a>
-            <a href="{{ url_for('auth.logout') }}" class="dropdown-item danger">Log Out</a>
+            <form method="POST" action="{{ url_for('auth.logout') }}" style="margin:0;">{{ csrf_field() }}<button type="submit" class="dropdown-item danger" style="width:100%;border:0;background:transparent;text-align:left;cursor:pointer;">Log Out</button></form>
           </div>
         </div>
       </div>
@@ -199,21 +202,25 @@
           <h1>Department Management</h1>
           <p style="font-size:12.5px; color:#e2e8f0;">Manage departments and organize organizational structure.</p>
         </div>
-        <button type="button" onclick="focusDeptForm()">+ Add Department</button>
+        {% if '*' in g.admin_permissions or 'departments.create' in g.admin_permissions %}
+<button type="button" onclick="focusDeptForm()">+ Add Department</button>
+{% endif %}
       </section>
 
       <!-- === [HTML: KPI STRIP] === -->
       <section class="kpi-grid">
-        <div class="kpi-card"><div><small>Total Departments</small><strong id="kpiTotalDepts">{{ dept_stats.total_depts if dept_stats else 6 }}</strong><span class="kpi-sub">Active structure</span></div><div class="kpi-badge">DPT</div></div>
-        <div class="kpi-card"><div><small>Total Employees</small><strong id="kpiTotalEmp">{{ dept_stats.total_employees if dept_stats else 45 }}</strong><span class="kpi-sub">Across divisions</span></div><div class="kpi-badge">EMP</div></div>
-        <div class="kpi-card"><div><small>Departments with Projects</small><strong id="kpiWithProj">{{ dept_stats.with_projects if dept_stats else 5 }}</strong><span class="kpi-sub">Active allocation</span></div><div class="kpi-badge">PRJ</div></div>
-        <div class="kpi-card"><div><small>Active Departments</small><strong id="kpiActiveDepts">{{ dept_stats.active_depts if dept_stats else 6 }}</strong><span class="kpi-sub">100% operational</span></div><div class="kpi-badge">ACT</div></div>
+        <div class="kpi-card"><div><small>Total Departments</small><strong id="kpiTotalDepts">{{ dept_stats.total_depts if dept_stats else 0 }}</strong><span class="kpi-sub">Active structure</span></div><div class="kpi-badge">DPT</div></div>
+        <div class="kpi-card"><div><small>Total Employees</small><strong id="kpiTotalEmp">{{ dept_stats.total_employees if dept_stats else 0 }}</strong><span class="kpi-sub">Across divisions</span></div><div class="kpi-badge">EMP</div></div>
+        <div class="kpi-card"><div><small>Departments with Projects</small><strong id="kpiWithProj">{{ dept_stats.with_projects if dept_stats else 0 }}</strong><span class="kpi-sub">Active allocation</span></div><div class="kpi-badge">PRJ</div></div>
+        <div class="kpi-card"><div><small>Active Departments</small><strong id="kpiActiveDepts">{{ dept_stats.active_depts if dept_stats else 0 }}</strong><span class="kpi-sub">Currently active</span></div><div class="kpi-badge">ACT</div></div>
       </section>
 
       <!-- === [HTML: DIRECTORY + ADD FORM WORKSPACE] === -->
       <div class="workspace">
         <div class="card">
-          <div class="card-head"><span>Departments Directory</span><button type="button" class="sm" onclick="focusDeptForm()">+ Add Department</button></div>
+          <div class="card-head"><span>Departments Directory</span>{% if '*' in g.admin_permissions or 'departments.create' in g.admin_permissions %}
+<button type="button" class="sm" onclick="focusDeptForm()">+ Add Department</button>
+{% endif %}</div>
           <div class="card-body">
             <div class="filters-row">
               <input type="text" id="filterName" placeholder="Search department..." oninput="applyDeptFilters()" />
@@ -255,23 +262,20 @@
         <div class="card">
           <div class="card-head"><span>Add New Department</span><span id="formModeTag">New</span></div>
           <div class="card-body">
-            <form id="deptForm" method="POST" onsubmit="return handleDeptSubmit(event)">
+            <form id="deptForm" method="POST" action="{{ url_for('admin.departments_management') }}" onsubmit="return handleDeptSubmit(event)">
+          {{ csrf_field() }}
               <input type="hidden" name="form_type" value="save_department" />
               <input type="hidden" id="deptId" name="dept_id" />
-              <div class="field"><label for="deptName">Department Name *</label><input type="text" id="deptName" name="department_name" required placeholder="Enter department name" /></div>
+              <div class="field"><label for="deptName">Department Name *</label><input type="text" id="deptName" name="department_name" maxlength="80" required placeholder="Enter department name" /></div>
               <div class="field">
                 <label for="deptHead">Department Head *</label>
-                <select id="deptHead" name="department_head" required>
-                  <option value="">Select Department Head</option>
-                  <option>Ayesha Khan</option>
-                  <option>Muhammad Ali</option>
-                  <option>Sara Ahmed</option>
-                  <option>Fatima Noor</option>
-                  <option>Hassan Raza</option>
-                  <option>Bilal Ahmad</option>
-                </select>
+                <input type="text" id="deptHead" name="department_head" list="departmentHeadOptions" maxlength="120" required placeholder="Enter or select an employee name" />
+                <datalist id="departmentHeadOptions">
+                  {% for employee_name in employee_heads or [] %}<option value="{{ employee_name }}"></option>{% endfor %}
+                </datalist>
+                <small>Choose an active employee or enter the initial department lead.</small>
               </div>
-              <div class="field"><label for="deptDesc">Description</label><textarea id="deptDesc" name="description" placeholder="Enter department description..."></textarea></div>
+              <div class="field"><label for="deptDesc">Description</label><textarea id="deptDesc" name="description" maxlength="2000" placeholder="Enter department description..."></textarea></div>
               <div class="switch-row">
                 <span>Status <span id="deptStatusText" class="badge badge-ok">Active</span></span>
                 <label class="switch"><input type="checkbox" id="deptActive" name="is_active" checked onchange="syncStatusLabel()" /><span class="slider"></span></label>
@@ -412,8 +416,12 @@
           <td>
             <div style="display:flex; gap:5px;">
               <button type="button" class="outline sm" onclick="viewDept(${d.id})" title="View">View</button>
-              <button type="button" class="outline sm" onclick="editDept(${d.id})" title="Edit">Edit</button>
-              <button type="button" class="danger-soft sm" onclick="deleteDept(${d.id})" title="Delete">Del</button>
+              {% if '*' in g.admin_permissions or 'departments.edit' in g.admin_permissions %}
+<button type="button" class="outline sm" onclick="editDept(${d.id})" title="Edit">Edit</button>
+{% endif %}
+              {% if '*' in g.admin_permissions or 'departments.delete' in g.admin_permissions %}
+<button type="button" class="danger-soft sm" onclick="deleteDept(${d.id})" title="Delete">Del</button>
+{% endif %}
             </div>
           </td>
         </tr>
@@ -450,30 +458,15 @@
       syncStatusLabel();
     }
     function handleDeptSubmit(e) {
-      e.preventDefault();
-      const idVal = Number(document.getElementById("deptId")?.value || 0);
       const name = (document.getElementById("deptName")?.value || "").trim();
       const head = (document.getElementById("deptHead")?.value || "").trim();
-      const desc = (document.getElementById("deptDesc")?.value || "").trim();
-      const status = document.getElementById("deptActive")?.checked ? "Active" : "Inactive";
-      if (!name || !head) return false;
-
-      if (idVal) {
-        const target = departments.find((d) => Number(d.id) === idVal);
-        if (target) {
-          Object.assign(target, { name, head, description: desc, status });
-          activities.unshift({ text: `Department '${name}' updated`, meta: "Just now" });
-        }
-      } else {
-        const nextId = departments.reduce((m, d) => Math.max(m, Number(d.id) || 0), 0) + 1;
-        departments.push({ id: nextId, name, head, employees: 0, projects: 0, status, description: desc });
-        activities.unshift({ text: `New department '${name}' added`, meta: "Just now" });
+      if (!name || !head) {
+        e.preventDefault();
+        alert("Enter a department name and select a department head.");
+        return false;
       }
-      populateHeadFilter();
-      applyDeptFilters();
-      renderSummary();
-      resetDeptForm();
-      return false;
+      // Let the server validate, persist, audit and reload the canonical record.
+      return true;
     }
     function editDept(id) {
       const d = departments.find((x) => Number(x.id) === Number(id));
@@ -500,14 +493,23 @@
       document.getElementById("deptViewModal")?.classList.add("open");
     }
     function closeDeptModal() { document.getElementById("deptViewModal")?.classList.remove("open"); }
-    function deleteDept(id) {
+    const departmentDeleteUrl = {{ url_for('admin.delete_department_api', dept_id=0)|tojson }};
+    async function deleteDept(id) {
       const d = departments.find((x) => Number(x.id) === Number(id));
-      if (!d || !confirm(`Delete department '${d.name}'?`)) return;
-      departments = departments.filter((x) => Number(x.id) !== Number(id));
-      activities.unshift({ text: `Department '${d.name}' removed`, meta: "Just now" });
-      populateHeadFilter();
-      applyDeptFilters();
-      renderSummary();
+      if (!d || !confirm(`Delete department '${d.name}'? The server will check employee and project references first.`)) return;
+      try {
+        const lastSlash = departmentDeleteUrl.lastIndexOf("/");
+        const url = departmentDeleteUrl.slice(0, lastSlash + 1) + encodeURIComponent(id);
+        const response = await fetch(url, { method: "DELETE", headers: { "Accept": "application/json" } });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || !result.ok) {
+          alert(result.message || "The department could not be deleted.");
+          return;
+        }
+        location.reload();
+      } catch (error) {
+        alert("The department could not be deleted. Check your connection and try again.");
+      }
     }
     function renderSummary() {
       const totalDepts = departments.length;

@@ -79,6 +79,9 @@
       .modal-grid { grid-template-columns: 1fr; }
     }
   </style>
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <script defer src="{{ url_for('static', filename='js/csrf.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/erp-refinement.css') }}">
 </head>
 <body>
   {% include "partials/_ops_sidebar.html" %}
@@ -97,10 +100,7 @@
     <section class="hero">
       <div>
         <h1>Inventory &amp; Stock Checks</h1>
-        <p>
-          DB: <strong>{{ 'Connected' if db_connected else 'Unavailable' }}</strong> ·
-          Unread Alerts: <strong>{{ unread_alerts_count }}</strong>
-        </p>
+        <p>Review stock on hand, record every movement and identify materials that need replenishment. <span class="hero-meta">Open alerts: <strong>{{ unread_alerts_count }}</strong></span></p>
       </div>
       <div class="hero-actions">
         <button type="button" class="btn btn-light" onclick="openModal('itemModal')">+ Add SKU</button>
@@ -191,6 +191,42 @@
         </table>
       </div>
     </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2 class="panel-title">Recent Stock Movements</h2>
+        <span style="font-size:12px;color:var(--text-muted);">Latest 100 movements in your assigned projects</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Date</th><th>SKU / Item</th><th>Project</th><th>Movement</th>
+              <th>Quantity</th><th>Balance</th><th>Reference</th><th>Reason</th><th>Recorded By</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% if movements %}
+              {% for movement in movements %}
+                <tr>
+                  <td>{{ movement.created_at.strftime('%Y-%m-%d %H:%M') if movement.created_at else '—' }}</td>
+                  <td><strong>{{ movement.sku_code }}</strong><br><span style="color:var(--text-muted);">{{ movement.item_name }}</span></td>
+                  <td>{{ movement.project_code }}</td>
+                  <td>{{ movement.movement_type }}</td>
+                  <td>{{ "{:,.2f}".format(movement.quantity|float) }} {{ movement.unit }}</td>
+                  <td>{{ "{:,.2f}".format(movement.quantity_before|float) }} → {{ "{:,.2f}".format(movement.quantity_after|float) }}</td>
+                  <td>{{ movement.reference_no or '—' }}</td>
+                  <td>{{ movement.reason }}</td>
+                  <td>{{ movement.created_by }}</td>
+                </tr>
+              {% endfor %}
+            {% else %}
+              <tr><td colspan="9">No stock movements have been recorded for the selected projects.</td></tr>
+            {% endif %}
+          </tbody>
+        </table>
+      </div>
+    </section>
   </main>
 
   <div id="itemModal" class="modal-backdrop">
@@ -218,7 +254,9 @@
       <h3 id="adjTitle" style="font-size:15px;color:var(--navy);">Stock Adjustment</h3>
       <input type="hidden" id="adjId" />
       <input type="hidden" id="adjMode" />
-      <div class="field"><label id="adjLabel" for="adjQty">Quantity</label><input id="adjQty" type="number" step="0.01" min="0" /></div>
+      <div class="field"><label id="adjLabel" for="adjQty">Quantity</label><input id="adjQty" type="number" step="0.01" min="0" required /></div>
+      <div class="field"><label for="adjReason">Reason <span id="adjReasonHint" style="color:var(--text-muted);font-weight:400;">(required for a stock count adjustment)</span></label><input id="adjReason" maxlength="255" placeholder="Explain why the physical count differs" /></div>
+      <div class="field"><label for="adjReference">Reference (optional)</label><input id="adjReference" maxlength="80" placeholder="Delivery note, issue slip or adjustment reference" /></div>
       <div class="modal-actions">
         <button type="button" class="btn btn-light" onclick="closeModal('adjustModal')">Cancel</button>
         <button type="button" class="btn btn-teal" onclick="submitAdjust()">Apply</button>
@@ -241,6 +279,10 @@
       document.getElementById("adjTitle").textContent = titleMap[mode] || "Stock Adjustment";
       document.getElementById("adjLabel").textContent = labelMap[mode] || "Quantity";
       document.getElementById("adjQty").value = mode === "set" ? currentQty : 1;
+      document.getElementById("adjReason").value = "";
+      document.getElementById("adjReason").required = mode === "set";
+      document.getElementById("adjReasonHint").textContent = mode === "set" ? "(required)" : "(recommended)";
+      document.getElementById("adjReference").value = "";
       openModal("adjustModal");
     }
     async function submitItem() {
@@ -264,7 +306,9 @@
       const id = document.getElementById("adjId").value;
       const payload = {
         mode: document.getElementById("adjMode").value,
-        qty: document.getElementById("adjQty").value
+        qty: document.getElementById("adjQty").value,
+        reason: document.getElementById("adjReason").value,
+        reference_no: document.getElementById("adjReference").value
       };
       const res = await fetch(`/operations/api/inventory/${id}/adjust`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)

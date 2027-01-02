@@ -111,6 +111,9 @@
 
     /* === [CSS: NEW MODULES APPEND HERE — DO NOT EDIT ABOVE] === */
   </style>
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <script defer src="{{ url_for('static', filename='js/csrf.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/erp-refinement.css') }}">
 </head>
 <body>
   {% set full_name = session.get('full_name') or 'System Administrator' %}
@@ -264,7 +267,7 @@
     <div class="sidebar-foot">
       <div><strong style="color:#fff;">{{ full_name }}</strong></div>
       <div style="margin-bottom:6px;">{{ session.get('role') }}</div>
-      <a class="nav-link" href="{{ url_for('auth.logout') }}">Log Out</a>
+      <form method="POST" action="{{ url_for('auth.logout') }}">{{ csrf_field() }}<button type="submit" class="nav-link" style="width:100%;border:0;background:transparent;text-align:left;">Log Out</button></form>
     </div>
   </aside>
 
@@ -276,7 +279,7 @@
         <input type="search" class="search-box" id="topbarSearch" placeholder="Search name or email..." oninput="syncTopbarSearch(this.value)" />
       </div>
       <div class="topbar-right">
-        <span class="status-dot">System Online</span>
+        <span class="status-dot">Account administration</span>
         <div class="profile-menu" id="profileMenu">
           <button type="button" class="profile-trigger" id="profileMenuBtn" aria-expanded="false">
             <span class="avatar-circle">{{ full_name[:2]|upper }}</span>
@@ -289,7 +292,7 @@
               <small>{{ session.get('role') }}</small>
             </div>
             <a href="{{ url_for('auth.profile') }}" class="dropdown-item">My Profile</a>
-            <a href="{{ url_for('auth.logout') }}" class="dropdown-item danger">Log Out</a>
+            <form method="POST" action="{{ url_for('auth.logout') }}" style="margin:0;">{{ csrf_field() }}<button type="submit" class="dropdown-item danger" style="width:100%;border:0;background:transparent;text-align:left;">Log Out</button></form>
           </div>
         </div>
       </div>
@@ -318,7 +321,7 @@
           <p class="muted" style="margin-bottom: 14px;">
             Enter essential account details only; users can complete their phone number, address, and emergency contact from My Profile.
           </p>
-          <form method="POST" action="{{ url_for('auth.admin_users') }}">
+          <form method="POST" action="{{ url_for('auth.admin_users') }}">{{ csrf_field() }}
             <div class="grid">
               <input type="text" name="full_name" placeholder="Full Name" required />
               <input type="email" name="email" placeholder="Email Address" required />
@@ -401,7 +404,7 @@
                   <td>{{ u.full_name }}</td>
                   <td>{{ u.email }}</td>
                   <td>
-                    <form class="inline-form" method="POST" action="{{ url_for('auth.update_user_role', user_id=u.id) }}">
+                    <form class="inline-form" method="POST" action="{{ url_for('auth.update_user_role', user_id=u.id) }}">{{ csrf_field() }}
                       <select name="role">
                         {% for r in roles %}
                           <option value="{{ r }}" {% if current_role == r %}selected{% endif %}>{{ r }}</option>
@@ -471,7 +474,7 @@
                           {% if is_self %}(You){% else %}(Protected){% endif %}
                         </small>
                       {% else %}
-                        <form class="inline-form" method="POST" action="{{ url_for('auth.toggle_user_status', user_id=u.id) }}">
+                        <form class="inline-form" method="POST" action="{{ url_for('auth.toggle_user_status', user_id=u.id) }}">{{ csrf_field() }}
                           <button type="submit" class="secondary">{{ 'Deactivate' if u.is_active else 'Activate' }}</button>
                         </form>
                       {% endif %}
@@ -527,7 +530,7 @@
         <h3>Edit User</h3>
         <button type="button" class="outline" onclick="closeEditUser()">Close</button>
       </div>
-      <form method="POST" id="editUserForm" action="">
+      <form method="POST" id="editUserForm" action="">{{ csrf_field() }}
         <div class="field">
           <label for="eName">Full Name</label>
           <input type="text" id="eName" name="full_name" required />

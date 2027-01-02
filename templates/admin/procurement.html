@@ -191,6 +191,9 @@
       .kpi-grid { grid-template-columns: 1fr; }
     }
   </style>
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <script defer src="{{ url_for('static', filename='js/csrf.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/erp-refinement.css') }}">
 </head>
 <body>
   <div class="erp-shell">
@@ -204,7 +207,7 @@
           <input type="text" class="topbar-search" id="quickSearch" value="{{ filters.q }}" placeholder="Search anything..." />
         </div>
         <div class="topbar-right">
-          <span class="pill-online">System Online</span>
+          <span class="status-dot">Procurement register</span>
           <span id="topbarDateTime" style="color:#475569; font-weight:500; white-space:nowrap;"></span>
           <button type="button" class="bell-btn" title="Notifications" aria-label="Notifications">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -228,7 +231,9 @@
           </div>
           <div class="banner-actions">
             <span class="pill-db">{{ 'DB Connected' if db_connected else 'DB Unavailable' }}</span>
-            <button type="button" class="btn-primary-erp" onclick="openProcurementModal()">+ New Request</button>
+            {% if '*' in g.admin_permissions or 'procurement.create' in g.admin_permissions %}
+<button type="button" class="btn-primary-erp" onclick="openProcurementModal()">+ New Request</button>
+{% endif %}
           </div>
         </div>
 
@@ -328,7 +333,8 @@
                       </td>
                       <td>
                         <div class="action-btns">
-                          <button type="button" class="btn-sm"
+                          {% if row.status == 'Pending' and ('*' in g.admin_permissions or 'procurement.edit' in g.admin_permissions) %}
+<button type="button" class="btn-sm"
                             data-id="{{ row.id }}"
                             data-req="{{ row.request_no|e }}"
                             data-item="{{ row.item_name|e }}"
@@ -339,7 +345,16 @@
                             data-status="{{ row.status }}"
                             data-notes="{{ (row.notes or '')|e }}"
                             onclick="openProcurementModal(this)">Edit</button>
-                          <button type="button" class="btn-sm danger" onclick="deleteProcurement({{ row.id }})">Delete</button>
+{% endif %}
+                          {% if row.status == 'Pending' and ('*' in g.admin_permissions or 'procurement.approve' in g.admin_permissions) %}
+                            <button type="button" class="btn-sm" onclick="transitionProcurement({{ row.id }}, 'Approved')">Approve</button>
+                            <button type="button" class="btn-sm danger" onclick="transitionProcurement({{ row.id }}, 'Rejected')">Reject</button>
+                          {% elif row.status == 'Approved' and ('*' in g.admin_permissions or 'procurement.approve' in g.admin_permissions) %}
+                            <button type="button" class="btn-sm" onclick="transitionProcurement({{ row.id }}, 'Ordered')">Mark ordered</button>
+                          {% endif %}
+                          {% if row.status == 'Pending' and ('*' in g.admin_permissions or 'procurement.delete' in g.admin_permissions) %}
+                            <button type="button" class="btn-sm danger" onclick="deleteProcurement({{ row.id }})">Delete</button>
+                          {% endif %}
                         </div>
                       </td>
                     </tr>
@@ -379,21 +394,11 @@
       <h3 id="procurementModalTitle" style="margin-top:0;">New Procurement Request</h3>
       <form id="procurementForm" onsubmit="submitProcurementForm(event)">
         <input type="hidden" id="procId" />
-        <div class="form-grid-2">
-          <div class="form-group">
-            <label for="procNo">Request No.</label>
-            <input type="text" id="procNo" placeholder="PR-004" required />
-          </div>
-          <div class="form-group">
-            <label for="procStatus">Status</label>
-            <select id="procStatus">
-              <option value="Pending">Pending</option>
-              <option value="Approved">Approved</option>
-              <option value="Ordered">Ordered</option>
-              <option value="Rejected">Rejected</option>
-            </select>
-          </div>
+        <div class="form-group">
+          <label for="procNo">Request number</label>
+          <input type="text" id="procNo" maxlength="32" placeholder="PR-004" required />
         </div>
+        <p class="form-help" role="note">New requests enter the review queue as Pending. Approval, rejection and ordering are recorded as separate, audited actions.</p>
         <div class="form-group">
           <label for="procItem">Item</label>
           <input type="text" id="procItem" required />
@@ -459,7 +464,6 @@
       document.getElementById("procUnit").value = btn ? btn.dataset.unit : "kg";
       document.getElementById("procSupplier").value = btn ? btn.dataset.supplier : "";
       document.getElementById("procCost").value = btn ? btn.dataset.cost : "0";
-      document.getElementById("procStatus").value = btn ? btn.dataset.status : "Pending";
       document.getElementById("procNotes").value = btn ? btn.dataset.notes : "";
       document.getElementById("procurementModalTitle").textContent = btn ? "Edit Request" : "New Procurement Request";
       document.getElementById("procurementModal").classList.add("open");
@@ -479,7 +483,6 @@
         unit: document.getElementById("procUnit").value.trim() || "units",
         supplier_name: document.getElementById("procSupplier").value.trim(),
         estimated_cost: Number(document.getElementById("procCost").value || 0),
-        status: document.getElementById("procStatus").value,
         notes: document.getElementById("procNotes").value.trim()
       };
       const res = await fetch("{{ url_for('admin.save_procurement_api') }}", {
@@ -495,8 +498,25 @@
       window.location.reload();
     }
 
+    async function transitionProcurement(id, status) {
+      const labels = { Approved: "approve", Rejected: "reject", Ordered: "mark as ordered" };
+      const action = labels[status];
+      if (!action || !confirm(`Are you sure you want to ${action} this procurement request?`)) return;
+      const res = await fetch(`/admin/api/procurement/${id}/transition`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        alert(data.error || "The procurement decision could not be saved.");
+        return;
+      }
+      window.location.reload();
+    }
+
     async function deleteProcurement(id) {
-      if (!confirm("Delete this procurement request?")) return;
+      if (!confirm("Delete this pending procurement request?")) return;
       const res = await fetch(`/admin/api/procurement/${id}`, { method: "DELETE" });
       const data = await res.json();
       if (!res.ok || !data.ok) {

@@ -1,0 +1,384 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root-password
+          MYSQL_DATABASE: integrated_erp
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping --host=127.0.0.1 --user=root --password=ci-root-password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=15
+    env:
+      APP_ENV: test
+      FLASK_SECRET_KEY: ci-only-secret-never-used-in-production
+      DB_HOST: 127.0.0.1
+      DB_PORT: "3306"
+      DB_USER: root
+      DB_PASSWORD: ci-root-password
+      DB_NAME: integrated_erp
+      DB_SSL_ENABLED: "false"
+      ERP_MYSQL_TESTS: "1"
+      ERP_BROWSER_TESTS: "1"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Load clean MySQL schema
+        run: |
+          python - <<'PY'
+          import os
+          import time
+          from pathlib import Path
+          import mysql.connector
+
+          connection = None
+          for attempt in range(30):
+              try:
+                  connection = mysql.connector.connect(
+                      host=os.environ["DB_HOST"],
+                      port=int(os.environ["DB_PORT"]),
+                      user=os.environ["DB_USER"],
+                      password=os.environ["DB_PASSWORD"],
+                      database=os.environ["DB_NAME"],
+                      connection_timeout=5,
+                  )
+                  break
+              except mysql.connector.Error:
+                  if attempt == 29:
+                      raise
+                  time.sleep(2)
+
+          cursor = connection.cursor()
+          schema = Path("database/schema.sql").read_text(encoding="utf-8")
+          # Strip complete SQL comment lines before splitting on semicolons.
+          # The schema header contains semicolons inside comments.
+          schema = "\n".join(
+              line for line in schema.splitlines()
+              if not line.lstrip().startswith("--")
+          )
+          for statement_number, statement in enumerate(schema.split(";"), start=1):
+              statement = statement.strip()
+              if statement:
+                  try:
+                      cursor.execute(statement)
+                  except Exception:
+                      print(f"Clean-schema statement {statement_number} failed:\n{statement}")
+                      raise
+          connection.commit()
+          cursor.close()
+          connection.close()
+          PY
+      - name: Verify upgrade migrations against a pre-migration schema
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import mysql.connector
+
+          connection = mysql.connector.connect(
+              host=os.environ["DB_HOST"],
+              port=int(os.environ["DB_PORT"]),
+              user=os.environ["DB_USER"],
+              password=os.environ["DB_PASSWORD"],
+              database=os.environ["DB_NAME"],
+              connection_timeout=10,
+          )
+          cursor = connection.cursor(dictionary=True)
+          try:
+              # Simulate an existing installation immediately before migrations
+              # 0003–0006, while retaining all other production baseline tables.
+              cursor.execute("ALTER TABLE users DROP COLUMN session_version")
+              # Recreate the deployed legacy ENUM so migration 0006 is tested
+              # as a true upgrade, not only against the new clean-install schema.
+              cursor.execute(
+                  """
+                  ALTER TABLE users
+                  MODIFY COLUMN role ENUM(
+                    'Admin','System Administrator','Managing Director','Project Manager',
+                    'Planning Engineer','Site Engineer','Procurement Officer','Store Officer',
+                    'Finance Officer','Accounts Officer','HR/Admin','Accountant',
+                    'Executive','Client/Consultant'
+                  ) NOT NULL DEFAULT 'Site Engineer'
+                  """
+              )
+              cursor.execute(
+                  """
+                  INSERT INTO users (full_name, email, password_hash, role)
+                  VALUES ('CI Legacy Role', 'ci-legacy-role@example.invalid',
+                          'migration-test-hash', 'Site Engineer')
+                  """
+              )
+              legacy_user_id = cursor.lastrowid
+              cursor.execute(
+                  """
+                  INSERT INTO users (full_name, email, password_hash, role)
+                  VALUES ('CI Legacy Admin', 'ci-legacy-admin@example.invalid',
+                          'migration-test-hash', 'Admin')
+                  """
+              )
+              legacy_admin_user_id = cursor.lastrowid
+              cursor.execute("DROP TABLE ops_inventory_movements")
+
+              # Simulate a pre-procurement-lifecycle installation before 0008.
+              cursor.execute("DROP TABLE IF EXISTS ops_supplier_invoices")
+              # Return schedule tables to the pre-WBS baseline before migration 0010.
+              # Remove foreign keys before the indexes they require.
+              cursor.execute(
+                  """
+                  ALTER TABLE ops_schedule_tasks
+                    DROP FOREIGN KEY fk_ops_schedule_wbs_node,
+                    DROP FOREIGN KEY fk_ops_schedule_predecessor
+                  """
+              )
+              cursor.execute(
+                  """
+                  ALTER TABLE ops_schedule_tasks
+                    DROP INDEX idx_ops_schedule_wbs_node,
+                    DROP INDEX idx_ops_schedule_predecessor,
+                    DROP INDEX idx_ops_schedule_wbs_project,
+                    DROP INDEX idx_ops_schedule_predecessor_project,
+                    DROP INDEX uq_ops_schedule_id_project,
+                    DROP COLUMN wbs_node_id,
+                    DROP COLUMN weight_percent,
+                    DROP COLUMN predecessor_task_id
+                  """
+              )
+              cursor.execute("DROP TABLE ops_wbs_nodes")
+              for table in (
+                  "ops_goods_receipt_items",
+                  "ops_goods_receipts",
+                  "ops_purchase_order_items",
+                  "ops_purchase_orders",
+                  "ops_supplier_quotations",
+                  "ops_procurement_rfqs",
+              ):
+                  cursor.execute(f"DROP TABLE IF EXISTS `{table}`")
+              cursor.execute(
+                  """
+                  ALTER TABLE ops_material_requests
+                  MODIFY COLUMN status ENUM('Pending','Approved','PO Issued','Rejected')
+                  NOT NULL DEFAULT 'Pending'
+                  """
+              )
+              cursor.execute(
+                  """
+                  INSERT INTO ops_inventory_items
+                      (sku_code, project_code, item_name, stock_qty, reorder_level, warehouse_loc)
+                  VALUES ('CI-MIGRATION-OPENING', 'CI-MIGRATION-PROJECT',
+                          'Migration opening balance fixture', 42.50, 0, 'CI')
+                  """
+              )
+              item_id = cursor.lastrowid
+              connection.commit()
+
+              # Seed an existing-style RBAC catalogue, then remove the new
+              # finance-create grant to prove migration 0005 restores it.
+              from utils.rbac_setup import seed_rbac
+              seed_rbac(apply_default_role_templates=True)
+              cursor.execute(
+                  """
+                  DELETE rp FROM role_permissions rp
+                  JOIN roles r ON r.id = rp.role_id
+                  JOIN permissions p ON p.id = rp.permission_id
+                  WHERE r.role_name = 'Finance Officer'
+                    AND p.perm_key = 'finance.create'
+                  """
+              )
+              connection.commit()
+
+              migrations = (
+                  Path("database/migrations/0003_inventory_movement_ledger.sql"),
+                  Path("database/migrations/0004_session_version_revocation.sql"),
+                  Path("database/migrations/0005_finance_create_permission.sql"),
+                  Path("database/migrations/0006_custom_role_names.sql"),
+                  Path("database/migrations/0007_operations_rbac.sql"),
+                  Path("database/migrations/0008_procurement_lifecycle.sql"),
+                  Path("database/migrations/0009_supplier_invoice_finance_match.sql"),
+                  Path("database/migrations/0010_wbs_hierarchy_weighted_progress.sql"),
+                  Path("database/migrations/0011_project_scoped_wbs_foreign_keys.sql"),
+              )
+              for migration in migrations:
+                  sql = "\n".join(
+                      line for line in migration.read_text(encoding="utf-8").splitlines()
+                      if not line.lstrip().startswith("--")
+                  )
+                  for statement in sql.split(";"):
+                      if statement.strip():
+                          cursor.execute(statement.strip())
+                          if cursor.with_rows:
+                              cursor.fetchall()
+                  connection.commit()
+
+              # Running the additive migrations a second time must not duplicate
+              # opening stock or fail on an already-present session version.
+              for migration in migrations:
+                  sql = "\n".join(
+                      line for line in migration.read_text(encoding="utf-8").splitlines()
+                      if not line.lstrip().startswith("--")
+                  )
+                  for statement in sql.split(";"):
+                      if statement.strip():
+                          cursor.execute(statement.strip())
+                          if cursor.with_rows:
+                              cursor.fetchall()
+                  connection.commit()
+
+              cursor.execute(
+                  """
+                  SELECT movement_type, quantity, quantity_before, quantity_after
+                  FROM ops_inventory_movements WHERE item_id = %s
+                  """,
+                  (item_id,),
+              )
+              opening = cursor.fetchone()
+              assert opening == {
+                  "movement_type": "Opening",
+                  "quantity": 42.50,
+                  "quantity_before": 0.00,
+                  "quantity_after": 42.50,
+              }, opening
+              cursor.execute(
+                  "SELECT COUNT(*) AS movement_count FROM ops_inventory_movements WHERE item_id = %s",
+                  (item_id,),
+              )
+              assert cursor.fetchone()["movement_count"] == 1
+              cursor.execute(
+                  """
+                  SELECT COLUMN_TYPE
+                  FROM information_schema.columns
+                  WHERE table_schema = DATABASE()
+                    AND table_name = 'ops_material_requests'
+                    AND column_name = 'status'
+                  """
+              )
+              mr_status_column = cursor.fetchone()
+              assert "'RFQ Issued'" in mr_status_column["COLUMN_TYPE"], mr_status_column
+
+              for table in (
+                  "ops_procurement_rfqs",
+                  "ops_supplier_quotations",
+                  "ops_purchase_orders",
+                  "ops_purchase_order_items",
+                  "ops_goods_receipts",
+                  "ops_goods_receipt_items",
+                  "ops_supplier_invoices",
+                  "ops_wbs_nodes",
+              ):
+                  cursor.execute(
+                      """
+                      SELECT COUNT(*) AS table_count
+                      FROM information_schema.tables
+                      WHERE table_schema = DATABASE() AND table_name = %s
+                      """,
+                      (table,),
+                  )
+                  assert cursor.fetchone()["table_count"] == 1, table
+
+              for table_name, constraint_name in (
+                  ("ops_wbs_nodes", "fk_ops_wbs_parent"),
+                  ("ops_schedule_tasks", "fk_ops_schedule_wbs_node"),
+                  ("ops_schedule_tasks", "fk_ops_schedule_predecessor"),
+              ):
+                  cursor.execute(
+                      """
+                      SELECT COUNT(*) AS constraint_columns
+                      FROM information_schema.key_column_usage
+                      WHERE table_schema = DATABASE()
+                        AND table_name = %s
+                        AND constraint_name = %s
+                      """,
+                      (table_name, constraint_name),
+                  )
+                  assert cursor.fetchone()["constraint_columns"] == 2, constraint_name
+
+              cursor.execute(
+                  "SELECT wbs_node_id, weight_percent, predecessor_task_id FROM ops_schedule_tasks LIMIT 0"
+              )
+              cursor.fetchall()
+              cursor.execute("SELECT session_version FROM users LIMIT 0")
+              cursor.fetchall()
+              cursor.execute(
+                  """
+                  SELECT COUNT(*) AS granted
+                  FROM roles r
+                  JOIN role_permissions rp ON rp.role_id = r.id
+                  JOIN permissions p ON p.id = rp.permission_id
+                  WHERE r.role_name = 'Finance Officer'
+                    AND p.perm_key = 'finance.create'
+                  """
+              )
+              assert cursor.fetchone()["granted"] == 1
+
+              cursor.execute(
+                  """
+                  SELECT DATA_TYPE, COLUMN_TYPE
+                  FROM information_schema.columns
+                  WHERE table_schema = DATABASE()
+                    AND table_name = 'users' AND column_name = 'role'
+                  """
+              )
+              role_column = cursor.fetchone()
+              assert role_column["DATA_TYPE"] == "varchar", role_column
+              assert role_column["COLUMN_TYPE"].startswith("varchar(100)"), role_column
+              cursor.execute("SELECT role FROM users WHERE id = %s", (legacy_user_id,))
+              assert cursor.fetchone()["role"] == "Site Engineer"
+              cursor.execute("SELECT role FROM users WHERE id = %s", (legacy_admin_user_id,))
+              assert cursor.fetchone()["role"] == "System Administrator"
+              cursor.execute(
+                  "SELECT id FROM roles WHERE role_name IN ('Accountant', 'Executive')"
+              )
+              assert len(cursor.fetchall()) == 2
+
+              cursor.execute(
+                  "INSERT INTO roles (role_name, description, is_system_role) VALUES (%s, %s, 0)",
+                  ("CI Custom Migration Role", "Migration compatibility check"),
+              )
+              custom_role_id = cursor.lastrowid
+              cursor.execute(
+                  "UPDATE users SET role = %s WHERE id = %s",
+                  ("CI Custom Migration Role", legacy_user_id),
+              )
+              cursor.execute("SELECT role FROM users WHERE id = %s", (legacy_user_id,))
+              assert cursor.fetchone()["role"] == "CI Custom Migration Role"
+
+              cursor.execute("DELETE FROM ops_inventory_movements WHERE item_id = %s", (item_id,))
+              cursor.execute("DELETE FROM ops_inventory_items WHERE id = %s", (item_id,))
+              cursor.execute("DELETE FROM users WHERE id IN (%s, %s)", (legacy_user_id, legacy_admin_user_id))
+              cursor.execute("DELETE FROM roles WHERE id = %s", (custom_role_id,))
+              connection.commit()
+          finally:
+              cursor.close()
+              connection.close()
+          PY
+      - name: Verify tracked migration runner and repeat-run safety
+        run: |
+          python -m scripts.migrate
+          python -m scripts.migrate
+      - name: Install Chromium for browser acceptance tests
+        run: python -m playwright install --with-deps chromium
+      - name: Compile Python sources
+        run: python -m compileall -q app.py db.py routes utils scripts tests
+      - name: Run unit, template, CRUD, authorization and concurrency tests
+        run: pytest -q

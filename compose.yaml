@@ -11,7 +11,8 @@ services:
       - "${MYSQL_PORT:-3306}:3306"
     volumes:
       - erp_mysql_data:/var/lib/mysql
-      - ./database/schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro
+      - ./database/schema.sql:/tmp/erp-schema.sql:ro
+      - ./database/init_schema.sh:/docker-entrypoint-initdb.d/001-schema.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
       interval: 5s
@@ -23,7 +24,7 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
-      APP_ENV: production
+      APP_ENV: development
       DB_HOST: db
       DB_PORT: 3306
       DB_NAME: ${MYSQL_DATABASE:-integrated_erp}
