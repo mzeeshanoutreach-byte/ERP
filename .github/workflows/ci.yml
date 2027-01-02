@@ -127,6 +127,14 @@ jobs:
                   """
               )
               legacy_user_id = cursor.lastrowid
+              cursor.execute(
+                  """
+                  INSERT INTO users (full_name, email, password_hash, role)
+                  VALUES ('CI Legacy Admin', 'ci-legacy-admin@example.invalid',
+                          'migration-test-hash', 'Admin')
+                  """
+              )
+              legacy_admin_user_id = cursor.lastrowid
               cursor.execute("DROP TABLE ops_inventory_movements")
               cursor.execute(
                   """
@@ -232,6 +240,12 @@ jobs:
               assert role_column["COLUMN_TYPE"].startswith("varchar(100)"), role_column
               cursor.execute("SELECT role FROM users WHERE id = %s", (legacy_user_id,))
               assert cursor.fetchone()["role"] == "Site Engineer"
+              cursor.execute("SELECT role FROM users WHERE id = %s", (legacy_admin_user_id,))
+              assert cursor.fetchone()["role"] == "System Administrator"
+              cursor.execute(
+                  "SELECT id FROM roles WHERE role_name IN ('Accountant', 'Executive')"
+              )
+              assert len(cursor.fetchall()) == 2
 
               cursor.execute(
                   "INSERT INTO roles (role_name, description, is_system_role) VALUES (%s, %s, 0)",
@@ -247,7 +261,7 @@ jobs:
 
               cursor.execute("DELETE FROM ops_inventory_movements WHERE item_id = %s", (item_id,))
               cursor.execute("DELETE FROM ops_inventory_items WHERE id = %s", (item_id,))
-              cursor.execute("DELETE FROM users WHERE id = %s", (legacy_user_id,))
+              cursor.execute("DELETE FROM users WHERE id IN (%s, %s)", (legacy_user_id, legacy_admin_user_id))
               cursor.execute("DELETE FROM roles WHERE id = %s", (custom_role_id,))
               connection.commit()
           finally:
