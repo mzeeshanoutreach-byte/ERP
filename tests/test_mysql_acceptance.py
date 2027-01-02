@@ -1150,6 +1150,18 @@ def test_role_management_custom_role_create_edit_assign_and_safe_delete(mysql_ca
     role_id = role_row["id"]
 
     try:
+        connection = _connect()
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
+                "UPDATE users SET role = %s WHERE id = %s",
+                (initial_name, mysql_case["users"]["pm_a"]["id"]),
+            )
+            connection.commit()
+        finally:
+            cursor.close()
+            connection.close()
+
         edited = client.post(
             "/admin/roles",
             data={
@@ -1166,6 +1178,10 @@ def test_role_management_custom_role_create_edit_assign_and_safe_delete(mysql_ca
             "SELECT id FROM roles WHERE id = %s AND role_name = %s",
             (role_id, updated_name),
         )
+        assert _db_row(
+            "SELECT id FROM users WHERE id = %s AND role = %s",
+            (mysql_case["users"]["pm_a"]["id"], updated_name),
+        ), "Renaming a custom role must preserve user account assignments"
 
         permission = _db_row("SELECT id FROM permissions WHERE perm_key = 'employees.view'")
         assert permission, "RBAC employee view permission must be seeded"
@@ -1182,18 +1198,6 @@ def test_role_management_custom_role_create_edit_assign_and_safe_delete(mysql_ca
         )
 
         # Deleting a role assigned to an account must fail closed.
-        connection = _connect()
-        cursor = connection.cursor()
-        try:
-            cursor.execute(
-                "UPDATE users SET role = %s WHERE id = %s",
-                (updated_name, mysql_case["users"]["pm_a"]["id"]),
-            )
-            connection.commit()
-        finally:
-            cursor.close()
-            connection.close()
-
         blocked = client.post(
             "/admin/roles",
             data={"form_type": "delete_role", "role_id": str(role_id)},
