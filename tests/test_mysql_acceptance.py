@@ -1101,3 +1101,31 @@ def test_real_chromium_login_csrf_dashboard_logout_and_mobile_layout(mysql_case)
         server.server_close()
         if previous_testing is not None:
             app.config["TESTING"] = previous_testing
+
+
+def test_dashboard_routes_each_business_role_to_its_authorized_home(mysql_case):
+    client, _headers = _client(mysql_case, "pm_a")
+    user_id = mysql_case["users"]["pm_a"]["id"]
+    connection = _connect()
+    cursor = connection.cursor()
+    try:
+        cases = (
+            ("Managing Director", "/operations/dashboard"),
+            ("Finance Officer", "/admin/finance-management"),
+            ("Accounts Officer", "/admin/invoices-billing"),
+            ("HR/Admin", "/admin/user-management"),
+        )
+        for role, expected_path in cases:
+            cursor.execute("UPDATE users SET role = %s WHERE id = %s", (role, user_id))
+            connection.commit()
+            response = client.get("/dashboard", follow_redirects=False)
+            assert response.status_code == 302, (role, response.status_code, response.get_data(as_text=True))
+            assert response.headers["Location"].endswith(expected_path), (
+                role,
+                response.headers["Location"],
+                expected_path,
+            )
+    finally:
+        cursor.close()
+        connection.close()
+
