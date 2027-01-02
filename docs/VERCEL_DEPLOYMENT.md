@@ -47,7 +47,7 @@ The app creates and closes direct MySQL connections for individual operations; i
 1. Import `muhammadzeeshan-root/ERP` from GitHub in Vercel.
 2. Set Root Directory to the repository root (`.`).
 3. Let Vercel detect the Flask/Python framework. Do not set a custom Build Command or Output Directory.
-4. Set `main` as the Production Branch. Use feature branches and Preview deployments for verification.
+4. Set `main` as the Production Branch. The repository's `vercel.json` enables automatic deployments only for `main` and the dedicated `vercel-preview` branch; ordinary feature/fix branches are intentionally skipped to conserve the team's daily deployment quota. Push the tested commit to `vercel-preview` to produce a Vercel Preview, then merge the accepted commit to `main` for Production.
 5. Select a Function Region near the managed MySQL database.
 6. Add the environment variables below before exposing the deployment.
 7. Deploy and test `/healthz`, `/readyz` and `/login`.
