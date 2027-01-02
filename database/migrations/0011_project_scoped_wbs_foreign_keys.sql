@@ -31,6 +31,43 @@ PREPARE scope_stmt FROM @schedule_project_key_ddl;
 EXECUTE scope_stmt;
 DEALLOCATE PREPARE scope_stmt;
 
+-- Foreign-key child indexes support project-scoped predecessor and WBS lookups.
+SET @task_wbs_scope_index_columns = (
+    SELECT COUNT(*) FROM information_schema.statistics
+    WHERE table_schema = DATABASE() AND table_name = 'ops_schedule_tasks'
+      AND index_name = 'idx_ops_schedule_wbs_node'
+);
+SET @task_wbs_scope_index_ddl = IF(
+    @task_wbs_scope_index_columns = 1,
+    'ALTER TABLE ops_schedule_tasks DROP INDEX idx_ops_schedule_wbs_node, ADD KEY idx_ops_schedule_wbs_node (wbs_node_id, project_code)',
+    IF(
+        @task_wbs_scope_index_columns = 0,
+        'ALTER TABLE ops_schedule_tasks ADD KEY idx_ops_schedule_wbs_node (wbs_node_id, project_code)',
+        'SELECT 1'
+    )
+);
+PREPARE scope_stmt FROM @task_wbs_scope_index_ddl;
+EXECUTE scope_stmt;
+DEALLOCATE PREPARE scope_stmt;
+
+SET @task_predecessor_scope_index_columns = (
+    SELECT COUNT(*) FROM information_schema.statistics
+    WHERE table_schema = DATABASE() AND table_name = 'ops_schedule_tasks'
+      AND index_name = 'idx_ops_schedule_predecessor'
+);
+SET @task_predecessor_scope_index_ddl = IF(
+    @task_predecessor_scope_index_columns = 1,
+    'ALTER TABLE ops_schedule_tasks DROP INDEX idx_ops_schedule_predecessor, ADD KEY idx_ops_schedule_predecessor (predecessor_task_id, project_code)',
+    IF(
+        @task_predecessor_scope_index_columns = 0,
+        'ALTER TABLE ops_schedule_tasks ADD KEY idx_ops_schedule_predecessor (predecessor_task_id, project_code)',
+        'SELECT 1'
+    )
+);
+PREPARE scope_stmt FROM @task_predecessor_scope_index_ddl;
+EXECUTE scope_stmt;
+DEALLOCATE PREPARE scope_stmt;
+
 -- Replace the old id-only self-reference with (parent_id, project_code).
 SET @wbs_parent_fk_columns = (
     SELECT COUNT(*) FROM information_schema.key_column_usage
