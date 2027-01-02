@@ -14,7 +14,7 @@ MODULE_PERMISSIONS = {
     "WBS Management": ["view", "create", "edit", "delete", "export"],
     "Schedule Management": ["view", "create", "edit", "approve", "export"],
     "Progress Management": ["view", "create", "edit", "approve", "export"],
-    "Procurement Management": ["view", "create", "edit", "delete", "approve", "export"],
+    "Procurement Management": ["view", "create", "edit", "delete", "approve", "export", "invoice_match"],
     "Inventory & Store Management": ["view", "create", "edit", "approve", "export"],
     "Quality & Safety Management": ["view", "create", "edit", "approve", "export"],
     "Financial Management": ["view", "create", "view_reports", "approve", "export"],
@@ -136,6 +136,7 @@ ROLE_TEMPLATES = {
     ],
     "Procurement Officer": [
         ("Operations Workspace", ["view"]),
+        ("Procurement Management", ["view", "create", "edit", "approve", "invoice_match", "export"]),
         ("Project Management", ["view"]),
         ("Contractor & Supplier Management", ["view", "create", "edit", "export"]),
         ("Procurement Management", ["view", "create", "edit", "approve", "export"]),
