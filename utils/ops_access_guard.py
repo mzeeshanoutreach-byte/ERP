@@ -41,6 +41,7 @@ OPS_ACTION_PERMISSIONS = {
     "ops_overview.ops_supplier_quote_create_api": "procurement.create",
     "ops_overview.ops_rfq_award_api": "procurement.approve",
     "ops_overview.ops_goods_receipt_create_api": "inventory.create",
+    "ops_overview.ops_supplier_invoice_match_api": "procurement.invoice_match",
     "ops_overview.ops_inventory_create_api": "inventory.create",
     "ops_overview.ops_inventory_adjust_api": "inventory.edit",
     "ops_overview.ops_qs_create_api": "quality.create",
