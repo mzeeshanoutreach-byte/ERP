@@ -1070,3 +1070,4 @@ def test_weighted_wbs_rollup_and_action_permissions_are_integrated():
     assert '"ops_overview.ops_wbs_node_create_api": "wbs.create"' in guard
     assert '"ops_overview.ops_wbs_node_update_api": "wbs.edit"' in guard
     assert '"ops_overview.ops_wbs_node_delete_api": "wbs.delete"' in guard
+    assert '"ops_overview.ops_schedule_task_assign_wbs_api": "schedules.edit"' in guard
