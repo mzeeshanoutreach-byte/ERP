@@ -285,6 +285,10 @@
               <td>
                 {% if po.status in ['Approved', 'Partially Received'] and ('*' in g.admin_permissions or 'inventory.create' in g.admin_permissions) %}
                   <button type="button" class="btn btn-sm btn-po" onclick="openReceiptModal({{ po.id }}, {{ (po.ordered_qty|float - po.received_qty|float)|round(2) }})">Receive Goods</button>
+                {% elif po.status == 'Received' and po.supplier_invoice_id %}
+                  <span class="badge {% if po.supplier_invoice_status == 'Paid' %}badge-approved{% else %}badge-pending{% endif %}">Invoice {{ po.supplier_invoice_status }}</span>
+                {% elif po.status == 'Received' and ('*' in g.admin_permissions or 'procurement.invoice_match' in g.admin_permissions) %}
+                  <button type="button" class="btn btn-sm btn-approve" onclick="openSupplierInvoiceModal({{ po.id }}, {{ po.total_amount }})">Match Supplier Invoice</button>
                 {% else %}<span style="color:var(--text-muted);">—</span>{% endif %}
               </td>
             </tr>
@@ -319,6 +323,33 @@
           </tbody>
         </table>
       </div>
+    </section>
+
+
+    <section class="panel" style="margin-top:14px;">
+      <div class="panel-head">
+        <h2 class="panel-title">Supplier Invoice Matching &amp; Finance</h2>
+        <span style="font-size:12px;color:var(--text-muted);">{{ supplier_invoices|length }} matched invoices</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Supplier Invoice</th><th>PO</th><th>Supplier</th><th>Invoice Date</th><th>Due Date</th><th>Amount</th><th>Match State</th><th>Finance State</th></tr></thead>
+          <tbody>
+          {% for inv in supplier_invoices %}
+            <tr>
+              <td><strong>{{ inv.supplier_invoice_no }}</strong></td><td>{{ inv.po_no }}</td><td>{{ inv.supplier_name }}</td>
+              <td>{{ inv.invoice_date }}</td><td>{{ inv.due_date or '—' }}</td>
+              <td>PKR {{ "{:,.2f}".format(inv.invoice_amount|float) }}</td>
+              <td><span class="badge badge-approved">{{ inv.status }}</span></td>
+              <td><span class="badge {% if inv.finance_status == 'Cleared' %}badge-approved{% else %}badge-pending{% endif %}">{{ inv.finance_status }}</span></td>
+            </tr>
+          {% else %}
+            <tr><td colspan="8">Supplier invoices appear here after matching to a fully received purchase order.</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p style="font-size:11px;color:var(--text-muted);margin-top:10px;">Matching creates a Pending Expense in the finance ledger. The invoice is marked Paid only after a Finance Officer clears that ledger entry.</p>
     </section>
 
   <div id="mrModal" class="modal-backdrop">
@@ -417,6 +448,26 @@
       <div class="modal-actions">
         <button type="button" class="btn btn-light" onclick="closeModal('receiptModal')">Cancel</button>
         <button type="button" class="btn btn-teal" onclick="submitReceipt()">Record Receipt</button>
+      </div>
+    </div>
+  </div>
+
+
+  <div id="supplierInvoiceModal" class="modal-backdrop">
+    <div class="modal-card">
+      <h3 style="font-size:15px;color:var(--navy);">Match Supplier Invoice to Purchase Order</h3>
+      <input type="hidden" id="supplierInvoicePoId">
+      <div class="modal-grid">
+        <div class="field"><label for="supplierInvoiceNo">Supplier Invoice Number</label><input id="supplierInvoiceNo" maxlength="60" required></div>
+        <div class="field"><label for="supplierInvoiceAmount">Invoice Amount (PKR)</label><input id="supplierInvoiceAmount" type="number" step="0.01" min="0.01" required></div>
+        <div class="field"><label for="supplierInvoiceDate">Invoice Date</label><input id="supplierInvoiceDate" type="date" required></div>
+        <div class="field"><label for="supplierInvoiceDue">Payment Due Date</label><input id="supplierInvoiceDue" type="date"></div>
+      </div>
+      <div class="field"><label for="supplierInvoiceNotes">Notes / Supporting Reference</label><textarea id="supplierInvoiceNotes" rows="2" maxlength="2000"></textarea></div>
+      <p style="font-size:11px;color:var(--text-muted);">The PO must be fully received. Invoice amount must match the approved PO total. Matching records a Pending Expense; finance clearance is separate.</p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-light" onclick="closeModal('supplierInvoiceModal')">Cancel</button>
+        <button type="button" class="btn btn-teal" onclick="submitSupplierInvoice()">Match &amp; Post Expense</button>
       </div>
     </div>
   </div>
@@ -537,6 +588,28 @@
       };
       await postProcurement(\`/operations/api/purchase-orders/\${poId}/goods-receipts\`, payload, "Could not record goods receipt.");
     }
+
+    function openSupplierInvoiceModal(poId, poAmount) {
+      document.getElementById("supplierInvoicePoId").value = poId;
+      document.getElementById("supplierInvoiceNo").value = "";
+      document.getElementById("supplierInvoiceAmount").value = Number(poAmount).toFixed(2);
+      document.getElementById("supplierInvoiceDate").value = "";
+      document.getElementById("supplierInvoiceDue").value = "";
+      document.getElementById("supplierInvoiceNotes").value = "";
+      openModal("supplierInvoiceModal");
+    }
+    async function submitSupplierInvoice() {
+      const poId = document.getElementById("supplierInvoicePoId").value;
+      const payload = {
+        supplier_invoice_no: document.getElementById("supplierInvoiceNo").value.trim(),
+        invoice_amount: document.getElementById("supplierInvoiceAmount").value,
+        invoice_date: document.getElementById("supplierInvoiceDate").value,
+        due_date: document.getElementById("supplierInvoiceDue").value,
+        notes: document.getElementById("supplierInvoiceNotes").value.trim()
+      };
+      await postProcurement(\`/operations/api/purchase-orders/\${poId}/supplier-invoice\`, payload, "Could not match supplier invoice.");
+    }
+
   </script>
 </body>
 </html>
