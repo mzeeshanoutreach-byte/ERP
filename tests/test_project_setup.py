@@ -295,6 +295,18 @@ def test_csrf_guard_accepts_the_session_token_for_ajax(monkeypatch):
     cursor.close.assert_called_once()
     connection.close.assert_called_once()
 
+def test_dashboard_copy_and_role_shortcuts_are_not_hardcoded_to_administrators():
+    dashboard = (ROOT / "templates" / "dashboard.html").read_text(encoding="utf-8")
+    assert "<title>Dashboard | Integrated ERP</title>" in dashboard
+    assert "Welcome back, {{ full_name }}" in dashboard
+    assert "Welcome back, System Administrator" not in dashboard
+    quick_actions_start = dashboard.index("<!-- === [MODULE: QUICK ACTIONS] === -->")
+    quick_actions_end = dashboard.index("<!-- === [MODULE: DEPARTMENT OVERVIEW CARDS] === -->")
+    quick_actions = dashboard[quick_actions_start:quick_actions_end]
+    assert "{% if is_admin_user %}" in quick_actions
+    assert "{% endif %}" in quick_actions
+
+
 def test_post_forms_and_pages_wire_the_csrf_token():
     for path in (ROOT / "templates").rglob("*.html"):
         if "partials" in path.parts:
