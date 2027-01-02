@@ -6,21 +6,25 @@ The supplied dump identifies MySQL 8.0.46. The schema uses InnoDB, `utf8mb4`, My
 
 ## Schema snapshot
 
-`database/schema.sql` defines 36 tables and contains **no INSERT statements or application records**. This is deliberate: the uploaded database dump included user names, email addresses, phone numbers and password hashes. Those records are not safe to publish as part of a public repository. Create the first System Administrator locally with `python -m scripts.bootstrap_admin` after importing the schema.
+`database/schema.sql` defines 44 tables and contains **no INSERT statements or application records**. This is deliberate: the uploaded database dump included user names, email addresses, phone numbers and password hashes. Those records are not safe to publish as part of a public repository. Create the first System Administrator locally with `python -m scripts.bootstrap_admin` after importing the schema.
 
 The schema file is a baseline for a fresh, empty database. It deliberately does not issue `CREATE DATABASE` or `USE`; the caller/import tool must select the target database first. This allows hosted providers to import into the configured database without requiring database-creation privileges. The local example selects `integrated_erp` on the mysql command line, and Docker selects `MYSQL_DATABASE` for init scripts. It is not a migration for an existing installation. Back up an existing database before applying future schema changes.
 
 ## Incremental migrations
 
-The clean-install snapshot includes the operational project status enum and inventory movement ledger. Existing installations created from the earlier snapshot must apply numbered migrations in order. **Do not re-import the clean-install schema into an existing database.** Take and verify a database backup first, then run:
+The clean-install snapshot includes the current operational status fields, inventory movement ledger, RFQ/quotation/purchase-order/goods-receipt tables, supplier invoice finance link and migration ledger. Existing installations must apply numbered migrations in order. **Do not re-import the clean-install schema into an existing database.** Take and verify a backup first, then run the repository migrator from a trusted deployment environment with the target DB variables configured:
 
 ```bash
-mysql -u erp_migrator -p integrated_erp < database/migrations/0002_ops_project_statuses.sql
-mysql -u erp_migrator -p integrated_erp < database/migrations/0003_inventory_movement_ledger.sql
-mysql -u erp_migrator -p integrated_erp < database/migrations/0004_session_version_revocation.sql
+python -m scripts.migrate
 ```
 
-Migration 0003 creates the inventory movement table and carries forward every existing non-zero on-hand balance as an opening entry. Migration 0004 adds the database-backed session version used to revoke older signed browser sessions after a password reset/change, role change, lockout or account status/security change. Both migrations are additive and safe to re-run. The repository does not yet have a general-purpose migration tracking/runner; record applied migration numbers in the deployment change log. Review future migrations against the exact production MySQL version in staging. The readiness endpoint now checks that both required schema additions are present before it reports the application ready.
+The migrator acquires a MySQL advisory lock, seeds the RBAC catalogue, applies migrations `0002`–`0009` in numeric order, records each version and SHA-256 checksum in `schema_migrations`, and refuses to run if an already-applied migration file has been edited. All repository migrations are designed to be safely retried. Do not edit an applied migration; create a new numbered migration instead. The first-administrator bootstrap also runs outstanding migrations before creating the account:
+
+```bash
+python -m scripts.bootstrap_admin
+```
+
+Migration 0003 backfills non-zero inventory balances as opening ledger movements. Migration 0004 adds database-backed session revocation. Migration 0008 adds the supplier-sourcing, PO and goods-receipt lifecycle. Migration 0009 links supplier invoices to Pending Expense entries in the finance ledger; the linked invoice becomes Paid only when Finance clears that entry. Review migration changes against the exact production MySQL version in a disposable staging database before rollout. The readiness endpoint refuses traffic when the required inventory, procurement and supplier-invoice tables are absent.
 
 
 ## Local MySQL setup
@@ -40,7 +44,7 @@ Then import the schema using an account with DDL permission:
 mysql -u root -p integrated_erp < database/schema.sql
 ```
 
-Configure `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD` and `DB_NAME` in `.env`. Run `python -m utils.rbac_setup` (also called by the bootstrap script) to seed roles and permissions, then `python -m scripts.bootstrap_admin` to create the first administrator.
+Configure `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD` and `DB_NAME` in `.env`. Run `python -m scripts.bootstrap_admin` to apply outstanding migrations, seed roles and permissions, and create the first System Administrator interactively.
 
 ## Important model limitations
 
@@ -48,7 +52,8 @@ Configure `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD` and `DB_NAME` in `.env`
 - Operational tables generally use `project_code`; `user_project_assignments` uses an integer `project_id` without a foreign key to the operational project table.
 - `ops_schedule_tasks` has a textual `wbs_code`, not a hierarchical WBS relation.
 - Financial and invoice records are not consistently related to a canonical project or each other through foreign keys.
-- The schema does not yet model full RFQ/quotation/PO/goods-receipt/payment states, certification/retention billing, P6 baselines/relationships, or weighted progress phases.
+- Procurement now supports material request approval, RFQ issue, supplier quotation capture, quotation award, PO creation, partial/rejected goods receipts, accepted-stock ledger posting and supplier invoice matching to a fully received PO. Matching posts a Pending Expense; Finance clearance marks the invoice Paid. The current model is one material-request line per RFQ/PO/invoice and does not yet cover multi-line requisitions, scoring/approval matrices, invoice variance/credit notes, partial payments, retention or supplier statement reconciliation.
+- The system still lacks canonical project/cost-code/contract relationships, certified billing and retention workflows, P6 baselines/relationships, hierarchical weighted progress phases, and full procurement/store valuation and transfer models.
 
 Before new modules depend on these models, introduce versioned migrations that define canonical project IDs and explicit FK relationships. Do not modify the baseline schema casually after other installations have been created.
 
