@@ -337,7 +337,8 @@
                       </td>
                       <td>
                         <div class="action-btns">
-                          <button type="button" class="btn-sm"
+                          {% if '*' in g.admin_permissions or 'vendors.edit' in g.admin_permissions %}
+<button type="button" class="btn-sm"
                             data-id="{{ row.id }}"
                             data-name="{{ row.name|e }}"
                             data-type="{{ row.type }}"
@@ -345,8 +346,8 @@
                             data-email="{{ row.email|e }}"
                             data-status="{{ row.status }}"
                             data-notes="{{ (row.notes or '')|e }}"
-                            {% if '*' in g.admin_permissions or 'vendors.edit' in g.admin_permissions %}
-onclick="openPartnerModal(this)">Edit</button>
+                            onclick="openPartnerModal(this)">Edit</button>
+{% endif %}
 {% endif %}
                           {% if '*' in g.admin_permissions or 'vendors.delete' in g.admin_permissions %}
 <button type="button" class="btn-sm danger" onclick="deletePartner({{ row.id }})">Delete</button>
