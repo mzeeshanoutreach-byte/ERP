@@ -189,6 +189,113 @@ def _write_audit(cursor, actor_id, action, entity_id, details, module_name="ERP"
     )
 
 
+def _sync_employee_user_link(cursor, employee_id=None, user_id=None):
+    """Maintain the unique, reciprocal employee <-> login-account relationship.
+
+    A relationship cannot be silently stolen from another employee/account.
+    Pass (employee_id, user_id) to link, (employee_id, None) to unlink from the
+    employee side, or (None, user_id) to unlink from the account side.
+    """
+    employee_id = int(employee_id) if employee_id else None
+    user_id = int(user_id) if user_id else None
+    if employee_id is None and user_id is None:
+        return
+
+    user = None
+    employee = None
+    hinted_user_id = None
+
+    if user_id is not None:
+        cursor.execute(
+            "SELECT id, employee_id FROM users WHERE id = %s FOR UPDATE",
+            (user_id,),
+        )
+        user = cursor.fetchone()
+        if not user:
+            raise ValueError("The selected login account does not exist.")
+
+    if employee_id is not None and user_id is None:
+        # Discover the old link without locking the employee first. All
+        # subsequent relationship locks are then acquired user-before-employee.
+        cursor.execute("SELECT user_id FROM employees WHERE id = %s", (employee_id,))
+        hint = cursor.fetchone()
+        if not hint:
+            raise ValueError("The selected employee record does not exist.")
+        hinted_user_id = hint.get("user_id")
+        if not hinted_user_id:
+            cursor.execute(
+                "SELECT id FROM users WHERE employee_id = %s LIMIT 1",
+                (employee_id,),
+            )
+            mirror = cursor.fetchone()
+            hinted_user_id = mirror.get("id") if mirror else None
+        if hinted_user_id:
+            cursor.execute(
+                "SELECT id, employee_id FROM users WHERE id = %s FOR UPDATE",
+                (hinted_user_id,),
+            )
+            user = cursor.fetchone()
+
+    if user_id is not None and employee_id is None:
+        employee_id = user.get("employee_id")
+
+    if employee_id is not None:
+        cursor.execute(
+            "SELECT id, user_id FROM employees WHERE id = %s FOR UPDATE",
+            (employee_id,),
+        )
+        employee = cursor.fetchone()
+        if not employee:
+            raise ValueError("The selected employee record does not exist.")
+
+    if employee_id is None:
+        # Account-side unlink when the user had an existing employee.
+        old_employee_id = user.get("employee_id") if user else None
+        if old_employee_id:
+            raise ValueError("The account's employee reference could not be resolved. Review the employee link before unlinking.")
+        cursor.execute("UPDATE users SET employee_id = NULL WHERE id = %s", (user_id,))
+        return
+
+    employee_user_id = employee.get("user_id") if employee else None
+    user_employee_id = user.get("employee_id") if user else None
+
+    if user_id is None:
+        # Employee-side unlink. The current reciprocal user row must match the
+        # employee link discovered before acquiring the employee lock.
+        if employee_user_id and hinted_user_id and int(employee_user_id) != int(hinted_user_id):
+            raise ValueError("The employee login link changed concurrently. Refresh and try again.")
+        linked_user_id = employee_user_id or hinted_user_id
+        if linked_user_id:
+            if not user or int(user.get("id") or 0) != int(linked_user_id):
+                raise ValueError("The employee login link changed concurrently. Refresh and try again.")
+            if user_employee_id not in (None, employee_id):
+                raise ValueError("The linked login account points to a different employee. Reconcile the identity link first.")
+            cursor.execute(
+                "UPDATE users SET employee_id = NULL WHERE id = %s AND employee_id = %s",
+                (linked_user_id, employee_id),
+            )
+        elif user_employee_id == employee_id:
+            cursor.execute("UPDATE users SET employee_id = NULL WHERE id = %s", (user["id"],))
+        cursor.execute("UPDATE employees SET user_id = NULL WHERE id = %s", (employee_id,))
+        return
+
+    if not employee or not user:
+        raise ValueError("Both an employee record and a login account are required.")
+    if employee_user_id not in (None, user_id):
+        raise ValueError("This employee is already linked to another login account. Unlink it first.")
+    if user_employee_id not in (None, employee_id):
+        raise ValueError("This login account is already linked to another employee. Unlink it first.")
+
+    cursor.execute(
+        "UPDATE employees SET user_id = %s WHERE id = %s",
+        (user_id, employee_id),
+    )
+    cursor.execute(
+        "UPDATE users SET employee_id = %s WHERE id = %s",
+        (employee_id, user_id),
+    )
+
+
 def _issue_password_setup_token(cursor, target_user_id, actor_id, hours=24):
     raw_token = secrets.token_urlsafe(32)
     token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
