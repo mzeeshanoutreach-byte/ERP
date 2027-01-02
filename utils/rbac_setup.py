@@ -138,7 +138,7 @@ ROLE_TEMPLATES = {
         ("Notifications", ["view"]),
     ],
     "HR/Admin": [
-        ("User Management", ["view", "create", "edit"]),
+        ("User Management", ["view"]),
         ("Employee Management", ["view", "create", "edit", "delete", "export"]),
         ("Department Management", ["view", "create", "edit"]),
         ("Notifications", ["view", "manage"]),
