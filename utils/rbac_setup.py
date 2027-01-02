@@ -96,7 +96,7 @@ ROLE_TEMPLATES = {
         ("Procurement Management", ["view", "create", "approve"]),
         ("Inventory & Store Management", ["view", "create", "edit"]),
         ("Quality & Safety Management", ["view", "create", "edit"]),
-        ("WBS Management", ["view", "create", "edit", "export"]),
+        ("WBS Management", ["view", "create", "edit", "delete", "export"]),
         ("Schedule Management", ["view", "create", "edit", "approve", "export"]),
         ("Progress Management", ["view", "create", "edit", "approve", "export"]),
         ("Project Documents", ["view", "upload", "edit", "approve"]),
