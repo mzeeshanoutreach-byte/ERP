@@ -6,16 +6,20 @@ import sys
 from werkzeug.security import generate_password_hash
 
 from db import get_db_connection
-from utils.rbac_setup import seed_rbac
+from scripts.migrate import apply_migrations
 
 
 EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 
 
 def main() -> int:
-    print("Initializing built-in ERP roles and permissions...")
-    summary = seed_rbac(apply_default_role_templates=True)
-    print(f"RBAC ready: {summary['roles_total']} roles, {summary['permissions_total']} permissions")
+    print("Applying database migrations and initializing built-in ERP roles and permissions...")
+    summary = apply_migrations()
+    print(
+        f"Database ready: {len(summary['applied'])} migrations applied, "
+        f"{len(summary['skipped'])} already applied; "
+        f"{summary['roles_total']} roles and {summary['permissions_total']} permissions available."
+    )
 
     full_name = input("Administrator full name: ").strip()
     email = input("Administrator email: ").strip().lower()
