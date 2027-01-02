@@ -40,9 +40,11 @@
 
 ## Phase 4 — Procurement and stores
 
-- [ ] Connect material requisitions, RFQs, supplier quotations, bid comparison and selection.
-- [ ] Implement purchase orders, multi-level approvals, goods receipts, rejected/short quantities and supplier invoices.
-- [ ] Replace quantity-only stock adjustments with an append-only inventory movement ledger.
+- [x] Connect approved material requisitions to project-scoped RFQs, supplier quotation capture, side-by-side quotation listing and award selection.
+- [x] Create approved purchase orders from selected quotations, record partial/short/rejected goods receipts, and post accepted quantities into the project inventory movement ledger.
+- [x] Match one supplier invoice to a fully received PO and post a Pending Expense into finance; finance clearance marks the linked invoice Paid.
+- [ ] Add multi-line requisitions/POs, configurable multi-level approvals, invoice variances/credit notes, partial payments, retention and supplier statement reconciliation.
+- [x] Replace quantity-only stock adjustments with an append-only inventory movement ledger, and post accepted goods receipt quantities into the same ledger.
 - [ ] Add warehouse/bin, lot/serial, reservations, issue/return and valuation rules.
 - [ ] Reconcile `store_inventory` and `ops_inventory_items`.
 
@@ -63,7 +65,7 @@
 
 ## Phase 7 — Production operations
 
-- [ ] Add a consistent permission service for module/action checks across every route.
+- [ ] Consolidate administrator and operations permission resolvers into one shared policy service; complete route-wide action and indirect-object authorization tests.
 - [ ] Add shared login/reset rate limits and a tested Content Security Policy; complete a route-by-route audit of session-version guard coverage.
 - [ ] Add transactional audit/outbox behavior and durable event delivery.
 - [ ] Integrate managed backup/PITR monitoring and test restore drills.
@@ -92,8 +94,8 @@
 ## Remaining inventory and procurement work
 
 - Unify the legacy administration inventory table and project-scoped operations inventory through a controlled data migration.
-- Complete request-to-RFQ-to-PO-to-goods-receipt-to-inspection-to-issue/return workflows and supplier invoice matching.
-- Add inter-store transfers, stock reservations/allocations, and lot/batch or serial tracking where the business requires it.
+- Extend the current single-line procurement flow to multi-line requisitions/POs, weighted bid evaluations, approval matrices, partial supplier invoicing, credit notes, invoice variance and supplier statement reconciliation.
+- Add inter-store transfers, stock reservations/allocations, returns, warehouse/bin, lot/batch or serial tracking and valuation where the business requires it.
 
 
 ## Audit branch implementation update
@@ -101,3 +103,14 @@
 The following security and usability foundations have now been implemented on `audit/vercel-deployment-readiness`: shared responsive interface styling across local/Vercel static assets; role-aware admin and operations navigation; database-driven administrator action permissions; custom-role schema migration; governed role maintenance; and separate audited finance, procurement and invoice state transitions.
 
 These items remain **release gates**, not completed claims: database-backed operational RBAC with project-scope enforcement, route-wide negative authorization tests, abuse/rate limiting and security-header hardening, consolidation of legacy data models, full Project 1 functional lifecycle, real backup/restore, and private Vercel Preview/production-like end-to-end verification. See `PRODUCTION_AUDIT.md` and `VERCEL_DEPLOYMENT.md` for the verification requirements.
+
+## Latest implementation tranche — procurement, finance and migration operations
+
+- [x] Implement project-scoped material request approval, RFQ creation and supplier quotation capture.
+- [x] Award a selected supplier quotation into an approved PO and store the commercial totals/PO line.
+- [x] Record multiple/partial goods receipts with accepted and rejected quantities; only accepted goods increase stock.
+- [x] Post accepted goods through the inventory movement ledger and update PO/material-request fulfilment states in the same transaction.
+- [x] Match supplier invoices only after full accepted PO receipt; post a Pending Expense into the existing finance ledger.
+- [x] Mark the linked supplier invoice Paid only when a Finance clearance action clears the related ledger entry.
+- [x] Add a checksum-aware migration ledger and serialized `python -m scripts.migrate` deployment command; first-admin bootstrap applies outstanding migrations.
+- [ ] Complete managed Vercel Preview verification, migration execution against the intended hosted MySQL service, and full release-gate sign-off.
