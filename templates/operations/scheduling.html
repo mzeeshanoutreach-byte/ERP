@@ -255,7 +255,7 @@
                   </td>
                   <td style="white-space:nowrap;">
                     {% if not t.wbs_node_id and t.project_code in wbs_project_codes and ('*' in g.admin_permissions or 'schedules.edit' in g.admin_permissions) %}
-                      <button type="button" class="btn btn-sm btn-light" onclick="openAssignWbsModal({{ t.id }}, {{ t.project_code|tojson }})">Assign to WBS</button>
+                      <button type="button" class="btn btn-sm btn-light" onclick='openAssignWbsModal({{ t.id }}, {{ t.project_code|tojson }})'>Assign to WBS</button>
                     {% endif %}
                     {% if '*' in g.admin_permissions or 'progress.edit' in g.admin_permissions %}
                       <button type="button" class="btn btn-sm btn-light" onclick="openProgressModal({{ t.id }}, {{ t.actual_pct|float }})">Update progress</button>
