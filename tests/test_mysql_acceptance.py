@@ -319,11 +319,39 @@ def test_admin_master_data_create_update_read_delete_round_trip(mysql_case):
     response = client.post("/admin/api/procurement", json=procurement_payload, headers=headers)
     assert response.status_code == 200, response.get_data(as_text=True)
     procurement_id = response.get_json()["id"]
-    procurement_payload.update({"id": procurement_id, "quantity": 12, "status": "Approved"})
-    assert client.post("/admin/api/procurement", json=procurement_payload, headers=headers).status_code == 200
-    assert _db_row("SELECT quantity, status FROM procurement_requests WHERE id=%s", (procurement_id,))["quantity"] == 12
+    procurement_payload.update({"id": procurement_id, "quantity": 12, "status": "Pending"})
+    edit_pending = client.post("/admin/api/procurement", json=procurement_payload, headers=headers)
+    assert edit_pending.status_code == 200, edit_pending.get_data(as_text=True)
+    direct_approval = client.post(
+        "/admin/api/procurement",
+        json={**procurement_payload, "status": "Approved"},
+        headers=headers,
+    )
+    assert direct_approval.status_code == 400
+
+    approved = client.post(
+        f"/admin/api/procurement/{procurement_id}/transition",
+        json={"status": "Approved"},
+        headers=headers,
+    )
+    assert approved.status_code == 200, approved.get_data(as_text=True)
+    blocked_edit = client.post(
+        "/admin/api/procurement",
+        json={**procurement_payload, "quantity": 15},
+        headers=headers,
+    )
+    assert blocked_edit.status_code == 409
+
+    ordered = client.post(
+        f"/admin/api/procurement/{procurement_id}/transition",
+        json={"status": "Ordered"},
+        headers=headers,
+    )
+    assert ordered.status_code == 200, ordered.get_data(as_text=True)
+    record = _db_row("SELECT quantity, status FROM procurement_requests WHERE id=%s", (procurement_id,))
+    assert record["quantity"] == 12 and record["status"] == "Ordered"
     assert client.get("/admin/procurement").status_code == 200
-    assert client.delete(f"/admin/api/procurement/{procurement_id}", headers=headers).status_code == 200
+    assert client.delete(f"/admin/api/procurement/{procurement_id}", headers=headers).status_code == 409
 
     # Legacy store inventory CRUD.
     item_code = f"IT-{suffix}"
@@ -414,9 +442,16 @@ def test_finance_ledger_validates_amounts_and_only_cleared_entries_affect_kpis(m
         "category": "Acceptance",
         "title": prefix,
     }
-    cleared = client.post(
+    direct_clear = client.post(
         "/admin/api/finance-transactions",
         json={**base, "entry_type": "Revenue", "amount": "100.00", "status": "Cleared"},
+        headers=headers,
+    )
+    assert direct_clear.status_code == 400, direct_clear.get_data(as_text=True)
+
+    awaiting_clear = client.post(
+        "/admin/api/finance-transactions",
+        json={**base, "entry_type": "Revenue", "amount": "100.00", "status": "Pending"},
         headers=headers,
     )
     pending = client.post(
@@ -424,8 +459,17 @@ def test_finance_ledger_validates_amounts_and_only_cleared_entries_affect_kpis(m
         json={**base, "title": prefix + " pending", "entry_type": "Expense", "amount": "900.00", "status": "Pending"},
         headers=headers,
     )
-    assert cleared.status_code == 200, cleared.get_data(as_text=True)
+    assert awaiting_clear.status_code == 200, awaiting_clear.get_data(as_text=True)
     assert pending.status_code == 200, pending.get_data(as_text=True)
+
+    entry_id = awaiting_clear.get_json()["id"]
+    clear_response = client.post(
+        f"/admin/api/finance-transactions/{entry_id}/clear",
+        json={},
+        headers=headers,
+    )
+    assert clear_response.status_code == 200, clear_response.get_data(as_text=True)
+    assert clear_response.get_json()["status"] == "Cleared"
 
     page = client.get("/admin/finance-management")
     assert page.status_code == 200
