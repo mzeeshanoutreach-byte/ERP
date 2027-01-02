@@ -49,7 +49,7 @@ SYSTEM_ADMIN_ONLY_ENDPOINTS = {
 }
 
 
-def resolve_admin_permission(endpoint: str | None, method: str, form=None, json_data=None) -> str | None:
+def resolve_admin_permission(endpoint: str | None, method: str, form=None, json_data=None, role: str | None = None) -> str | None:
     """Return the required permission key, or None for System Administrator-only.
 
     Form and JSON mappings are read-only request data supplied by Flask.
@@ -60,6 +60,12 @@ def resolve_admin_permission(endpoint: str | None, method: str, form=None, json_
     method = (method or "GET").upper()
     form = form or {}
     data = json_data or {}
+    normalized_role = " ".join(str(role or "").lower().replace("_", " ").replace("-", " ").split())
+
+    # The legacy procurement register has no project identity. Project Managers
+    # must use the project-scoped operational material-request workflow instead.
+    if endpoint == "admin.procurement_management" and normalized_role == "project manager":
+        return None
 
     if endpoint in SYSTEM_ADMIN_ONLY_ENDPOINTS:
         return None
