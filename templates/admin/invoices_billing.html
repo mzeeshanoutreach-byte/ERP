@@ -349,7 +349,6 @@
                             data-notes="{{ (row.notes or '')|e }}"
                             onclick="openInvoiceModal(this)">Edit</button>
 {% endif %}
-{% endif %}
                           {% if '*' in g.admin_permissions or 'accounts.delete' in g.admin_permissions %}
 <button type="button" class="btn-sm danger" onclick="deleteInvoice({{ row.id }})">Delete</button>
 {% endif %}
