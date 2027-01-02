@@ -1250,3 +1250,67 @@ def test_role_management_custom_role_create_edit_assign_and_safe_delete(mysql_ca
             cursor.close()
             connection.close()
 
+
+
+def test_role_view_permission_does_not_allow_role_mutations(mysql_case):
+    client, headers = _client(mysql_case, "pm_a")
+    user = mysql_case["users"]["pm_a"]
+    original_role = user["role"]
+    role_name = f"IT Read Only Role Viewer {mysql_case['suffix']}"
+
+    connection = _connect()
+    cursor = connection.cursor()
+    try:
+        cursor.execute(
+            "INSERT INTO roles (role_name, description, is_system_role) VALUES (%s, %s, 0)",
+            (role_name, "Read-only RBAC acceptance role"),
+        )
+        role_id = cursor.lastrowid
+        cursor.execute("SELECT id FROM permissions WHERE perm_key = 'roles.view'")
+        permission = cursor.fetchone()
+        assert permission, "RBAC roles.view permission must be seeded"
+        cursor.execute(
+            "INSERT INTO role_permissions (role_id, permission_id) VALUES (%s, %s)",
+            (role_id, permission[0]),
+        )
+        cursor.execute("UPDATE users SET role = %s WHERE id = %s", (role_name, user["id"]))
+        connection.commit()
+    finally:
+        cursor.close()
+        connection.close()
+
+    try:
+        page = client.get("/admin/roles")
+        assert page.status_code == 200, page.get_data(as_text=True)
+        html = page.get_data(as_text=True)
+        assert "Read-only permission matrix" in html
+        assert "Save permissions" not in html
+        assert "Add Role" not in html
+
+        update_denied = client.post(
+            f"/admin/roles/{role_id}/permissions",
+            data={"permission_ids": []},
+            headers=headers,
+            follow_redirects=False,
+        )
+        assert update_denied.status_code == 403
+
+        create_denied = client.post(
+            "/admin/roles/create",
+            data={"role_name": f"Forbidden Role {mysql_case['suffix']}"},
+            headers=headers,
+            follow_redirects=False,
+        )
+        assert create_denied.status_code == 403
+    finally:
+        connection = _connect()
+        cursor = connection.cursor()
+        try:
+            cursor.execute("UPDATE users SET role = %s WHERE id = %s", (original_role, user["id"]))
+            cursor.execute("DELETE FROM role_permissions WHERE role_id = %s", (role_id,))
+            cursor.execute("DELETE FROM roles WHERE id = %s AND is_system_role = 0", (role_id,))
+            connection.commit()
+        finally:
+            cursor.close()
+            connection.close()
+
