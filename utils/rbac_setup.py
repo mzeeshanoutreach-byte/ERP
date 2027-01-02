@@ -107,7 +107,7 @@ ROLE_TEMPLATES = {
     "Planning Engineer": [
         ("Operations Workspace", ["view"]),
         ("Project Management", ["view"]),
-        ("WBS Management", ["view", "create", "edit", "export"]),
+        ("WBS Management", ["view", "create", "edit", "delete", "export"]),
         ("Schedule Management", ["view", "create", "edit", "export"]),
         ("Progress Management", ["view", "create", "edit", "export"]),
         ("Primavera P6 Import/Export", ["view", "import", "export"]),
