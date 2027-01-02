@@ -805,3 +805,33 @@ body.erp-auth-page {
   .donut-wrap { gap: 12px; }
   .donut-box { width: 132px; height: 132px; flex-basis: 132px; }
 }
+
+
+/* Compact typographic navigation markers used by the permission-aware sidebar. */
+.sidebar .nav-code {
+  display: inline-grid;
+  place-items: center;
+  width: 23px;
+  height: 23px;
+  min-width: 23px;
+  border: 1px solid rgba(213, 232, 228, .16);
+  border-radius: 7px;
+  background: rgba(236, 247, 244, .08);
+  color: #c9e1db;
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: .035em;
+  line-height: 1;
+}
+.sidebar .nav-link.active .nav-code {
+  border-color: rgba(184, 225, 215, .25);
+  background: rgba(207, 239, 231, .13);
+  color: #e8f7f1;
+}
+.sidebar .logout-form { margin: 0; }
+.sidebar .logout-form button.nav-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+}
