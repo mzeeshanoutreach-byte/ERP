@@ -76,6 +76,9 @@ def resolve_admin_permission(endpoint: str | None, method: str, form=None, json_
     if method in {"GET", "HEAD"}:
         return ADMIN_VIEW_PERMISSIONS.get(endpoint)
 
+    if method == "DELETE" and endpoint == "admin.delete_department_api":
+        return "departments.delete"
+
     if method == "POST":
         if endpoint == "admin.user_management":
             return None
@@ -108,9 +111,6 @@ def resolve_admin_permission(endpoint: str | None, method: str, form=None, json_
             if action != "save_department":
                 return None
             return "departments.edit" if form.get("dept_id") else "departments.create"
-
-        if endpoint == "admin.delete_department_api" and method == "DELETE":
-            return "departments.delete"
 
         if endpoint == "admin.save_client_consultant_api":
             return "clients.edit" if data.get("id") else "clients.create"
