@@ -24,7 +24,8 @@ from werkzeug.security import generate_password_hash
 
 from db import get_db_connection
 from utils.audit_helpers import log_audit_event
-from utils.auth_helpers import get_company_settings, login_required, permission_required
+from utils.auth_helpers import get_company_settings, login_required
+from utils.admin_access import resolve_admin_permission
 
 admin_bp = Blueprint("admin", __name__, url_prefix="/admin")
 
@@ -53,22 +54,76 @@ def _wants_json_response():
     )
 
 
-def admin_required(fn):
+def admin_action_required(fn):
+    """Enforce a current database-backed permission for each admin route action.
+
+    System Administrator remains the only blanket bypass. Every other role
+    must hold the precise module/action permission resolved from the route.
+    Unknown actions are denied by default.
+    """
     @wraps(fn)
     def wrapper(*args, **kwargs):
-        if "user_id" not in session:
+        user_id = session.get("user_id")
+        if not user_id:
             if _wants_json_response():
                 return jsonify({"ok": False, "message": "Authentication required."}), 401
-            flash("Please log in to access this page.", "warning")
+            flash("Please sign in to continue.", "warning")
             return redirect(url_for("auth.login"))
 
-        role = (session.get("role") or "").strip().lower().replace("_", " ")
-        if role not in ADMIN_ROLES:
-            if _wants_json_response():
-                return jsonify({"ok": False, "message": "Administrator access required."}), 403
-            flash("Access denied: Administrator privileges required.", "danger")
-            return redirect(url_for("auth.dashboard"))
+        conn = None
+        cursor = None
+        allowed = False
+        permission_key = resolve_admin_permission(
+            request.endpoint,
+            request.method,
+            form=request.form,
+            json_data=request.get_json(silent=True) or {},
+        )
+        try:
+            conn = get_db_connection()
+            cursor = conn.cursor(dictionary=True)
+            cursor.execute("SELECT role FROM users WHERE id = %s AND is_active = 1 LIMIT 1", (user_id,))
+            account = cursor.fetchone()
+            if not account:
+                if _wants_json_response():
+                    return jsonify({"ok": False, "message": "The account is unavailable."}), 401
+                flash("Your account is unavailable. Please sign in again.", "warning")
+                return redirect(url_for("auth.login"))
 
+            role = " ".join(str(account.get("role") or "").lower().replace("_", " ").replace("-", " ").split())
+            if role in ADMIN_ROLES:
+                allowed = True
+            elif permission_key:
+                cursor.execute(
+                    """
+                    SELECT 1
+                    FROM roles r
+                    JOIN role_permissions rp ON rp.role_id = r.id
+                    JOIN permissions p ON p.id = rp.permission_id
+                    WHERE LOWER(TRIM(r.role_name)) = LOWER(TRIM(%s))
+                      AND p.perm_key = %s
+                    LIMIT 1
+                    """,
+                    (account.get("role") or "", permission_key),
+                )
+                allowed = cursor.fetchone() is not None
+        except Exception:
+            current_app.logger.exception("Administrator permission check failed.")
+            if _wants_json_response():
+                return jsonify({"ok": False, "message": "Access could not be verified. Please try again."}), 503
+            flash("Access could not be verified. Please try again.", "danger")
+            return redirect(url_for("auth.dashboard"))
+        finally:
+            if cursor:
+                cursor.close()
+            if conn and conn.is_connected():
+                conn.close()
+
+        if not allowed:
+            if _wants_json_response():
+                return jsonify({"ok": False, "message": "You do not have permission to perform this action."}), 403
+            flash("You do not have permission to perform this action.", "danger")
+            return redirect(url_for("auth.dashboard"))
         return fn(*args, **kwargs)
 
     return wrapper
@@ -193,7 +248,7 @@ def _load_projects(cursor):
 
 @admin_bp.route("/user-management", methods=["GET", "POST"])
 @login_required
-@admin_required
+@admin_action_required
 def user_management():
     conn = None
     cursor = None
@@ -617,8 +672,7 @@ def user_management():
 
 @admin_bp.route("/employees", methods=["GET", "POST"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def employees_management():
     conn = None
     cursor = None
@@ -901,8 +955,7 @@ def employees_management():
 
 @admin_bp.route("/roles", methods=["GET", "POST"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def roles_permissions():
     conn = None
     cursor = None
@@ -1061,8 +1114,7 @@ def roles_permissions():
 
 @admin_bp.route("/roles/create", methods=["POST"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def create_role():
     role_name = (request.form.get("role_name") or request.form.get("name") or "").strip()
     description = (request.form.get("description") or "").strip()
@@ -1119,8 +1171,7 @@ def create_role():
 
 @admin_bp.route("/roles/<int:role_id>/permissions", methods=["POST"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def update_role_permissions(role_id):
     selected_ids = [
         int(raw_id) for raw_id in request.form.getlist("permission_ids") if raw_id.isdigit()
@@ -1174,8 +1225,7 @@ def update_role_permissions(role_id):
 
 @admin_bp.route("/departments", methods=["GET", "POST"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def departments_management():
     conn = None
     cursor = None
@@ -1251,8 +1301,7 @@ def departments_management():
 
 @admin_bp.route("/clients-consultants", methods=["GET"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def clients_consultants():
     conn = None
     cursor = None
@@ -1283,8 +1332,7 @@ def clients_consultants():
 
 @admin_bp.route("/api/clients-consultants", methods=["POST"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 
 def save_client_consultant_api():
     data = request.get_json(silent=True) or {}
@@ -1356,8 +1404,7 @@ def save_client_consultant_api():
 
 @admin_bp.route("/api/clients-consultants/<int:rec_id>", methods=["DELETE"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def delete_client_consultant_api(rec_id):
     conn = None
     cursor = None
@@ -1393,8 +1440,7 @@ def delete_client_consultant_api(rec_id):
             conn.close()
 @admin_bp.route("/contractors-suppliers", methods=["GET"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def contractors_suppliers():
     q = (request.args.get("q") or "").strip()
     rec_type = (request.args.get("type") or "").strip()
@@ -1470,8 +1516,7 @@ def contractors_suppliers():
 
 @admin_bp.route("/api/contractors-suppliers", methods=["POST"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 
 def save_contractor_supplier_api():
     data = request.get_json(silent=True) or {}
@@ -1543,8 +1588,7 @@ def save_contractor_supplier_api():
 
 @admin_bp.route("/api/contractors-suppliers/<int:rec_id>", methods=["DELETE"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def delete_contractor_supplier_api(rec_id):
     conn = None
     cursor = None
@@ -1581,8 +1625,7 @@ def delete_contractor_supplier_api(rec_id):
 
 @admin_bp.route("/projects-contracts", methods=["GET"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def projects_contracts():
     q = (request.args.get("q") or "").strip()
     status = (request.args.get("status") or "").strip()
@@ -1657,8 +1700,7 @@ def projects_contracts():
 
 @admin_bp.route("/api/projects-contracts", methods=["POST"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def save_project_contract_api():
     data = request.get_json(silent=True) or {}
     rec_id = data.get("id")
@@ -1785,8 +1827,7 @@ def save_project_contract_api():
 
 @admin_bp.route("/api/projects-contracts/<int:rec_id>", methods=["DELETE"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def delete_project_contract_api(rec_id):
     conn = None
     cursor = None
@@ -1870,8 +1911,7 @@ def delete_project_contract_api(rec_id):
 
 @admin_bp.route("/finance-management", methods=["GET"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def finance_management():
     tab = (request.args.get("tab") or "overview").strip().lower()
     if tab not in {"overview", "expenses", "revenue", "profitability"}:
@@ -2005,8 +2045,7 @@ def finance_management():
 
 @admin_bp.route("/api/finance-transactions", methods=["POST"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def save_finance_transaction_api():
     data = request.get_json(silent=True) or {}
     entry_date_raw = (data.get("entry_date") or "").strip()
@@ -2077,8 +2116,7 @@ def save_finance_transaction_api():
 
 @admin_bp.route("/invoices-billing", methods=["GET"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def invoices_billing():
     q = (request.args.get("q") or "").strip()
     status = (request.args.get("status") or "").strip()
@@ -2157,8 +2195,7 @@ def invoices_billing():
 
 @admin_bp.route("/api/invoices-billing", methods=["POST"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 
 def save_invoice_billing_api():
     data = request.get_json(silent=True) or {}
@@ -2258,8 +2295,7 @@ def save_invoice_billing_api():
 
 @admin_bp.route("/api/invoices-billing/<int:rec_id>", methods=["DELETE"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def delete_invoice_billing_api(rec_id):
     conn = None
     cursor = None
@@ -2299,8 +2335,7 @@ def delete_invoice_billing_api(rec_id):
 
 @admin_bp.route("/accounts-management", methods=["GET"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def accounts_management():
     q = (request.args.get("q") or "").strip()
     acc_type = (request.args.get("type") or "").strip()
@@ -2383,8 +2418,7 @@ def accounts_management():
 
 @admin_bp.route("/api/accounts-management", methods=["POST"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def save_account_management_api():
     data = request.get_json(silent=True) or {}
     rec_id = data.get("id")
@@ -2465,8 +2499,7 @@ def save_account_management_api():
 
 @admin_bp.route("/api/accounts-management/<int:rec_id>", methods=["DELETE"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def delete_account_management_api(rec_id):
     conn = None
     cursor = None
@@ -2505,8 +2538,7 @@ def delete_account_management_api(rec_id):
             conn.close()
 @admin_bp.route("/procurement", methods=["GET"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def procurement_management():
     q = (request.args.get("q") or "").strip()
     status = (request.args.get("status") or "").strip()
@@ -2585,8 +2617,7 @@ def procurement_management():
 
 @admin_bp.route("/api/procurement", methods=["POST"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 
 def save_procurement_api():
     data = request.get_json(silent=True) or {}
@@ -2670,8 +2701,7 @@ def save_procurement_api():
 
 @admin_bp.route("/api/procurement/<int:rec_id>", methods=["DELETE"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def delete_procurement_api(rec_id):
     conn = None
     cursor = None
@@ -2711,8 +2741,7 @@ def delete_procurement_api(rec_id):
 
 @admin_bp.route("/store-management", methods=["GET"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def store_management():
     q = (request.args.get("q") or "").strip()
     category = (request.args.get("category") or "").strip()
@@ -2801,8 +2830,7 @@ def store_management():
 
 @admin_bp.route("/api/store-management", methods=["POST"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 
 def save_store_item_api():
     data = request.get_json(silent=True) or {}
@@ -2892,8 +2920,7 @@ def save_store_item_api():
 
 @admin_bp.route("/api/store-management/<int:rec_id>", methods=["DELETE"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def delete_store_item_api(rec_id):
     conn = None
     cursor = None
@@ -2932,8 +2959,7 @@ def delete_store_item_api(rec_id):
             conn.close()
 @admin_bp.route("/reports-analytics", methods=["GET"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def reports_analytics():
     q = (request.args.get("q") or "").strip()
     active_tab = (request.args.get("tab") or "Overview").strip()
@@ -3070,8 +3096,7 @@ def reports_analytics():
 
 @admin_bp.route("/api/reports-analytics", methods=["POST"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def save_report_analytics_api():
     data = request.get_json(silent=True) or {}
     rec_id = data.get("id")
@@ -3160,8 +3185,7 @@ def save_report_analytics_api():
 
 @admin_bp.route("/api/reports-analytics/<int:rec_id>/download", methods=["POST"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def track_report_download_api(rec_id):
     """Generate a real CSV export for a saved report definition."""
     conn = None
@@ -3270,8 +3294,7 @@ def track_report_download_api(rec_id):
 
 @admin_bp.route("/api/reports-analytics/<int:rec_id>", methods=["DELETE"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def delete_report_analytics_api(rec_id):
     conn = None
     cursor = None
@@ -3310,8 +3333,7 @@ def delete_report_analytics_api(rec_id):
             conn.close()
 @admin_bp.route("/audit-logs", methods=["GET"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def audit_logs():
     q = (request.args.get("q") or "").strip()
     module_filter = (request.args.get("module") or "").strip()
@@ -3427,8 +3449,7 @@ def audit_logs():
 
 @admin_bp.route("/api/audit-logs", methods=["POST"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def create_audit_log_api():
     return jsonify({
         "ok": False,
@@ -3438,8 +3459,7 @@ def create_audit_log_api():
 
 @admin_bp.route("/api/audit-logs/<int:rec_id>", methods=["DELETE"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def delete_audit_log_api(rec_id):
     return jsonify({
         "ok": False,
@@ -3449,8 +3469,7 @@ def delete_audit_log_api(rec_id):
 
 @admin_bp.route("/security-access", methods=["GET"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def security_access():
     q = (request.args.get("q") or "").strip()
     event_type = (request.args.get("event_type") or "").strip()
@@ -3533,8 +3552,7 @@ def security_access():
 
 @admin_bp.route("/api/security-access", methods=["POST"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def save_security_event_api():
     data = request.get_json(silent=True) or {}
     rec_id = data.get("id")
@@ -3636,8 +3654,7 @@ def save_security_event_api():
 
 @admin_bp.route("/api/security-access/<int:rec_id>/flag", methods=["POST"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def flag_security_event_api(rec_id):
     conn = None
     cursor = None
@@ -3685,8 +3702,7 @@ def flag_security_event_api(rec_id):
 
 @admin_bp.route("/api/security-access/<int:rec_id>", methods=["DELETE"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def delete_security_event_api(rec_id):
     return jsonify({
         "ok": False,
@@ -3696,8 +3712,7 @@ def delete_security_event_api(rec_id):
 
 @admin_bp.route("/backup-restore", methods=["GET"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def backup_restore():
     q = (request.args.get("q") or "").strip()
     status = (request.args.get("status") or "").strip()
@@ -3789,8 +3804,7 @@ def backup_restore():
 
 @admin_bp.route("/api/backup-restore/create", methods=["POST"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def create_backup_api():
     """Do not misrepresent a metadata record as an actual database backup."""
     return jsonify({
@@ -3800,8 +3814,7 @@ def create_backup_api():
 
 @admin_bp.route("/api/backup-restore/restore", methods=["POST"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def restore_backup_api():
     """Do not misrepresent a status change as a database restore."""
     return jsonify({
@@ -3811,8 +3824,7 @@ def restore_backup_api():
 
 @admin_bp.route("/api/backup-restore/<int:rec_id>", methods=["DELETE"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def delete_backup_api(rec_id):
     conn = None
     cursor = None
@@ -3851,8 +3863,7 @@ def delete_backup_api(rec_id):
             conn.close()
 @admin_bp.route("/system-settings", methods=["GET"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def system_settings():
     active_tab = (request.args.get("tab") or "General").strip()
     if active_tab not in {"General", "Security", "Notifications", "Integrations", "Appearance"}:
@@ -3923,8 +3934,7 @@ def system_settings():
 
 @admin_bp.route("/api/system-settings", methods=["POST"])
 @login_required
-@admin_required
-@permission_required("users.manage")
+@admin_action_required
 def save_system_settings_api():
     data = request.get_json(silent=True) or {}
     category = (data.get("category") or "General").strip()
