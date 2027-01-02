@@ -1235,11 +1235,15 @@ def roles_permissions():
 @login_required
 @admin_action_required
 def create_role():
-    role_name = (request.form.get("role_name") or request.form.get("name") or "").strip()
-    description = (request.form.get("description") or "").strip()
+    role_name = " ".join((request.form.get("role_name") or request.form.get("name") or "").strip().split())
+    description = (request.form.get("description") or "").strip() or None
 
     if not role_name:
         flash("Role name is required.", "warning")
+        return redirect(url_for("admin.roles_permissions"))
+
+    if len(role_name) > 100 or len(description or "") > 255:
+        flash("Role name or description is too long.", "warning")
         return redirect(url_for("admin.roles_permissions"))
 
     conn = None
@@ -1247,38 +1251,34 @@ def create_role():
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
-
-        cursor.execute("SELECT id FROM roles WHERE LOWER(role_name) = LOWER(%s)", (role_name,))
+        cursor.execute(
+            "SELECT id FROM roles WHERE LOWER(TRIM(role_name)) = LOWER(TRIM(%s)) LIMIT 1",
+            (role_name,),
+        )
         if cursor.fetchone():
             flash(f"Role '{role_name}' already exists.", "warning")
             return redirect(url_for("admin.roles_permissions", role_name=role_name))
 
         cursor.execute(
-            "INSERT INTO roles (role_name, description) VALUES (%s, %s)",
-            (role_name, description or None),
+            "INSERT INTO roles (role_name, description, is_system_role) VALUES (%s, %s, 0)",
+            (role_name, description),
+        )
+        new_role_id = cursor.lastrowid
+        _write_audit(
+            cursor,
+            session.get("user_id"),
+            "CREATE_ROLE",
+            new_role_id,
+            f"Created custom role '{role_name}'.",
+            module_name="Roles & Permissions",
         )
         conn.commit()
-        new_role_id = cursor.lastrowid
-        try:
-            log_audit_event(
-                action="CREATE_ROLE",
-                module_name="Roles & Permissions",
-                target_record=role_name,
-                details=f"Created role '{role_name}'",
-            )
-        except Exception:
-            current_app.logger.exception("Administrator route operation failed.")
-            pass
         flash(f"Role '{role_name}' created successfully.", "success")
         return redirect(url_for("admin.roles_permissions", role_id=new_role_id))
-    except Exception as exc:
-        current_app.logger.exception("Administrator route operation failed.")
+    except Exception:
+        current_app.logger.exception("Custom role creation failed.")
         if conn:
-            try:
-                conn.rollback()
-            except Exception:
-                current_app.logger.exception("Administrator route operation failed.")
-                pass
+            conn.rollback()
         flash("Unable to create the role. Please try again.", "danger")
         return redirect(url_for("admin.roles_permissions"))
     finally:
