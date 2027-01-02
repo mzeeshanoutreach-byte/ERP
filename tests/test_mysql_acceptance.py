@@ -128,6 +128,11 @@ def mysql_case(monkeypatch):
                 codes,
             )
             clean.execute("DELETE FROM ops_goods_receipts WHERE project_code IN (%s, %s)", codes)
+            clean.execute("DELETE FROM ops_supplier_invoices WHERE project_code IN (%s, %s)", codes)
+            clean.execute(
+                "DELETE FROM finance_transactions WHERE title LIKE %s",
+                (f"%Supplier invoice SUPINV-{case['suffix']}%",),
+            )
             clean.execute(
                 """
                 DELETE FROM ops_purchase_order_items
