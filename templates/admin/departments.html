@@ -202,7 +202,9 @@
           <h1>Department Management</h1>
           <p style="font-size:12.5px; color:#e2e8f0;">Manage departments and organize organizational structure.</p>
         </div>
-        <button type="button" onclick="focusDeptForm()">+ Add Department</button>
+        {% if '*' in g.admin_permissions or 'departments.create' in g.admin_permissions %}
+<button type="button" onclick="focusDeptForm()">+ Add Department</button>
+{% endif %}
       </section>
 
       <!-- === [HTML: KPI STRIP] === -->
@@ -216,7 +218,9 @@
       <!-- === [HTML: DIRECTORY + ADD FORM WORKSPACE] === -->
       <div class="workspace">
         <div class="card">
-          <div class="card-head"><span>Departments Directory</span><button type="button" class="sm" onclick="focusDeptForm()">+ Add Department</button></div>
+          <div class="card-head"><span>Departments Directory</span>{% if '*' in g.admin_permissions or 'departments.create' in g.admin_permissions %}
+<button type="button" class="sm" onclick="focusDeptForm()">+ Add Department</button>
+{% endif %}</div>
           <div class="card-body">
             <div class="filters-row">
               <input type="text" id="filterName" placeholder="Search department..." oninput="applyDeptFilters()" />
@@ -416,8 +420,12 @@
           <td>
             <div style="display:flex; gap:5px;">
               <button type="button" class="outline sm" onclick="viewDept(${d.id})" title="View">View</button>
-              <button type="button" class="outline sm" onclick="editDept(${d.id})" title="Edit">Edit</button>
-              <button type="button" class="danger-soft sm" onclick="deleteDept(${d.id})" title="Delete">Del</button>
+              {% if '*' in g.admin_permissions or 'departments.edit' in g.admin_permissions %}
+<button type="button" class="outline sm" onclick="editDept(${d.id})" title="Edit">Edit</button>
+{% endif %}
+              {% if '*' in g.admin_permissions or 'departments.delete' in g.admin_permissions %}
+<button type="button" class="danger-soft sm" onclick="deleteDept(${d.id})" title="Delete">Del</button>
+{% endif %}
             </div>
           </td>
         </tr>
