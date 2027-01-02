@@ -118,10 +118,7 @@
     <section class="hero">
       <div>
         <h1>Planning &amp; Scheduling</h1>
-        <p>
-          DB: <strong>{{ 'Connected' if db_connected else 'Unavailable' }}</strong> ·
-          Unread Alerts: <strong>{{ unread_alerts_count }}</strong>
-        </p>
+        <p>Plan work by WBS, compare baseline with actual progress and bring schedule risks into view. <span class="hero-meta">Open alerts: <strong>{{ unread_alerts_count }}</strong></span></p>
       </div>
       <div class="hero-actions">
         <button type="button" class="btn btn-light" onclick="openModal('taskModal')">+ New Task</button>
