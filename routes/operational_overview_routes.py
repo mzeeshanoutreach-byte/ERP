@@ -1139,6 +1139,8 @@ def ops_wbs_node_update_api(node_id):
         if not node:
             return jsonify({"ok": False, "error": "WBS node not found."}), 404
         cursor.execute("SELECT id FROM ops_overview_projects WHERE project_code = %s FOR UPDATE", (node["project_code"],))
+        if not cursor.fetchone():
+            return jsonify({"ok": False, "error": "Project not found."}), 404
         if node["parent_id"] is None:
             cursor.execute(
                 """
