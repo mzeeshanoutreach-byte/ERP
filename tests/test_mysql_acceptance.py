@@ -1455,3 +1455,62 @@ def test_operations_permissions_are_action_level_and_support_custom_roles(mysql_
         finally:
             cursor.close()
             connection.close()
+
+
+def test_role_delegates_cannot_grant_permissions_they_do_not_hold(mysql_case):
+    client, headers = _client(mysql_case, "pm_a")
+    user = mysql_case["users"]["pm_a"]
+    original_role = user["role"]
+    delegated_role = f"IT Delegated RBAC {mysql_case['suffix']}"
+    role_id = None
+
+    connection = _connect()
+    cursor = connection.cursor()
+    try:
+        cursor.execute(
+            "INSERT INTO roles (role_name, description, is_system_role) VALUES (%s, %s, 0)",
+            (delegated_role, "Limited permission-matrix delegate"),
+        )
+        role_id = cursor.lastrowid
+        cursor.execute(
+            "SELECT id FROM permissions WHERE perm_key IN ('roles.assign', 'employees.view')"
+        )
+        allowed_rows = cursor.fetchall()
+        assert len(allowed_rows) == 2
+        cursor.executemany(
+            "INSERT INTO role_permissions (role_id, permission_id) VALUES (%s, %s)",
+            [(role_id, row[0]) for row in allowed_rows],
+        )
+        cursor.execute("UPDATE users SET role = %s WHERE id = %s", (delegated_role, user["id"]))
+        connection.commit()
+    finally:
+        cursor.close()
+        connection.close()
+
+    try:
+        forbidden = _db_row("SELECT id FROM permissions WHERE perm_key = 'finance.approve'")
+        assert forbidden, "RBAC finance.approve permission must be seeded"
+        response = client.post(
+            f"/admin/roles/{role_id}/permissions",
+            data={"permission_ids": [str(forbidden["id"])]},
+            headers={**headers, "Accept": "application/json"},
+            follow_redirects=False,
+        )
+        assert response.status_code == 403, response.get_data(as_text=True)
+        assert _db_row(
+            "SELECT role_id FROM role_permissions WHERE role_id = %s AND permission_id = %s",
+            (role_id, forbidden["id"]),
+        ) is None
+    finally:
+        connection = _connect()
+        cursor = connection.cursor()
+        try:
+            cursor.execute("UPDATE users SET role = %s WHERE id = %s", (original_role, user["id"]))
+            if role_id is not None:
+                cursor.execute("DELETE FROM role_permissions WHERE role_id = %s", (role_id,))
+                cursor.execute("DELETE FROM roles WHERE id = %s AND is_system_role = 0", (role_id,))
+            connection.commit()
+        finally:
+            cursor.close()
+            connection.close()
+
