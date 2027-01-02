@@ -1275,6 +1275,84 @@ def test_weighted_wbs_hierarchy_and_predecessor_controls(mysql_case):
     assert dashboard.status_code == 200
 
 
+
+
+def test_legacy_schedule_tasks_are_preserved_until_mapped_to_wbs(mysql_case):
+    client, headers = _client(mysql_case, "pm_a")
+    project_code = mysql_case["projects"]["pm_a"]["code"]
+    suffix = mysql_case["suffix"]
+    today = date.today()
+    due = today + timedelta(days=3)
+
+    legacy = client.post(
+        "/operations/api/schedule-tasks",
+        json={
+            "task_code": f"LEGACY-WBS-{suffix}", "project_code": project_code,
+            "wbs_code": "1.0", "task_title": "Existing legacy schedule task",
+            "start_date": today.isoformat(), "due_date": due.isoformat(),
+            "planned_pct": "45", "actual_pct": "30",
+        },
+        headers=headers,
+    )
+    assert legacy.status_code == 200, legacy.get_data(as_text=True)
+    legacy_task_id = legacy.get_json()["id"]
+
+    root = client.post(
+        "/operations/api/wbs-nodes",
+        json={
+            "project_code": project_code, "wbs_code": "1",
+            "node_name": "Main Works", "weight_percent": "100",
+        },
+        headers=headers,
+    )
+    assert root.status_code == 200, root.get_data(as_text=True)
+
+    leaf = client.post(
+        "/operations/api/wbs-nodes",
+        json={
+            "project_code": project_code, "parent_id": root.get_json()["id"],
+            "wbs_code": "1.1", "node_name": "Existing Work Package",
+            "weight_percent": "100",
+        },
+        headers=headers,
+    )
+    assert leaf.status_code == 200, leaf.get_data(as_text=True)
+
+    before_assignment = client.get(f"/operations/scheduling?project={project_code}")
+    assert before_assignment.status_code == 200
+    before_body = before_assignment.get_data(as_text=True)
+    assert "existing schedule task(s) still need WBS assignment" in before_body
+    assert "0</div>" in before_body  # No weighted baseline is published while an existing task is unmapped.
+
+    blocked_parent_assignment = client.post(
+        f"/operations/api/schedule-tasks/{legacy_task_id}/assign-wbs",
+        json={"wbs_node_id": root.get_json()["id"], "weight_percent": "100"},
+        headers=headers,
+    )
+    assert blocked_parent_assignment.status_code == 409
+
+    assigned = client.post(
+        f"/operations/api/schedule-tasks/{legacy_task_id}/assign-wbs",
+        json={"wbs_node_id": leaf.get_json()["id"], "weight_percent": "100"},
+        headers=headers,
+    )
+    assert assigned.status_code == 200, assigned.get_data(as_text=True)
+
+    stored = _db_row(
+        "SELECT wbs_node_id, wbs_code, weight_percent FROM ops_schedule_tasks WHERE id=%s",
+        (legacy_task_id,),
+    )
+    assert stored["wbs_node_id"] == leaf.get_json()["id"]
+    assert stored["wbs_code"] == "1.1"
+    assert float(stored["weight_percent"]) == 100.0
+
+    after_assignment = client.get(f"/operations/scheduling?project={project_code}")
+    assert after_assignment.status_code == 200
+    after_body = after_assignment.get_data(as_text=True)
+    assert "45.0%" in after_body and "30.0%" in after_body
+    assert "still need WBS assignment" not in after_body
+
+
 def test_concurrent_inventory_issues_are_serialized_and_never_go_negative(mysql_case):
     project_code = mysql_case["projects"]["pm_a"]["code"]
     sku_code = f"SKU-{mysql_case['suffix']}"
