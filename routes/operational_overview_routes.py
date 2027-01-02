@@ -1,5 +1,6 @@
 from datetime import date, datetime
 import math
+import re
 from decimal import Decimal, InvalidOperation
 from functools import wraps
 from flask import (
@@ -180,6 +181,7 @@ def _require_record_project(cursor, record_kind, record_id):
         "material_request": "SELECT project_code FROM ops_material_requests WHERE id = %s",
         "inventory_item": "SELECT project_code FROM ops_inventory_items WHERE id = %s",
         "quality_safety_log": "SELECT project_code FROM ops_quality_safety_logs WHERE id = %s",
+        "wbs_node": "SELECT project_code FROM ops_wbs_nodes WHERE id = %s",
         "purchase_order": "SELECT project_code FROM ops_purchase_orders WHERE id = %s",
     }
     query = queries.get(record_kind)
