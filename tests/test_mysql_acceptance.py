@@ -158,6 +158,11 @@ def mysql_case(monkeypatch):
                 "DELETE FROM ops_inventory_movements WHERE project_code IN (%s, %s)",
                 codes,
             )
+            # Break self-referential task links before fixture deletion.
+            clean.execute(
+                "UPDATE ops_schedule_tasks SET predecessor_task_id = NULL WHERE project_code IN (%s, %s)",
+                codes,
+            )
             for table in (
                 "ops_schedule_tasks",
                 "ops_material_requests",
@@ -171,6 +176,19 @@ def mysql_case(monkeypatch):
                     f"DELETE FROM `{table}` WHERE project_code IN (%s, %s)",
                     codes,
                 )
+            # Remove WBS leaf-to-root so the self-referencing parent FK remains valid.
+            while True:
+                clean.execute(
+                    """
+                    DELETE node
+                    FROM ops_wbs_nodes node
+                    LEFT JOIN ops_wbs_nodes child ON child.parent_id = node.id
+                    WHERE node.project_code IN (%s, %s) AND child.id IS NULL
+                    """,
+                    codes,
+                )
+                if clean.rowcount == 0:
+                    break
             clean.execute(
                 "DELETE FROM user_project_assignments WHERE user_id IN (%s, %s, %s)",
                 tuple(identities),
