@@ -74,13 +74,7 @@ def admin_action_required(fn):
         conn = None
         cursor = None
         allowed = False
-        permission_key = resolve_admin_permission(
-            request.endpoint,
-            request.method,
-            form=request.form,
-            json_data=request.get_json(silent=True) or {},
-            role=None,
-        )
+        permission_key = None
         try:
             conn = get_db_connection()
             cursor = conn.cursor(dictionary=True)
