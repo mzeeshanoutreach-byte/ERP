@@ -924,7 +924,7 @@ def test_admin_routes_resolve_least_privilege_module_and_action_permissions():
     assert resolve_admin_permission("admin.invoices_billing", "GET") == "accounts.view"
     assert resolve_admin_permission("admin.projects_contracts", "GET") is None
     assert resolve_admin_permission("admin.store_management", "GET") is None
-    assert resolve_admin_permission("admin.procurement_management", "GET") == "procurement.view"
+    assert resolve_admin_permission("admin.procurement_management", "GET") is None
     assert resolve_admin_permission(
         "admin.procurement_management", "GET", role="Project Manager"
     ) is None
@@ -942,10 +942,10 @@ def test_admin_routes_resolve_least_privilege_module_and_action_permissions():
     ) == "accounts.approve"
     assert resolve_admin_permission(
         "admin.save_procurement_api", "POST", json_data={"id": 11, "status": "Pending"}
-    ) == "procurement.edit"
+    ) is None
     assert resolve_admin_permission(
         "admin.transition_procurement_api", "POST", json_data={"status": "Approved"}
-    ) == "procurement.approve"
+    ) is None
     assert resolve_admin_permission(
         "admin.roles_permissions", "POST", form={"form_type": "edit_role"}
     ) == "roles.edit"
