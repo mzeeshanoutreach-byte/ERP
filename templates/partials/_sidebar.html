@@ -18,7 +18,7 @@
 {% set can_reports = is_admin_user or 'reports.view' in granted %}
 {% set can_audit = is_admin_user or 'audit.view' in granted %}
 {% set can_org = can_employees or can_departments or can_clients or can_vendors %}
-{% set can_finance_ops = can_finance or can_accounts or can_procurement or can_inventory %}
+{% set can_finance_ops = can_finance or can_accounts or can_procurement or is_admin_user %}
 {% set can_governance = can_reports or can_audit or is_admin_user %}
 
 <aside class="sidebar" id="sidebar" aria-label="Main navigation">
