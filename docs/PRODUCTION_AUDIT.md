@@ -169,3 +169,28 @@ The same workflow also exercises migrations 0003 and 0004 against a simulated pr
 
 
 The repository's `main` branch is currently unprotected. Before merging this draft PR, enable branch protection or a ruleset requiring the successful CI checks and an independent review. The GitHub Actions green result is useful evidence, but it is not enforced as a merge gate at present.
+
+
+## Follow-up audit — access control and transaction workflows
+
+The audit branch now contains an additional implementation pass covering the following areas:
+
+- The administrator route layer uses a database-backed, deny-by-default module/action permission resolver. Unknown actions are not implicitly granted. Sensitive system configuration, backup, security-event, account-administration, legacy stock and unscoped company-wide data operations remain System Administrator-only.
+- Role maintenance supports custom-role create, edit, permission assignment and safe delete. Built-in roles cannot be deleted or changed by delegated role managers; delegated permission assignment is capped at the grantor's own permissions. Role changes preserve user assignments and invalidate existing sessions when the role identity changes.
+- The canonical schema changes `users.role` from a fixed ENUM to `VARCHAR(100)`. Migration `0006_custom_role_names.sql` preserves existing values, normalizes the old `Admin` alias, and restores the legacy Accountant and Executive role identities. Apply migrations in numeric order after backing up the database.
+- Finance entries are created as Draft/Pending and cleared through a separate audited approval action. Procurement requests are editable only while Pending and progress through explicit, audited approval/rejection/order transitions.
+- Invoices are drafted and edited only while Draft, issued and marked Paid through separate permission-controlled transitions, and retained after issue. Overdue presentation is calculated from the due date rather than stored as a manually editable status.
+- The legacy account-management mutation URLs now redirect to the governed User Directory. User role choices are read from the roles table rather than a hard-coded allow-list.
+- The shared interface design system is mirrored under both `static/` and `public/static/` for local and Vercel asset delivery. The administrator and operations navigation now follows role/module access.
+
+These changes are implemented on the audit branch; they are not a declaration of production readiness. Before release, rerun and pass the full CI suite on the final branch head, deploy a private Vercel Preview with the intended MySQL service, exercise real browser workflows using production-like roles and records, and complete the remaining security and recovery checks below.
+
+## Remaining release gates
+
+1. Unify the operational module's static role map with the database-backed permission catalogue while preserving project-level authorization on every operation and project record.
+2. Complete a route-by-route negative-path authorization audit, including cross-project reads, writes, exports, attachments and indirect identifiers.
+3. Complete login/password-reset throttling, lockout and abuse monitoring; review CSP, cookie, session, secret rotation and dependency policies.
+4. Consolidate duplicate legacy and operational project, inventory and procurement data models. The unscoped legacy company-wide registers remain deliberately restricted.
+5. Complete the full project lifecycle still missing from Project 1 requirements: weighted hierarchical WBS and progress, formal procurement RFQ-to-PO-to-GRN workflow, certified billing/retention/variations, project cost and margin reporting, schedule interchange, and validated document import/export.
+6. Integrate a real backup provider and complete an independently verified restore drill. A visible backup screen is not proof that recoverability exists.
+7. Complete external integration, data migration, performance/load, accessibility, browser/device and deployment verification against the actual target environment.
