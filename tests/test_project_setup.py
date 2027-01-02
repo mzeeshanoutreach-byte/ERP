@@ -233,6 +233,8 @@ def test_readyz_checks_database_and_closes_connection(monkeypatch):
         "SELECT 1",
         "SELECT session_version FROM users LIMIT 0",
         "SELECT id FROM ops_inventory_movements LIMIT 0",
+        "SELECT id FROM ops_purchase_orders LIMIT 0",
+        "SELECT id FROM ops_supplier_invoices LIMIT 0",
     ]
     cursor.close.assert_called_once()
     connection.close.assert_called_once()
