@@ -1056,3 +1056,34 @@ CREATE TABLE `schema_migrations` (
   `applied_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`version`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- Hierarchical work breakdown structure. Existing schedules remain valid;
+-- new tasks can be assigned to a leaf WBS node and carry a relative weight.
+CREATE TABLE `ops_wbs_nodes` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `project_code` varchar(40) NOT NULL,
+  `wbs_code` varchar(40) NOT NULL,
+  `node_name` varchar(200) NOT NULL,
+  `parent_id` int unsigned DEFAULT NULL,
+  `weight_percent` decimal(5,2) NOT NULL DEFAULT '100.00',
+  `sort_order` int NOT NULL DEFAULT '0',
+  `description` text,
+  `created_by` varchar(120) DEFAULT NULL,
+  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_ops_wbs_project_code` (`project_code`,`wbs_code`),
+  KEY `idx_ops_wbs_parent` (`project_code`,`parent_id`,`sort_order`),
+  CONSTRAINT `fk_ops_wbs_parent` FOREIGN KEY (`parent_id`) REFERENCES `ops_wbs_nodes` (`id`) ON DELETE RESTRICT,
+  CONSTRAINT `chk_ops_wbs_weight` CHECK ((`weight_percent` > 0) and (`weight_percent` <= 100))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+ALTER TABLE `ops_schedule_tasks`
+  ADD COLUMN `wbs_node_id` int unsigned DEFAULT NULL,
+  ADD COLUMN `weight_percent` decimal(5,2) NOT NULL DEFAULT '100.00',
+  ADD COLUMN `predecessor_task_id` int unsigned DEFAULT NULL,
+  ADD KEY `idx_ops_schedule_wbs_node` (`wbs_node_id`),
+  ADD KEY `idx_ops_schedule_predecessor` (`predecessor_task_id`),
+  ADD CONSTRAINT `fk_ops_schedule_wbs_node` FOREIGN KEY (`wbs_node_id`) REFERENCES `ops_wbs_nodes` (`id`) ON DELETE RESTRICT,
+  ADD CONSTRAINT `fk_ops_schedule_predecessor` FOREIGN KEY (`predecessor_task_id`) REFERENCES `ops_schedule_tasks` (`id`) ON DELETE RESTRICT;
+
