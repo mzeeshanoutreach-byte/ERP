@@ -384,6 +384,20 @@ def test_operational_pages_and_mutations_enforce_project_scope():
 
 def test_operation_routes_use_module_specific_role_policies():
     routes = (ROOT / "routes" / "operational_overview_routes.py").read_text(encoding="utf-8")
+    guard = (ROOT / "utils" / "ops_access_guard.py").read_text(encoding="utf-8")
+    sidebar = (ROOT / "templates" / "partials" / "_ops_sidebar.html").read_text(encoding="utf-8")
+    assert '"operations manager"' in guard
+    for condition in (
+        "can_overview",
+        "can_work_dashboard",
+        "can_contracts",
+        "can_schedule",
+        "can_procurement_page",
+        "can_inventory_page",
+        "can_quality_page",
+    ):
+        assert f"{{% if {condition} %}}" in sidebar
+    assert "Executive oversight" in sidebar
     assert 'from utils.ops_access_guard import get_allowed_projects, module_required' in routes
     assert '@module_required("contracts")' in routes
     assert '@module_required("schedule")' in routes
