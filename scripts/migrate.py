@@ -18,13 +18,13 @@ from utils.rbac_setup import seed_rbac
 
 
 MIGRATIONS_DIR = Path(__file__).resolve().parents[1] / "database" / "migrations"
-MIGRATION_RE = re.compile(r"^(?P<version>\\d{4})_(?P<name>[a-z0-9_]+)\\.sql$")
+MIGRATION_RE = re.compile(r"^(?P<version>\d{4})_(?P<name>[a-z0-9_]+)\.sql$")
 LOCK_NAME = "integrated_erp_schema_migrations"
 
 
 def _statements(sql: str):
     """Split the repository's simple, semicolon-terminated MySQL migration files."""
-    content = "\\n".join(
+    content = "\n".join(
         line for line in sql.splitlines()
         if not line.lstrip().startswith("--")
     )
