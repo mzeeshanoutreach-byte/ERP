@@ -167,6 +167,7 @@ jobs:
                   Path("database/migrations/0004_session_version_revocation.sql"),
                   Path("database/migrations/0005_finance_create_permission.sql"),
                   Path("database/migrations/0006_custom_role_names.sql"),
+                  Path("database/migrations/0007_operations_rbac.sql"),
               )
               for migration in migrations:
                   sql = "\n".join(
