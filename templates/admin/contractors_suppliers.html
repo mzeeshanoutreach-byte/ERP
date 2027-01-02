@@ -246,7 +246,9 @@
             <h1>Contractors &amp; Suppliers</h1>
             <p>Manage contractors and suppliers across active ERP contracts.</p>
           </div>
-          <button type="button" class="btn-banner" onclick="openPartnerModal()">+ Add Contractor</button>
+          {% if '*' in g.admin_permissions or 'vendors.create' in g.admin_permissions %}
+<button type="button" class="btn-banner" onclick="openPartnerModal()">+ Add Contractor</button>
+{% endif %}
         </div>
 
         {% with messages = get_flashed_messages(with_categories=true) %}
@@ -275,7 +277,9 @@
         <div class="panel-card">
           <div class="panel-head">
             <h2>Contractors &amp; Suppliers Directory</h2>
-            <button type="button" class="btn-banner" onclick="openPartnerModal()">+ Add Contractor</button>
+            {% if '*' in g.admin_permissions or 'vendors.create' in g.admin_permissions %}
+<button type="button" class="btn-banner" onclick="openPartnerModal()">+ Add Contractor</button>
+{% endif %}
           </div>
           <div class="panel-body">
             <form method="GET" action="{{ url_for('admin.contractors_suppliers') }}" class="toolbar">
@@ -293,7 +297,9 @@
                 </select>
                 <button type="submit" class="btn-filter">Filter</button>
                 <a href="{{ url_for('admin.contractors_suppliers') }}" class="btn-reset">Reset</a>
-                <button type="button" class="btn-primary-erp" onclick="openPartnerModal()">+ Add Contractor</button>
+                {% if '*' in g.admin_permissions or 'vendors.create' in g.admin_permissions %}
+<button type="button" class="btn-primary-erp" onclick="openPartnerModal()">+ Add Contractor</button>
+{% endif %}
               </div>
             </form>
 
@@ -339,8 +345,12 @@
                             data-email="{{ row.email|e }}"
                             data-status="{{ row.status }}"
                             data-notes="{{ (row.notes or '')|e }}"
-                            onclick="openPartnerModal(this)">Edit</button>
-                          <button type="button" class="btn-sm danger" onclick="deletePartner({{ row.id }})">Delete</button>
+                            {% if '*' in g.admin_permissions or 'vendors.edit' in g.admin_permissions %}
+onclick="openPartnerModal(this)">Edit</button>
+{% endif %}
+                          {% if '*' in g.admin_permissions or 'vendors.delete' in g.admin_permissions %}
+<button type="button" class="btn-sm danger" onclick="deletePartner({{ row.id }})">Delete</button>
+{% endif %}
                         </div>
                       </td>
                     </tr>
