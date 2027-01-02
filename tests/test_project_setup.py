@@ -1028,3 +1028,28 @@ def test_shared_erp_design_system_is_mirrored_and_used_by_all_full_pages():
         assert "erp-refinement.css" in page, f"Shared design system is missing from {relative_path}"
 
 
+def test_migration_runner_tracks_checksums_and_uses_a_mysql_lock():
+    runner = (ROOT / "scripts" / "migrate.py").read_text(encoding="utf-8")
+    assert "GET_LOCK" in runner
+    assert "RELEASE_LOCK" in runner
+    assert "hashlib.sha256" in runner
+    assert "schema_migrations" in runner
+    assert "Create a new numbered migration" in runner
+    assert "seed_rbac(apply_default_role_templates=True)" in runner
+    assert (ROOT / "database" / "migrations" / "0009_supplier_invoice_finance_match.sql").is_file()
+
+
+def test_clean_schema_contains_procurement_finance_reconciliation_tables():
+    schema = (ROOT / "database" / "schema.sql").read_text(encoding="utf-8")
+    for table in (
+        "schema_migrations",
+        "ops_procurement_rfqs",
+        "ops_supplier_quotations",
+        "ops_purchase_orders",
+        "ops_purchase_order_items",
+        "ops_goods_receipts",
+        "ops_goods_receipt_items",
+        "ops_supplier_invoices",
+    ):
+        assert f"CREATE TABLE `{table}`" in schema
+    assert "finance_transaction_id" in schema
