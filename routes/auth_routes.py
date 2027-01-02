@@ -1015,219 +1015,36 @@ def logout():
 
 @auth_bp.route("/admin/users", methods=["GET", "POST"])
 @login_required
-@roles_required(*ADMIN_ROLES)
 def admin_users():
-    conn = None
-    cursor = None
-    try:
-        conn = get_db_connection()
-        cursor = conn.cursor(dictionary=True)
-
-        if request.method == "POST":
-            full_name = (request.form.get("full_name") or "").strip()
-            email = (request.form.get("email") or "").strip().lower()
-            role = (request.form.get("role") or "").strip()
-            password = request.form.get("password") or ""
-            is_active = 1 if request.form.get("is_active") in ("1", "on", "true", "True") else 0
-
-            if not full_name or not email or not role or not password:
-                flash("Full name, email, role, and password are required.")
-                return redirect(url_for("auth.admin_users"))
-
-            if role not in ALLOWED_ROLES:
-                flash("Invalid role selected.")
-                return redirect(url_for("auth.admin_users"))
-
-            if len(password) < 12:
-                flash("Password must be at least 12 characters long.")
-                return redirect(url_for("auth.admin_users"))
-
-            cursor.execute("SELECT id FROM users WHERE email = %s", (email,))
-            if cursor.fetchone():
-                flash("A user with this email already exists.")
-                return redirect(url_for("auth.admin_users"))
-
-            password_hash = generate_password_hash(password)
-            cursor.execute(
-                """
-                INSERT INTO users (full_name, email, password_hash, role, is_active)
-                VALUES (%s, %s, %s, %s, %s)
-                """,
-                (full_name, email, password_hash, role, is_active),
-            )
-            new_user_id = cursor.lastrowid
-            _safe_audit_log(
-                cursor,
-                session.get("user_id"),
-                "CREATE_USER",
-                "user",
-                new_user_id,
-                f"Created user {email} with role {role}",
-            )
-            conn.commit()
-            flash(f"User '{full_name}' ({role}) created successfully.")
-            return redirect(url_for("auth.admin_users"))
-
-        try:
-            cursor.execute(
-                """
-                SELECT id, full_name, email, role, is_active, phone, emergency_contact, address, profile_completed_at
-                FROM users
-                ORDER BY id DESC
-                """
-            )
-        except Exception:
-            cursor.execute(
-                """
-                SELECT id, full_name, email, role, is_active
-                FROM users
-                ORDER BY id DESC
-                """
-            )
-        users = cursor.fetchall()
-        company = get_company_settings()
-        return render_template(
-            "admin_users.html",
-            company=company,
-            users=users,
-            roles=ALLOWED_ROLES,
+    """Compatibility redirect to the single, permission-aware user directory."""
+    if request.method == "POST":
+        flash(
+            "The legacy account page has been retired. Use the current User Directory workflow.",
+            "info",
         )
-
-    except Exception as err:
-        current_app.logger.exception("Authentication or user-administration operation failed.")
-        flash("The operation could not be completed. Please try again.")
-        return redirect(url_for("auth.dashboard"))
-
-    finally:
-        if cursor:
-            cursor.close()
-        if conn and conn.is_connected():
-            conn.close()
+    return redirect(url_for("admin.user_management"))
 
 
 @auth_bp.route("/admin/users/<int:user_id>/role", methods=["POST"])
 @login_required
-@roles_required(*ADMIN_ROLES)
 def update_user_role(user_id):
-    role = (request.form.get("role") or "").strip()
-    if role not in ALLOWED_ROLES:
-        flash("Invalid role selected.")
-        return redirect(url_for("auth.admin_users"))
-
-    conn = None
-    cursor = None
-    try:
-        conn = get_db_connection()
-        cursor = conn.cursor(dictionary=True)
-
-        cursor.execute("SELECT id, email, role, is_active FROM users WHERE id = %s", (user_id,))
-        target_user = cursor.fetchone()
-        if not target_user:
-            flash("User not found.")
-            return redirect(url_for("auth.admin_users"))
-
-        if can_modify_system_admin:
-            allowed, msg = can_modify_system_admin(target_user, new_role=role, cursor=cursor)
-        else:
-            allowed, msg = _fallback_can_modify_admin(cursor, target_user, new_role=role)
-
-        if not allowed:
-            flash(msg)
-            return redirect(url_for("auth.admin_users"))
-
-        cursor.execute(
-            "UPDATE users SET role = %s, session_version = session_version + 1 WHERE id = %s",
-            (role, user_id),
-        )
-        _safe_audit_log(
-            cursor,
-            session.get("user_id"),
-            "UPDATE_USER_ROLE",
-            "user",
-            user_id,
-            f"Changed role of {target_user['email']} from {target_user['role']} to {role}",
-        )
-        conn.commit()
-        flash("User role updated successfully.")
-    except Exception as err:
-        current_app.logger.exception("Could not update user role.")
-        flash("Could not update role. Please try again.")
-    finally:
-        if cursor:
-            cursor.close()
-        if conn and conn.is_connected():
-            conn.close()
-
-    return redirect(url_for("auth.admin_users"))
+    """Retired legacy mutation endpoint; use the governed User Directory."""
+    flash(
+        "Role updates are managed through the current User Directory and Role Management workflows.",
+        "warning",
+    )
+    return redirect(url_for("admin.user_management"))
 
 
 @auth_bp.route("/admin/users/<int:user_id>/toggle-status", methods=["POST"])
 @login_required
-@roles_required(*ADMIN_ROLES)
 def toggle_user_status(user_id):
-    if int(session.get("user_id") or 0) == user_id:
-        flash("You cannot deactivate your own active Admin account.")
-        return redirect(url_for("auth.admin_users"))
-
-    conn = None
-    cursor = None
-    try:
-        conn = get_db_connection()
-        cursor = conn.cursor(dictionary=True)
-        cursor.execute("SELECT id, email, role, is_active FROM users WHERE id = %s", (user_id,))
-        row = cursor.fetchone()
-        if not row:
-            flash("User not found.")
-            return redirect(url_for("auth.admin_users"))
-
-        new_status = 0 if row["is_active"] else 1
-        if new_status == 0:
-            if can_modify_system_admin:
-                allowed, msg = can_modify_system_admin(row, new_active=0, cursor=cursor)
-            else:
-                allowed, msg = _fallback_can_modify_admin(cursor, row, new_active=0)
-            if not allowed:
-                flash(msg)
-                return redirect(url_for("auth.admin_users"))
-
-        try:
-            cursor.execute(
-                """
-                UPDATE users
-                SET is_active = %s,
-                    account_status = CASE WHEN %s = 1 THEN 'Active' ELSE 'Inactive' END,
-                    locked_until = CASE WHEN %s = 1 THEN NULL ELSE locked_until END,
-                    failed_login_attempts = CASE WHEN %s = 1 THEN 0 ELSE failed_login_attempts END,
-                    session_version = session_version + 1
-                WHERE id = %s
-                """,
-                (new_status, new_status, new_status, new_status, user_id),
-            )
-        except Exception:
-            cursor.execute(
-                "UPDATE users SET is_active = %s, session_version = session_version + 1 WHERE id = %s",
-                (new_status, user_id),
-            )
-        _safe_audit_log(
-            cursor,
-            session.get("user_id"),
-            "TOGGLE_USER_STATUS",
-            "user",
-            user_id,
-            f"Set is_active={new_status} for {row['email']}",
-        )
-        conn.commit()
-        flash("User status updated.")
-    except Exception as err:
-        current_app.logger.exception("Could not update account status.")
-        flash("Could not update status. Please try again.")
-    finally:
-        if cursor:
-            cursor.close()
-        if conn and conn.is_connected():
-            conn.close()
-
-    return redirect(url_for("auth.admin_users"))
+    """Retired legacy mutation endpoint; use the governed User Directory."""
+    flash(
+        "Account status changes are managed through the current User Directory workflow.",
+        "warning",
+    )
+    return redirect(url_for("admin.user_management"))
 
 
 @auth_bp.route("/admin/users/<int:user_id>/edit", methods=["POST"])
