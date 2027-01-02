@@ -213,5 +213,5 @@ Migrations 0008 and 0009 add the new tables and status values. Clean installs in
 
 scripts/migrate.py provides an explicit, controlled deployment command: python -m scripts.migrate. It acquires a MySQL advisory lock, seeds the RBAC catalogue, applies pending migrations in order, stores each migration checksum and applied version in schema_migrations, and rejects changes to migration files already recorded as applied. It is designed to run once per controlled schema rollout or first-admin bootstrap, not automatically inside every Vercel request. The first administrator bootstrap invokes the same migrator.
 
-The /readyz probe now also checks the purchase-order and supplier-invoice schema. It returns unavailable rather than treating a database missing those migrations as ready.
+The /readyz probe now also checks the purchase-order and supplier-invoice schema. It returns unavailable rather than treating a database missing those migrations as ready. Migration 0011 adds composite project-aware foreign keys so a WBS parent, assigned WBS package or schedule predecessor cannot belong to another project, even through direct SQL.
 
