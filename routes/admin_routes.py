@@ -2122,6 +2122,59 @@ def save_finance_transaction_api():
             conn.close()
 
 
+
+@admin_bp.route("/api/finance-transactions/<int:rec_id>/clear", methods=["POST"])
+@login_required
+@admin_action_required
+def clear_finance_transaction_api(rec_id):
+    """Approve one pending/draft finance ledger entry without changing its details."""
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute(
+            "SELECT id, entry_type, title, amount, status FROM finance_transactions WHERE id = %s FOR UPDATE",
+            (rec_id,),
+        )
+        entry = cursor.fetchone()
+        if not entry:
+            return jsonify({"ok": False, "error": "Finance entry not found."}), 404
+        current_status = (entry.get("status") or "").strip()
+        if current_status == "Cleared":
+            return jsonify({"ok": False, "error": "This finance entry has already been cleared."}), 409
+        if current_status not in {"Pending", "Draft"}:
+            return jsonify({"ok": False, "error": "This finance entry cannot be cleared from its current state."}), 409
+
+        cursor.execute(
+            "UPDATE finance_transactions SET status = 'Cleared' WHERE id = %s AND status = %s",
+            (rec_id, current_status),
+        )
+        if cursor.rowcount != 1:
+            conn.rollback()
+            return jsonify({"ok": False, "error": "The finance entry changed before approval. Refresh and try again."}), 409
+        _write_audit(
+            cursor,
+            session.get("user_id"),
+            "CLEAR_FINANCE_ENTRY",
+            rec_id,
+            f"Cleared {entry.get('entry_type')} entry '{entry.get('title')}' ({entry.get('amount')}).",
+            module_name="Finance Management",
+        )
+        conn.commit()
+        return jsonify({"ok": True, "id": rec_id, "status": "Cleared"})
+    except Exception:
+        current_app.logger.exception("Finance entry approval failed.")
+        if conn:
+            conn.rollback()
+        return jsonify({"ok": False, "error": "The finance entry could not be cleared. Please try again."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
 @admin_bp.route("/invoices-billing", methods=["GET"])
 @login_required
 @admin_action_required
@@ -2723,6 +2776,80 @@ def save_procurement_api():
         if getattr(exc, "errno", None) == 1062:
             return jsonify({"ok": False, "error": "Procurement request number already exists."}), 409
         return jsonify({"ok": False, "error": "The procurement request could not be saved. Please try again."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
+
+@admin_bp.route("/api/procurement/<int:rec_id>/transition", methods=["POST"])
+@login_required
+@admin_action_required
+def transition_procurement_api(rec_id):
+    """Apply a reviewed procurement status transition, without editing request data."""
+    data = request.get_json(silent=True) or {}
+    target_status = (data.get("status") or "").strip()
+    if target_status not in {"Approved", "Rejected", "Ordered"}:
+        return jsonify({"ok": False, "error": "Select a supported procurement decision."}), 400
+
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute(
+            "SELECT id, request_no, item_name, status FROM procurement_requests WHERE id = %s FOR UPDATE",
+            (rec_id,),
+        )
+        request_row = cursor.fetchone()
+        if not request_row:
+            return jsonify({"ok": False, "error": "Procurement request not found."}), 404
+
+        current_status = (request_row.get("status") or "Pending").strip()
+        allowed_transitions = {
+            "Pending": {"Approved", "Rejected"},
+            "Approved": {"Ordered"},
+            "Rejected": set(),
+            "Ordered": set(),
+        }
+        if target_status not in allowed_transitions.get(current_status, set()):
+            return jsonify({
+                "ok": False,
+                "error": "This procurement status transition is not allowed.",
+                "current_status": current_status,
+                "requested_status": target_status,
+            }), 409
+
+        cursor.execute(
+            "UPDATE procurement_requests SET status = %s WHERE id = %s AND status = %s",
+            (target_status, rec_id, current_status),
+        )
+        if cursor.rowcount != 1:
+            conn.rollback()
+            return jsonify({"ok": False, "error": "The request changed before approval. Refresh and try again."}), 409
+
+        action = {
+            "Approved": "APPROVE_PROCUREMENT",
+            "Rejected": "REJECT_PROCUREMENT",
+            "Ordered": "MARK_PROCUREMENT_ORDERED",
+        }[target_status]
+        _write_audit(
+            cursor,
+            session.get("user_id"),
+            action,
+            rec_id,
+            f"Changed procurement request {request_row.get('request_no')} - {request_row.get('item_name')} from {current_status} to {target_status}.",
+            module_name="Procurement",
+        )
+        conn.commit()
+        return jsonify({"ok": True, "id": rec_id, "status": target_status})
+    except Exception:
+        current_app.logger.exception("Procurement status transition failed.")
+        if conn:
+            conn.rollback()
+        return jsonify({"ok": False, "error": "The procurement status could not be updated. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
