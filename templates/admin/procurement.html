@@ -231,7 +231,9 @@
           </div>
           <div class="banner-actions">
             <span class="pill-db">{{ 'DB Connected' if db_connected else 'DB Unavailable' }}</span>
-            <button type="button" class="btn-primary-erp" onclick="openProcurementModal()">+ New Request</button>
+            {% if '*' in g.admin_permissions or 'procurement.create' in g.admin_permissions %}
+<button type="button" class="btn-primary-erp" onclick="openProcurementModal()">+ New Request</button>
+{% endif %}
           </div>
         </div>
 
@@ -341,8 +343,12 @@
                             data-cost="{{ row.estimated_cost or 0 }}"
                             data-status="{{ row.status }}"
                             data-notes="{{ (row.notes or '')|e }}"
-                            onclick="openProcurementModal(this)">Edit</button>
-                          <button type="button" class="btn-sm danger" onclick="deleteProcurement({{ row.id }})">Delete</button>
+                            {% if '*' in g.admin_permissions or 'procurement.edit' in g.admin_permissions %}
+onclick="openProcurementModal(this)">Edit</button>
+{% endif %}
+                          {% if '*' in g.admin_permissions or 'procurement.delete' in g.admin_permissions %}
+<button type="button" class="btn-sm danger" onclick="deleteProcurement({{ row.id }})">Delete</button>
+{% endif %}
                         </div>
                       </td>
                     </tr>
