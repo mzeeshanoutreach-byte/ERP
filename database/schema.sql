@@ -1088,7 +1088,15 @@ ALTER TABLE `ops_schedule_tasks`
   ADD KEY `idx_ops_schedule_predecessor` (`predecessor_task_id`),
   ADD KEY `idx_ops_schedule_wbs_project` (`wbs_node_id`,`project_code`),
   ADD KEY `idx_ops_schedule_predecessor_project` (`predecessor_task_id`,`project_code`),
-  ADD UNIQUE KEY `uq_ops_schedule_id_project` (`id`,`project_code`),
-  ADD CONSTRAINT `fk_ops_schedule_wbs_node` FOREIGN KEY (`wbs_node_id`,`project_code`) REFERENCES `ops_wbs_nodes` (`id`,`project_code`) ON DELETE RESTRICT,
-  ADD CONSTRAINT `fk_ops_schedule_predecessor` FOREIGN KEY (`predecessor_task_id`,`project_code`) REFERENCES `ops_schedule_tasks` (`id`,`project_code`) ON DELETE RESTRICT;
+  ADD UNIQUE KEY `uq_ops_schedule_id_project` (`id`,`project_code`);
+
+ALTER TABLE `ops_schedule_tasks`
+  ADD CONSTRAINT `fk_ops_schedule_wbs_node`
+  FOREIGN KEY (`wbs_node_id`,`project_code`)
+  REFERENCES `ops_wbs_nodes` (`id`,`project_code`) ON DELETE RESTRICT;
+
+ALTER TABLE `ops_schedule_tasks`
+  ADD CONSTRAINT `fk_ops_schedule_predecessor`
+  FOREIGN KEY (`predecessor_task_id`,`project_code`)
+  REFERENCES `ops_schedule_tasks` (`id`,`project_code`) ON DELETE RESTRICT;
 
