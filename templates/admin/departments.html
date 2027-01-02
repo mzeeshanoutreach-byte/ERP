@@ -262,11 +262,11 @@
         <div class="card">
           <div class="card-head"><span>Add New Department</span><span id="formModeTag">New</span></div>
           <div class="card-body">
-            <form id="deptForm" method="POST" onsubmit="return handleDeptSubmit(event)">
+            <form id="deptForm" method="POST" action="{{ url_for('admin.departments_management') }}" onsubmit="return handleDeptSubmit(event)">
           {{ csrf_field() }}
               <input type="hidden" name="form_type" value="save_department" />
               <input type="hidden" id="deptId" name="dept_id" />
-              <div class="field"><label for="deptName">Department Name *</label><input type="text" id="deptName" name="department_name" required placeholder="Enter department name" /></div>
+              <div class="field"><label for="deptName">Department Name *</label><input type="text" id="deptName" name="department_name" maxlength="80" required placeholder="Enter department name" /></div>
               <div class="field">
                 <label for="deptHead">Department Head *</label>
                 <select id="deptHead" name="department_head" required>
@@ -279,7 +279,7 @@
                   <option>Bilal Ahmad</option>
                 </select>
               </div>
-              <div class="field"><label for="deptDesc">Description</label><textarea id="deptDesc" name="description" placeholder="Enter department description..."></textarea></div>
+              <div class="field"><label for="deptDesc">Description</label><textarea id="deptDesc" name="description" maxlength="2000" placeholder="Enter department description..."></textarea></div>
               <div class="switch-row">
                 <span>Status <span id="deptStatusText" class="badge badge-ok">Active</span></span>
                 <label class="switch"><input type="checkbox" id="deptActive" name="is_active" checked onchange="syncStatusLabel()" /><span class="slider"></span></label>
@@ -462,30 +462,15 @@
       syncStatusLabel();
     }
     function handleDeptSubmit(e) {
-      e.preventDefault();
-      const idVal = Number(document.getElementById("deptId")?.value || 0);
       const name = (document.getElementById("deptName")?.value || "").trim();
       const head = (document.getElementById("deptHead")?.value || "").trim();
-      const desc = (document.getElementById("deptDesc")?.value || "").trim();
-      const status = document.getElementById("deptActive")?.checked ? "Active" : "Inactive";
-      if (!name || !head) return false;
-
-      if (idVal) {
-        const target = departments.find((d) => Number(d.id) === idVal);
-        if (target) {
-          Object.assign(target, { name, head, description: desc, status });
-          activities.unshift({ text: `Department '${name}' updated`, meta: "Just now" });
-        }
-      } else {
-        const nextId = departments.reduce((m, d) => Math.max(m, Number(d.id) || 0), 0) + 1;
-        departments.push({ id: nextId, name, head, employees: 0, projects: 0, status, description: desc });
-        activities.unshift({ text: `New department '${name}' added`, meta: "Just now" });
+      if (!name || !head) {
+        e.preventDefault();
+        alert("Enter a department name and select a department head.");
+        return false;
       }
-      populateHeadFilter();
-      applyDeptFilters();
-      renderSummary();
-      resetDeptForm();
-      return false;
+      // Let the server validate, persist, audit and reload the canonical record.
+      return true;
     }
     function editDept(id) {
       const d = departments.find((x) => Number(x.id) === Number(id));
@@ -512,14 +497,22 @@
       document.getElementById("deptViewModal")?.classList.add("open");
     }
     function closeDeptModal() { document.getElementById("deptViewModal")?.classList.remove("open"); }
-    function deleteDept(id) {
+    const departmentDeleteUrl = {{ url_for('admin.delete_department_api', dept_id=0)|tojson }};
+    async function deleteDept(id) {
       const d = departments.find((x) => Number(x.id) === Number(id));
-      if (!d || !confirm(`Delete department '${d.name}'?`)) return;
-      departments = departments.filter((x) => Number(x.id) !== Number(id));
-      activities.unshift({ text: `Department '${d.name}' removed`, meta: "Just now" });
-      populateHeadFilter();
-      applyDeptFilters();
-      renderSummary();
+      if (!d || !confirm(`Delete department '${d.name}'? The server will check employee and project references first.`)) return;
+      try {
+        const url = departmentDeleteUrl.replace(/\\/0$/, "/" + encodeURIComponent(id));
+        const response = await fetch(url, { method: "DELETE", headers: { "Accept": "application/json" } });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || !result.ok) {
+          alert(result.message || "The department could not be deleted.");
+          return;
+        }
+        location.reload();
+      } catch (error) {
+        alert("The department could not be deleted. Check your connection and try again.");
+      }
     }
     function renderSummary() {
       const totalDepts = departments.length;
