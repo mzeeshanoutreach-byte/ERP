@@ -994,6 +994,61 @@ def test_procurement_rfq_competitive_quotes_po_and_partial_goods_receipt(mysql_c
     )
     assert excess.status_code == 409
 
+    invoice_payload = {
+        "supplier_invoice_no": f"SUPINV-{suffix}",
+        "invoice_amount": "117000.00",
+        "invoice_date": date.today().isoformat(),
+        "due_date": (date.today() + timedelta(days=30)).isoformat(),
+        "notes": "Supplier invoice matched to the fully accepted purchase order.",
+    }
+    # Procurement Managers cannot self-authorize invoice matching; the
+    # dedicated invoice-match permission belongs to Procurement Officers.
+    forbidden_match = client.post(
+        f"/operations/api/purchase-orders/{po_id}/supplier-invoice",
+        json=invoice_payload,
+        headers=headers,
+    )
+    assert forbidden_match.status_code == 403
+
+    admin_client, admin_headers = _client(mysql_case, "admin")
+    matched = admin_client.post(
+        f"/operations/api/purchase-orders/{po_id}/supplier-invoice",
+        json=invoice_payload,
+        headers=admin_headers,
+    )
+    assert matched.status_code == 200, matched.get_data(as_text=True)
+    invoice_id = matched.get_json()["id"]
+    finance_id = matched.get_json()["finance_transaction_id"]
+    assert matched.get_json()["status"] == "Matched"
+    finance_entry = _db_row(
+        "SELECT entry_type, category, amount, status FROM finance_transactions WHERE id=%s",
+        (finance_id,),
+    )
+    assert finance_entry["entry_type"] == "Expense"
+    assert finance_entry["category"] == "Materials Procurement"
+    assert float(finance_entry["amount"]) == 117000.0
+    assert finance_entry["status"] == "Pending"
+    assert _db_row(
+        "SELECT status, finance_transaction_id FROM ops_supplier_invoices WHERE id=%s",
+        (invoice_id,),
+    )["status"] == "Matched"
+
+    duplicate_match = admin_client.post(
+        f"/operations/api/purchase-orders/{po_id}/supplier-invoice",
+        json={**invoice_payload, "supplier_invoice_no": f"SUPINV-DUP-{suffix}"},
+        headers=admin_headers,
+    )
+    assert duplicate_match.status_code == 409
+
+    cleared = admin_client.post(
+        f"/admin/api/finance-transactions/{finance_id}/clear",
+        headers=admin_headers,
+    )
+    assert cleared.status_code == 200, cleared.get_data(as_text=True)
+    assert cleared.get_json()["supplier_invoice_paid"] is True
+    assert _db_row("SELECT status FROM finance_transactions WHERE id=%s", (finance_id,))["status"] == "Cleared"
+    assert _db_row("SELECT status FROM ops_supplier_invoices WHERE id=%s", (invoice_id,))["status"] == "Paid"
+
 
 def test_concurrent_inventory_issues_are_serialized_and_never_go_negative(mysql_case):
     project_code = mysql_case["projects"]["pm_a"]["code"]
