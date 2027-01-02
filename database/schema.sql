@@ -1083,8 +1083,8 @@ ALTER TABLE `ops_schedule_tasks`
   ADD COLUMN `wbs_node_id` int unsigned DEFAULT NULL,
   ADD COLUMN `weight_percent` decimal(5,2) NOT NULL DEFAULT '100.00',
   ADD COLUMN `predecessor_task_id` int unsigned DEFAULT NULL,
-  ADD KEY `idx_ops_schedule_wbs_node` (`wbs_node_id`),
-  ADD KEY `idx_ops_schedule_predecessor` (`predecessor_task_id`),
+  ADD KEY `idx_ops_schedule_wbs_node` (`wbs_node_id`,`project_code`),
+  ADD KEY `idx_ops_schedule_predecessor` (`predecessor_task_id`,`project_code`),
   ADD UNIQUE KEY `uq_ops_schedule_id_project` (`id`,`project_code`),
   ADD CONSTRAINT `fk_ops_schedule_wbs_node` FOREIGN KEY (`wbs_node_id`,`project_code`) REFERENCES `ops_wbs_nodes` (`id`,`project_code`) ON DELETE RESTRICT,
   ADD CONSTRAINT `fk_ops_schedule_predecessor` FOREIGN KEY (`predecessor_task_id`,`project_code`) REFERENCES `ops_schedule_tasks` (`id`,`project_code`) ON DELETE RESTRICT;
