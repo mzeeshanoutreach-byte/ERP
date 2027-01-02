@@ -385,7 +385,8 @@
                       </td>
                       <td>
                         <div class="action-btns">
-                          <button type="button" class="btn-sm"
+                          {% if '*' in g.admin_permissions or 'projects.edit' in g.admin_permissions %}
+<button type="button" class="btn-sm"
                             data-id="{{ row.id }}"
                             data-code="{{ row.project_code|e }}"
                             data-name="{{ row.name|e }}"
@@ -394,8 +395,8 @@
                             data-progress="{{ pct }}"
                             data-value="{{ row.contract_value or 0 }}"
                             data-notes="{{ (row.notes or '')|e }}"
-                            {% if '*' in g.admin_permissions or 'projects.edit' in g.admin_permissions %}
-onclick="openProjectModal(this)">Edit</button>
+                            onclick="openProjectModal(this)">Edit</button>
+{% endif %}
 {% endif %}
                           {% if '*' in g.admin_permissions or 'projects.delete' in g.admin_permissions %}
 <button type="button" class="btn-sm danger" onclick="deleteProject({{ row.id }})">Delete</button>
