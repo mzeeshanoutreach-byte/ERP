@@ -384,7 +384,8 @@
 onclick="downloadReport({{ row.id }})"
 {% endif %}
                             {% if row.status != 'Ready' %}disabled title="Only Ready report definitions can be exported"{% endif %}>Export CSV</button>
-                          <button type="button" class="btn-sm"
+                          {% if '*' in g.admin_permissions or '__SYSADMIN__' in g.admin_permissions %}
+<button type="button" class="btn-sm"
                             data-id="{{ row.id }}"
                             data-code="{{ row.report_code|e }}"
                             data-title="{{ row.report_title|e }}"
@@ -392,8 +393,8 @@ onclick="downloadReport({{ row.id }})"
                             data-date="{{ row.generated_date }}"
                             data-status="{{ row.status }}"
                             data-notes="{{ (row.summary_notes or '')|e }}"
-                            {% if '*' in g.admin_permissions or 'admin.system' in g.admin_permissions %}
-onclick="openReportModal(this)">Edit</button>
+                            onclick="openReportModal(this)">Edit</button>
+{% endif %}
 {% endif %}
                           {% if '*' in g.admin_permissions or 'admin.system' in g.admin_permissions %}
 <button type="button" class="btn-sm danger" onclick="deleteReport({{ row.id }})">Delete</button>
