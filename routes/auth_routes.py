@@ -702,8 +702,24 @@ def set_password_with_token(token):
 @auth_bp.route("/dashboard")
 @login_required
 def dashboard():
-    if _is_ops_role(session.get("role")):
+    role_name = " ".join(
+        str(session.get("role") or "").lower().replace("_", " ").replace("-", " ").split()
+    )
+
+    # Each non-administrator role should land on a module it is authorized to
+    # use, not an empty administrator dashboard with unavailable KPIs.
+    if _is_ops_role(session.get("role")) or role_name == "managing director":
         return redirect(url_for("ops_overview.operational_overview"))
+
+    role_home = {
+        "finance officer": "admin.finance_management",
+        "accounts officer": "admin.invoices_billing",
+        "accountant": "admin.invoices_billing",
+        "hr/admin": "admin.user_management",
+    }
+    home_endpoint = role_home.get(role_name)
+    if home_endpoint:
+        return redirect(url_for(home_endpoint))
 
     company = get_company_settings()
     pending_requests = []
