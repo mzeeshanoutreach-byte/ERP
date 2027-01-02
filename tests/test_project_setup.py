@@ -996,3 +996,33 @@ def test_finance_create_permission_is_seeded_for_finance_officer():
     assert "finance.create" in migration
     assert "INSERT IGNORE INTO role_permissions" in migration
 
+
+
+def test_shared_erp_design_system_is_mirrored_and_used_by_all_full_pages():
+    local_css = (ROOT / "static" / "css" / "erp-refinement.css").read_text(encoding="utf-8")
+    vercel_css = (ROOT / "public" / "static" / "css" / "erp-refinement.css").read_text(encoding="utf-8")
+    assert local_css == vercel_css
+    assert local_css.count("{") == local_css.count("}")
+
+    full_pages = (
+        "admin/accounts_management.html", "admin/audit_logs.html",
+        "admin/backup_restore.html", "admin/clients_consultants.html",
+        "admin/contractors_suppliers.html", "admin/departments.html",
+        "admin/employees.html", "admin/finance_management.html",
+        "admin/invoices_billing.html", "admin/procurement.html",
+        "admin/projects_contracts.html", "admin/reports_analytics.html",
+        "admin/roles.html", "admin/security_access.html",
+        "admin/store_management.html", "admin/system_settings.html",
+        "admin/user_management.html", "admin_users.html",
+        "change_password.html", "dashboard.html", "login.html", "profile.html",
+        "set_password.html", "operations/contracts.html",
+        "operations/dashboard.html", "operations/inventory.html",
+        "operations/no_access.html", "operations/overview.html",
+        "operations/procurement.html", "operations/quality_safety.html",
+        "operations/scheduling.html",
+    )
+    for relative_path in full_pages:
+        page = (ROOT / "templates" / relative_path).read_text(encoding="utf-8")
+        assert "erp-refinement.css" in page, f"Shared design system is missing from {relative_path}"
+
+
