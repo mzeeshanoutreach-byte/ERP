@@ -891,7 +891,8 @@ def test_admin_routes_resolve_least_privilege_module_and_action_permissions():
     assert resolve_admin_permission(
         "admin.clear_finance_transaction_api", "POST", json_data={}
     ) == "finance.approve"
-    assert resolve_admin_permission("admin.user_management", "GET") is None
+    assert resolve_admin_permission("admin.user_management", "GET") == "users.view"
+    assert resolve_admin_permission("admin.user_management", "POST", form={"action_type": "create"}) is None
     assert resolve_admin_permission("admin.save_store_item_api", "POST", json_data={}) is None
     assert resolve_admin_permission("admin.unknown_endpoint", "GET") is None
 
