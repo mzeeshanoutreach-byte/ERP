@@ -862,6 +862,221 @@ def ops_vo_status_api(vo_id):
             conn.close()
 
 
+@ops_overview_bp.route("/api/wbs-nodes", methods=["POST"])
+@login_required
+@ops_access_required
+@module_required("schedule")
+def ops_wbs_node_create_api():
+    data = request.get_json(silent=True) or {}
+    project_code = (data.get("project_code") or "").strip()
+    wbs_code = ".".join(str(data.get("wbs_code") or "").strip().split())
+    node_name = " ".join(str(data.get("node_name") or "").strip().split())
+    description = str(data.get("description") or "").strip() or None
+    try:
+        weight = Decimal(str(data.get("weight_percent") or "100"))
+        sort_order = int(data.get("sort_order") or 0)
+        parent_id = int(data.get("parent_id")) if str(data.get("parent_id") or "").strip() else None
+    except (InvalidOperation, TypeError, ValueError):
+        return jsonify({"ok": False, "error": "Enter a valid weight, sort order and parent WBS node."}), 400
+
+    if (
+        not project_code or not re.fullmatch(r"\d+(?:\.\d+)*", wbs_code)
+        or not node_name or len(wbs_code) > 40 or len(node_name) > 200
+        or not weight.is_finite() or weight <= 0 or weight > 100
+        or sort_order < 0 or sort_order > 1000000
+        or (description and len(description) > 65535)
+    ):
+        return jsonify({"ok": False, "error": "WBS details are outside the permitted limits."}), 400
+    if (parent_id is None and "." in wbs_code) or (parent_id is not None and "." not in wbs_code):
+        return jsonify({"ok": False, "error": "Root WBS codes use one numeric segment; child codes must extend their parent's code."}), 400
+
+    actor = str(session.get("username") or session.get("full_name") or "user").strip()[:120]
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        _require_project_code(cursor, project_code)
+        cursor.execute("SELECT id FROM ops_overview_projects WHERE project_code = %s FOR UPDATE", (project_code,))
+        if not cursor.fetchone():
+            return jsonify({"ok": False, "error": "Project not found."}), 404
+
+        if parent_id is not None:
+            cursor.execute(
+                "SELECT id, wbs_code FROM ops_wbs_nodes WHERE id = %s AND project_code = %s FOR UPDATE",
+                (parent_id, project_code),
+            )
+            parent = cursor.fetchone()
+            if not parent:
+                return jsonify({"ok": False, "error": "Parent WBS node does not belong to this project."}), 403
+            parent_segments = parent["wbs_code"].split(".")
+            code_segments = wbs_code.split(".")
+            if code_segments[:-1] != parent_segments or len(code_segments) != len(parent_segments) + 1:
+                return jsonify({"ok": False, "error": "Child WBS code must add exactly one numeric level to its parent."}), 400
+            cursor.execute("SELECT COUNT(*) AS cnt FROM ops_schedule_tasks WHERE wbs_node_id = %s", (parent_id,))
+            if int((cursor.fetchone() or {}).get("cnt") or 0) > 0:
+                return jsonify({"ok": False, "error": "A WBS node with assigned tasks cannot become a parent. Move the tasks to a child node first."}), 409
+            cursor.execute(
+                "SELECT COALESCE(SUM(weight_percent), 0) AS total_weight FROM ops_wbs_nodes WHERE project_code = %s AND parent_id = %s",
+                (project_code, parent_id),
+            )
+        else:
+            cursor.execute(
+                "SELECT COALESCE(SUM(weight_percent), 0) AS total_weight FROM ops_wbs_nodes WHERE project_code = %s AND parent_id IS NULL",
+                (project_code,),
+            )
+        used_weight = Decimal(str((cursor.fetchone() or {}).get("total_weight") or 0))
+        if used_weight + weight > Decimal("100.00"):
+            return jsonify({"ok": False, "error": "Sibling WBS weights cannot exceed 100 percent."}), 409
+
+        cursor.execute(
+            """
+            INSERT INTO ops_wbs_nodes
+                (project_code, wbs_code, node_name, parent_id, weight_percent,
+                 sort_order, description, created_by)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (project_code, wbs_code, node_name, parent_id, weight, sort_order, description, actor),
+        )
+        node_id = cursor.lastrowid
+        _write_ops_audit(cursor, "OPS_WBS_CREATE", "WBS Management", wbs_code, f"{project_code}: {node_name} ({weight}%)")
+        conn.commit()
+        return jsonify({"ok": True, "id": node_id, "wbs_code": wbs_code})
+    except HTTPException:
+        raise
+    except Exception as exc:
+        current_app.logger.exception("WBS node creation failed.")
+        if conn:
+            conn.rollback()
+        if getattr(exc, "errno", None) == 1062:
+            return jsonify({"ok": False, "error": "That WBS code already exists in this project."}), 409
+        return jsonify({"ok": False, "error": "The WBS node could not be saved. Please try again."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
+@ops_overview_bp.route("/api/wbs-nodes/<int:node_id>/update", methods=["POST"])
+@login_required
+@ops_access_required
+@module_required("schedule")
+def ops_wbs_node_update_api(node_id):
+    data = request.get_json(silent=True) or {}
+    node_name = " ".join(str(data.get("node_name") or "").strip().split())
+    description = str(data.get("description") or "").strip() or None
+    try:
+        weight = Decimal(str(data.get("weight_percent")))
+        sort_order = int(data.get("sort_order") or 0)
+    except (InvalidOperation, TypeError, ValueError):
+        return jsonify({"ok": False, "error": "Enter a valid WBS weight and sort order."}), 400
+    if not node_name or len(node_name) > 200 or not weight.is_finite() or weight <= 0 or weight > 100 or sort_order < 0 or sort_order > 1000000:
+        return jsonify({"ok": False, "error": "WBS details are outside the permitted limits."}), 400
+
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        _require_record_project(cursor, "wbs_node", node_id)
+        cursor.execute("SELECT * FROM ops_wbs_nodes WHERE id = %s FOR UPDATE", (node_id,))
+        node = cursor.fetchone()
+        if not node:
+            return jsonify({"ok": False, "error": "WBS node not found."}), 404
+        cursor.execute("SELECT id FROM ops_overview_projects WHERE project_code = %s FOR UPDATE", (node["project_code"],))
+        if node["parent_id"] is None:
+            cursor.execute(
+                """
+                SELECT COALESCE(SUM(weight_percent), 0) AS total_weight
+                FROM ops_wbs_nodes
+                WHERE project_code = %s AND parent_id IS NULL AND id <> %s
+                """,
+                (node["project_code"], node_id),
+            )
+        else:
+            cursor.execute(
+                """
+                SELECT COALESCE(SUM(weight_percent), 0) AS total_weight
+                FROM ops_wbs_nodes
+                WHERE project_code = %s AND parent_id = %s AND id <> %s
+                """,
+                (node["project_code"], node["parent_id"], node_id),
+            )
+        used_weight = Decimal(str((cursor.fetchone() or {}).get("total_weight") or 0))
+        if used_weight + weight > Decimal("100.00"):
+            return jsonify({"ok": False, "error": "Sibling WBS weights cannot exceed 100 percent."}), 409
+        cursor.execute(
+            """
+            UPDATE ops_wbs_nodes
+            SET node_name = %s, weight_percent = %s, sort_order = %s, description = %s
+            WHERE id = %s
+            """,
+            (node_name, weight, sort_order, description, node_id),
+        )
+        _write_ops_audit(cursor, "OPS_WBS_UPDATE", "WBS Management", node["wbs_code"], f"Updated node {node_name} to weight {weight}%")
+        conn.commit()
+        return jsonify({"ok": True})
+    except HTTPException:
+        raise
+    except Exception:
+        current_app.logger.exception("WBS node update failed.")
+        if conn:
+            conn.rollback()
+        return jsonify({"ok": False, "error": "The WBS node could not be updated. Please try again."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
+@ops_overview_bp.route("/api/wbs-nodes/<int:node_id>", methods=["DELETE"])
+@login_required
+@ops_access_required
+@module_required("schedule")
+def ops_wbs_node_delete_api(node_id):
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        _require_record_project(cursor, "wbs_node", node_id)
+        cursor.execute("SELECT * FROM ops_wbs_nodes WHERE id = %s FOR UPDATE", (node_id,))
+        node = cursor.fetchone()
+        if not node:
+            return jsonify({"ok": False, "error": "WBS node not found."}), 404
+        cursor.execute(
+            "SELECT COUNT(*) AS cnt FROM ops_wbs_nodes WHERE parent_id = %s",
+            (node_id,),
+        )
+        children = int((cursor.fetchone() or {}).get("cnt") or 0)
+        cursor.execute(
+            "SELECT COUNT(*) AS cnt FROM ops_schedule_tasks WHERE wbs_node_id = %s",
+            (node_id,),
+        )
+        tasks = int((cursor.fetchone() or {}).get("cnt") or 0)
+        if children or tasks:
+            return jsonify({"ok": False, "error": "Only an empty WBS node with no child nodes or assigned tasks can be deleted."}), 409
+        cursor.execute("DELETE FROM ops_wbs_nodes WHERE id = %s", (node_id,))
+        _write_ops_audit(cursor, "OPS_WBS_DELETE", "WBS Management", node["wbs_code"], f"Deleted empty WBS node {node['node_name']}")
+        conn.commit()
+        return jsonify({"ok": True})
+    except HTTPException:
+        raise
+    except Exception:
+        current_app.logger.exception("WBS node deletion failed.")
+        if conn:
+            conn.rollback()
+        return jsonify({"ok": False, "error": "The WBS node could not be deleted. Please try again."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
+
 @ops_overview_bp.route("/scheduling", methods=["GET"])
 @login_required
 @ops_access_required
