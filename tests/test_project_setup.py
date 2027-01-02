@@ -166,7 +166,7 @@ def test_project_scope_limitations_are_explicitly_documented():
 def test_vercel_deployment_config_targets_the_flask_app():
     config = json.loads((ROOT / "vercel.json").read_text(encoding="utf-8"))
     assert "app.py" in config["functions"]
-    assert config["git"]["deploymentEnabled"] == {"*": False, "main": True, "vercel-preview": True}
+    assert config["git"]["deploymentEnabled"] == {"*": False, "**": False, "main": True, "vercel-preview": True}
     assert config["functions"]["app.py"]["maxDuration"] == 60
     assert (ROOT / ".python-version").read_text(encoding="utf-8").strip() == "3.12"
     app_source = (ROOT / "app.py").read_text(encoding="utf-8")
