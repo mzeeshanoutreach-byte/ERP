@@ -270,7 +270,9 @@
             <h1>Projects &amp; Contracts</h1>
             <p>Manage projects and contracts across active ERP operations.</p>
           </div>
-          <button type="button" class="btn-banner" onclick="openProjectModal()">+ Add Project</button>
+          {% if '*' in g.admin_permissions or 'projects.create' in g.admin_permissions %}
+<button type="button" class="btn-banner" onclick="openProjectModal()">+ Add Project</button>
+{% endif %}
         </div>
 
         {% with messages = get_flashed_messages(with_categories=true) %}
@@ -315,7 +317,9 @@
         <div class="panel-card">
           <div class="panel-head">
             <h2>Projects &amp; Contracts Directory</h2>
-            <button type="button" class="btn-banner" onclick="openProjectModal()">+ Add Project</button>
+            {% if '*' in g.admin_permissions or 'projects.create' in g.admin_permissions %}
+<button type="button" class="btn-banner" onclick="openProjectModal()">+ Add Project</button>
+{% endif %}
           </div>
           <div class="panel-body">
             <form method="GET" action="{{ url_for('admin.projects_contracts') }}" class="toolbar">
@@ -331,7 +335,9 @@
                 </select>
                 <button type="submit" class="btn-filter">Filter</button>
                 <a href="{{ url_for('admin.projects_contracts') }}" class="btn-reset">Reset</a>
-                <button type="button" class="btn-primary-erp" onclick="openProjectModal()">+ Add Project</button>
+                {% if '*' in g.admin_permissions or 'projects.create' in g.admin_permissions %}
+<button type="button" class="btn-primary-erp" onclick="openProjectModal()">+ Add Project</button>
+{% endif %}
               </div>
             </form>
 
@@ -388,8 +394,12 @@
                             data-progress="{{ pct }}"
                             data-value="{{ row.contract_value or 0 }}"
                             data-notes="{{ (row.notes or '')|e }}"
-                            onclick="openProjectModal(this)">Edit</button>
-                          <button type="button" class="btn-sm danger" onclick="deleteProject({{ row.id }})">Delete</button>
+                            {% if '*' in g.admin_permissions or 'projects.edit' in g.admin_permissions %}
+onclick="openProjectModal(this)">Edit</button>
+{% endif %}
+                          {% if '*' in g.admin_permissions or 'projects.delete' in g.admin_permissions %}
+<button type="button" class="btn-sm danger" onclick="deleteProject({{ row.id }})">Delete</button>
+{% endif %}
                         </div>
                       </td>
                     </tr>
