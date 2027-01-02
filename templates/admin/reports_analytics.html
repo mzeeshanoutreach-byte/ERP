@@ -246,7 +246,9 @@
           </div>
           <div class="banner-actions">
             <span class="pill-db">{{ 'DB Connected' if db_connected else 'DB Unavailable' }}</span>
-            <button type="button" class="btn-primary-erp" onclick="openReportModal()">+ New Report Definition</button>
+            {% if '*' in g.admin_permissions or 'admin.system' in g.admin_permissions %}
+<button type="button" class="btn-primary-erp" onclick="openReportModal()">+ New Report Definition</button>
+{% endif %}
           </div>
         </div>
 
@@ -378,7 +380,9 @@
                       <td>
                         <div class="action-btns">
                           <button type="button" class="btn-sm" data-export-id="{{ row.id }}"
-                            onclick="downloadReport({{ row.id }})"
+                            {% if '*' in g.admin_permissions or 'reports.export' in g.admin_permissions %}
+onclick="downloadReport({{ row.id }})"
+{% endif %}
                             {% if row.status != 'Ready' %}disabled title="Only Ready report definitions can be exported"{% endif %}>Export CSV</button>
                           <button type="button" class="btn-sm"
                             data-id="{{ row.id }}"
@@ -388,8 +392,12 @@
                             data-date="{{ row.generated_date }}"
                             data-status="{{ row.status }}"
                             data-notes="{{ (row.summary_notes or '')|e }}"
-                            onclick="openReportModal(this)">Edit</button>
-                          <button type="button" class="btn-sm danger" onclick="deleteReport({{ row.id }})">Delete</button>
+                            {% if '*' in g.admin_permissions or 'admin.system' in g.admin_permissions %}
+onclick="openReportModal(this)">Edit</button>
+{% endif %}
+                          {% if '*' in g.admin_permissions or 'admin.system' in g.admin_permissions %}
+<button type="button" class="btn-sm danger" onclick="deleteReport({{ row.id }})">Delete</button>
+{% endif %}
                         </div>
                       </td>
                     </tr>
