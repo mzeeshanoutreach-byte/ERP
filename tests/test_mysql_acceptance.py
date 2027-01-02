@@ -977,11 +977,24 @@ def test_real_chromium_login_csrf_dashboard_logout_and_mobile_layout(mysql_case)
                 assert page.locator("#email").is_visible()
                 assert page.locator("#password").is_visible()
 
+                # Verify the synchronizer token is rendered in both the form and
+                # page metadata, and that the browser retained the signed session.
+                meta_token = page.locator('meta[name="csrf-token"]').get_attribute("content")
+                form_token = page.locator('form[action="/login"] input[name="csrf_token"]').get_attribute("value")
+                assert meta_token and form_token and form_token == meta_token
+                assert any(cookie["name"] == "session" for cookie in context.cookies(base_url))
+
                 # Invalid credentials must keep the user on the login page and
                 # return the same generic message used for unknown accounts.
                 page.locator("#email").fill(mysql_case["users"]["admin"]["email"])
                 page.get_by_label("Password").fill("Incorrect-browser-test-password")
-                page.get_by_role("button", name="Sign In").click()
+                with page.expect_response(
+                    lambda response: response.url.endswith("/login")
+                    and response.request.method == "POST"
+                ) as invalid_login_info:
+                    page.get_by_role("button", name="Sign In").click()
+                invalid_login_response = invalid_login_info.value
+                assert invalid_login_response.status == 200, invalid_login_response.text()
                 generic_error = "Unable to sign in with those credentials or the account is temporarily unavailable."
                 page.get_by_text(generic_error).wait_for(state="visible")
                 assert page.url.endswith("/login")
