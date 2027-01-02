@@ -330,9 +330,30 @@ def test_admin_master_data_create_update_read_delete_round_trip(mysql_case):
     )
     assert paid.status_code == 200, paid.get_data(as_text=True)
     assert _db_row("SELECT status FROM invoices_billing WHERE id=%s", (invoice_id,))["status"] == "Paid"
-    assert client.get("/admin/invoices-billing").status_code == 200
     retained = client.delete(f"/admin/api/invoices-billing/{invoice_id}", headers=headers)
     assert retained.status_code == 409, retained.get_data(as_text=True)
+
+    overdue_payload = {
+        **invoice_payload,
+        "invoice_no": f"IT-OVERDUE-{suffix}",
+        "issue_date": date.fromordinal(date.today().toordinal() - 14).isoformat(),
+        "due_date": date.fromordinal(date.today().toordinal() - 7).isoformat(),
+        "amount": 250.00,
+        "status": "Draft",
+    }
+    overdue_created = client.post("/admin/api/invoices-billing", json=overdue_payload, headers=headers)
+    assert overdue_created.status_code == 200, overdue_created.get_data(as_text=True)
+    overdue_id = overdue_created.get_json()["id"]
+    overdue_issued = client.post(
+        f"/admin/api/invoices-billing/{overdue_id}/transition",
+        json={"status": "Pending"},
+        headers=headers,
+    )
+    assert overdue_issued.status_code == 200, overdue_issued.get_data(as_text=True)
+    overdue_page = client.get("/admin/invoices-billing?status=Overdue")
+    assert overdue_page.status_code == 200
+    assert b"IT-OVERDUE-" in overdue_page.data
+    assert b"Overdue" in overdue_page.data
 
     # Procurement register.
     request_no = f"IT-{suffix}"
