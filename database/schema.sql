@@ -1046,3 +1046,13 @@ CREATE TABLE ops_supplier_invoices (
     CONSTRAINT chk_ops_supplier_invoice_amount CHECK (invoice_amount > 0),
     CONSTRAINT chk_ops_supplier_invoice_dates CHECK (due_date IS NULL OR due_date >= invoice_date)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+
+-- Applied migration history; the CLI creates/maintains this table as well.
+CREATE TABLE `schema_migrations` (
+  `version` varchar(40) NOT NULL,
+  `migration_name` varchar(180) NOT NULL,
+  `checksum` char(64) NOT NULL,
+  `applied_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`version`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
