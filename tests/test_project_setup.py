@@ -933,6 +933,7 @@ def test_finance_create_permission_is_seeded_for_finance_officer():
     assert '"Financial Management": "finance"' in rbac
     assert '"Financial Management": ["view", "create", "view_reports", "approve", "export"]' in rbac
     assert "Finance Officer" in rbac
+    assert '("User Management", ["view"])' in rbac[rbac.index('"HR/Admin":'):]
     assert "finance.create" in migration
     assert "INSERT IGNORE INTO role_permissions" in migration
 
