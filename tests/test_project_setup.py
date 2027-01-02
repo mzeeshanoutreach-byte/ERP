@@ -870,6 +870,9 @@ def test_admin_routes_resolve_least_privilege_module_and_action_permissions():
     assert resolve_admin_permission("admin.projects_contracts", "GET") is None
     assert resolve_admin_permission("admin.procurement_management", "GET") == "procurement.view"
     assert resolve_admin_permission(
+        "admin.procurement_management", "GET", role="Project Manager"
+    ) is None
+    assert resolve_admin_permission(
         "admin.save_invoice_billing_api", "POST", json_data={"id": 23}
     ) == "accounts.edit"
     assert resolve_admin_permission(
