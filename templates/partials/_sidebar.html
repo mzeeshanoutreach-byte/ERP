@@ -136,7 +136,7 @@
         </a>
       </li>
       {% endif %}
-      {% if can_inventory %}
+      {% if is_admin_user %}
       <li>
         <a href="{{ url_for('admin.store_management') }}" class="nav-link {% if ep == 'admin.store_management' %}active{% endif %}" {% if ep == 'admin.store_management' %}aria-current="page"{% endif %}>
           <span class="nav-ico nav-code" aria-hidden="true">ST</span>
