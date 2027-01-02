@@ -1086,7 +1086,12 @@ def roles_permissions():
                 # User accounts store the role name as a string. Rename those
                 # assignments in this transaction so they retain their grants.
                 cursor.execute(
-                    "UPDATE users SET role = %s WHERE LOWER(TRIM(role)) = LOWER(TRIM(%s))",
+                    """
+                    UPDATE users
+                    SET role = %s,
+                        session_version = session_version + 1
+                    WHERE LOWER(TRIM(role)) = LOWER(TRIM(%s))
+                    """,
                     (role_name, old_name),
                 )
                 reassigned_users = cursor.rowcount
