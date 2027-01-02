@@ -1087,6 +1087,8 @@ def ops_scheduling_page():
     cursor = None
     db_connected = False
     tasks = []
+    wbs_nodes = []
+    weighted_progress = {}
     projects = []
     unread_alerts_count = 0
 
@@ -1108,6 +1110,49 @@ def ops_scheduling_page():
             scope_params,
         )
         tasks = cursor.fetchall() or []
+
+        wbs_scope_sql, wbs_scope_params = _project_filter_sql(allowed_codes, "n.project_code")
+        cursor.execute(
+            f"""
+            SELECT n.id, n.project_code, n.wbs_code, n.node_name, n.parent_id,
+                   n.weight_percent, n.sort_order, n.description,
+                   parent.wbs_code AS parent_wbs_code
+            FROM ops_wbs_nodes n
+            LEFT JOIN ops_wbs_nodes parent ON parent.id = n.parent_id
+            WHERE {wbs_scope_sql}
+            ORDER BY n.project_code, n.parent_id, n.sort_order, n.wbs_code
+            """,
+            wbs_scope_params,
+        )
+        wbs_nodes = cursor.fetchall() or []
+        wbs_by_id = {int(node["id"]): node for node in wbs_nodes}
+        for node in wbs_nodes:
+            depth = 0
+            parent_id = node.get("parent_id")
+            seen = set()
+            while parent_id and int(parent_id) in wbs_by_id and int(parent_id) not in seen:
+                seen.add(int(parent_id))
+                depth += 1
+                parent_id = wbs_by_id[int(parent_id)].get("parent_id")
+            node["depth"] = depth
+
+        task_scope_sql, task_scope_params = _project_filter_sql(allowed_codes, "t.project_code")
+        cursor.execute(
+            f"""
+            SELECT t.*, n.wbs_code AS assigned_wbs_code,
+                   n.node_name AS wbs_node_name,
+                   predecessor.task_code AS predecessor_task_code
+            FROM ops_schedule_tasks t
+            LEFT JOIN ops_wbs_nodes n ON n.id = t.wbs_node_id
+            LEFT JOIN ops_schedule_tasks predecessor ON predecessor.id = t.predecessor_task_id
+            WHERE {task_scope_sql}
+            ORDER BY t.due_date ASC, t.id DESC
+            """,
+            task_scope_params,
+        )
+        tasks = cursor.fetchall() or []
+        weighted_progress = _weighted_progress_by_project(cursor, allowed_codes)
+
     except HTTPException:
         raise
     except Exception as exc:
@@ -1133,6 +1178,8 @@ def ops_scheduling_page():
         projects=projects,
         selected_project=selected_project,
         tasks=tasks,
+        wbs_nodes=wbs_nodes,
+        weighted_progress=weighted_progress,
         unread_alerts_count=unread_alerts_count,
         schedule_summary={
             "total": total_tasks,
