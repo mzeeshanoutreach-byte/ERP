@@ -1603,6 +1603,16 @@ def departments_management():
             """
         )
         departments_data = cursor.fetchall() or []
+        cursor.execute(
+            """
+            SELECT DISTINCT full_name
+            FROM employees
+            WHERE status = 'Active' AND TRIM(full_name) <> ''
+            ORDER BY full_name ASC
+            LIMIT 500
+            """
+        )
+        employee_heads = [row["full_name"] for row in cursor.fetchall() or []]
 
         dept_stats = {
             "total_depts": len(departments_data),
@@ -1614,6 +1624,7 @@ def departments_management():
             "admin/departments.html",
             departments_data=departments_data,
             dept_stats=dept_stats,
+            employee_heads=employee_heads,
         )
     except Exception as exc:
         current_app.logger.exception("Department management operation failed.")
