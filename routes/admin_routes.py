@@ -984,7 +984,10 @@ def roles_permissions():
         cursor = conn.cursor(dictionary=True)
 
         if request.method == "POST":
-            action = (request.form.get("form_type") or "create_role").strip()
+            action = (request.form.get("form_type") or "create_role").strip() or "create_role"
+            if action not in {"create_role", "seed_default_roles", "delete_role", "edit_role"}:
+                conn.rollback()
+                return jsonify({"ok": False, "message": "Unsupported role action."}), 400
             role_id = request.form.get("role_id", type=int)
 
             if action == "seed_default_roles":
@@ -1057,6 +1060,9 @@ def roles_permissions():
                 if not role_id or not role_name:
                     flash("A role name is required.", "warning")
                     return redirect(url_for("admin.roles_permissions"))
+                if len(role_name) > 100 or len(description or "") > 255:
+                    flash("Role name or description is too long.", "warning")
+                    return redirect(url_for("admin.roles_permissions", role_id=role_id))
 
                 cursor.execute(
                     "SELECT role_name, is_system_role FROM roles WHERE id = %s FOR UPDATE",
@@ -1107,13 +1113,13 @@ def roles_permissions():
                 flash(f"Role '{role_name}' was updated.", "success")
                 return redirect(url_for("admin.roles_permissions", role_id=role_id))
 
-            if action not in {"", "create_role"}:
-                return jsonify({"ok": False, "message": "Unsupported role action."}), 400
-
             role_name = " ".join((request.form.get("role_name") or request.form.get("name") or "").strip().split())
             description = (request.form.get("description") or "").strip()
             if not role_name:
                 flash("Role name is required.", "warning")
+                return redirect(url_for("admin.roles_permissions"))
+            if len(role_name) > 100 or len(description) > 255:
+                flash("Role name or description is too long.", "warning")
                 return redirect(url_for("admin.roles_permissions"))
 
             cursor.execute("SELECT id FROM roles WHERE LOWER(TRIM(role_name)) = LOWER(TRIM(%s))", (role_name,))
@@ -1405,63 +1411,254 @@ def departments_management():
 
         if request.method == "POST":
             form_type = (request.form.get("form_type") or "").strip()
-            dept_id = request.form.get("dept_id", type=int)
+            if form_type != "save_department":
+                conn.rollback()
+                flash("Unsupported department action.", "danger")
+                return redirect(url_for("admin.departments_management"))
+
+            dept_id = request.form.get("dept_id", type=int) or None
             name = " ".join((request.form.get("department_name") or "").strip().split())
-            head = (request.form.get("department_head") or "").strip()
+            head = " ".join((request.form.get("department_head") or "").strip().split())
             desc = (request.form.get("description") or "").strip() or None
             status = "Active" if request.form.get("is_active") else "Inactive"
 
-            if form_type == "delete_department" and dept_id:
-                cursor.execute("DELETE FROM departments WHERE id = %s", (dept_id,))
-                conn.commit()
-                flash("Department deleted.", "success")
+            # Employee department labels are stored in VARCHAR(80). Enforce
+            # that limit here so renames remain lossless in the legacy table.
+            if (
+                not name or not head or len(name) > 80 or len(head) > 120
+                or (desc and len(desc) > 65535)
+            ):
+                conn.rollback()
+                flash("Department name (up to 80 characters) and head are required; description must be within the supported length.", "warning")
                 return redirect(url_for("admin.departments_management"))
 
-            if name and head:
-                if dept_id:
+            if dept_id:
+                cursor.execute(
+                    """
+                    SELECT id, department_name
+                    FROM departments
+                    WHERE id = %s
+                    FOR UPDATE
+                    """,
+                    (dept_id,),
+                )
+                target = cursor.fetchone()
+                if not target:
+                    conn.rollback()
+                    flash("The selected department no longer exists.", "warning")
+                    return redirect(url_for("admin.departments_management"))
+
+                cursor.execute(
+                    """
+                    SELECT id
+                    FROM departments
+                    WHERE LOWER(TRIM(department_name)) = LOWER(TRIM(%s))
+                      AND id <> %s
+                    LIMIT 1
+                    """,
+                    (name, dept_id),
+                )
+                if cursor.fetchone():
+                    conn.rollback()
+                    flash(f"Department '{name}' already exists.", "warning")
+                    return redirect(url_for("admin.departments_management"))
+
+                old_name = (target.get("department_name") or "").strip()
+                if old_name.casefold() != name.casefold():
+                    # Lock dependent employees after the department row. The
+                    # employee create/update paths take the same department
+                    # lock before writing their department field.
                     cursor.execute(
                         """
-                        UPDATE departments
-                        SET department_name=%s, department_head=%s, description=%s, status=%s
-                        WHERE id=%s
+                        SELECT id
+                        FROM employees
+                        WHERE LOWER(TRIM(department)) = LOWER(TRIM(%s))
+                        FOR UPDATE
                         """,
-                        (name, head, desc, status, dept_id),
+                        (old_name,),
                     )
-                    flash(f"Department '{name}' updated.", "success")
+                    linked_employees = cursor.fetchall() or []
+                    cursor.execute(
+                        """
+                        UPDATE employees
+                        SET department = %s
+                        WHERE LOWER(TRIM(department)) = LOWER(TRIM(%s))
+                        """,
+                        (name, old_name),
+                    )
+                    employee_count = len(linked_employees)
                 else:
-                    cursor.execute(
-                        """
-                        INSERT INTO departments (department_name, department_head, description, status)
-                        VALUES (%s, %s, %s, %s)
-                        """,
-                        (name, head, desc, status),
-                    )
-                    flash(f"Department '{name}' created.", "success")
+                    employee_count = 0
+
+                cursor.execute(
+                    """
+                    UPDATE departments
+                    SET department_name = %s, department_head = %s,
+                        description = %s, status = %s
+                    WHERE id = %s
+                    """,
+                    (name, head, desc, status, dept_id),
+                )
+                _write_audit(
+                    cursor,
+                    session.get("user_id"),
+                    "UPDATE_DEPARTMENT",
+                    dept_id,
+                    f"Updated department '{old_name}' to '{name}'; migrated {employee_count} employee department reference(s).",
+                    module_name="Department Management",
+                )
                 conn.commit()
-                return redirect(url_for("admin.departments_management"))
+                flash(f"Department '{name}' updated.", "success")
+            else:
+                cursor.execute(
+                    """
+                    SELECT id
+                    FROM departments
+                    WHERE LOWER(TRIM(department_name)) = LOWER(TRIM(%s))
+                    LIMIT 1
+                    """,
+                    (name,),
+                )
+                if cursor.fetchone():
+                    conn.rollback()
+                    flash(f"Department '{name}' already exists.", "warning")
+                    return redirect(url_for("admin.departments_management"))
+
+                cursor.execute(
+                    """
+                    INSERT INTO departments
+                        (department_name, department_head, description, status)
+                    VALUES (%s, %s, %s, %s)
+                    """,
+                    (name, head, desc, status),
+                )
+                new_id = cursor.lastrowid
+                _write_audit(
+                    cursor,
+                    session.get("user_id"),
+                    "CREATE_DEPARTMENT",
+                    new_id,
+                    f"Created department '{name}' with status {status}.",
+                    module_name="Department Management",
+                )
+                conn.commit()
+                flash(f"Department '{name}' created.", "success")
+            return redirect(url_for("admin.departments_management"))
 
         cursor.execute(
             """
-            SELECT id, department_name AS name, department_head AS head,
-                   employees_count AS employees, projects_count AS projects,
-                   status, description
-            FROM departments
-            ORDER BY id DESC
+            SELECT d.id, d.department_name AS name, d.department_head AS head,
+                   (
+                       SELECT COUNT(*)
+                       FROM employees e
+                       WHERE LOWER(TRIM(e.department)) = LOWER(TRIM(d.department_name))
+                   ) AS employees,
+                   d.projects_count AS projects, d.status, d.description
+            FROM departments d
+            ORDER BY d.id DESC
             """
         )
-        departments_data = cursor.fetchall()
+        departments_data = cursor.fetchall() or []
 
         dept_stats = {
             "total_depts": len(departments_data),
-            "total_employees": sum(int(d.get("employees") or 0) for d in departments_data),
-            "with_projects": sum(1 for d in departments_data if int(d.get("projects") or 0) > 0),
-            "active_depts": sum(1 for d in departments_data if d.get("status") == "Active"),
+            "total_employees": sum(int(row.get("employees") or 0) for row in departments_data),
+            "with_projects": sum(1 for row in departments_data if int(row.get("projects") or 0) > 0),
+            "active_depts": sum(1 for row in departments_data if row.get("status") == "Active"),
         }
         return render_template(
             "admin/departments.html",
             departments_data=departments_data,
             dept_stats=dept_stats,
         )
+    except Exception as exc:
+        current_app.logger.exception("Department management operation failed.")
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        if getattr(exc, "errno", None) == 1062:
+            flash("That department name is already in use.", "warning")
+        else:
+            flash("The department change could not be saved. Please try again.", "danger")
+        return redirect(url_for("admin.departments_management"))
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
+@admin_bp.route("/api/departments/<int:dept_id>", methods=["DELETE"])
+@login_required
+@admin_action_required
+def delete_department_api(dept_id):
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute(
+            """
+            SELECT id, department_name, projects_count
+            FROM departments
+            WHERE id = %s
+            FOR UPDATE
+            """,
+            (dept_id,),
+        )
+        department = cursor.fetchone()
+        if not department:
+            return jsonify({"ok": False, "message": "Department not found."}), 404
+
+        name = (department.get("department_name") or "").strip()
+        project_count = int(department.get("projects_count") or 0)
+        if project_count > 0:
+            return jsonify({
+                "ok": False,
+                "message": f"'{name}' is still linked to {project_count} project record(s). Mark it inactive until those links are reassigned.",
+            }), 409
+
+        cursor.execute(
+            """
+            SELECT id
+            FROM employees
+            WHERE LOWER(TRIM(department)) = LOWER(TRIM(%s))
+            FOR UPDATE
+            """,
+            (name,),
+        )
+        linked_employees = cursor.fetchall() or []
+        if linked_employees:
+            return jsonify({
+                "ok": False,
+                "message": f"'{name}' is assigned to {len(linked_employees)} employee record(s). Reassign those employees before deleting the department.",
+            }), 409
+
+        cursor.execute("DELETE FROM departments WHERE id = %s", (dept_id,))
+        if cursor.rowcount != 1:
+            conn.rollback()
+            return jsonify({"ok": False, "message": "The department changed before deletion. Refresh and try again."}), 409
+
+        _write_audit(
+            cursor,
+            session.get("user_id"),
+            "DELETE_DEPARTMENT",
+            dept_id,
+            f"Deleted department '{name}'.",
+            module_name="Department Management",
+        )
+        conn.commit()
+        return jsonify({"ok": True, "id": dept_id})
+    except Exception:
+        current_app.logger.exception("Department deletion failed.")
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        return jsonify({"ok": False, "message": "The department could not be deleted. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
