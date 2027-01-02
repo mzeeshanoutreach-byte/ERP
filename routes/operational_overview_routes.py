@@ -1340,6 +1340,7 @@ def ops_scheduling_page():
             "avg_actual": avg_actual,
             "delayed": delayed_tasks,
             "completed": completed_tasks,
+            "wbs_project_count": len(weighted_progress),
         },
     )
 
