@@ -971,33 +971,145 @@ def roles_permissions():
         cursor = conn.cursor(dictionary=True)
 
         if request.method == "POST":
-            role_name = (request.form.get("role_name") or request.form.get("name") or "").strip()
+            action = (request.form.get("form_type") or "create_role").strip()
+            role_id = request.form.get("role_id", type=int)
+
+            if action == "seed_default_roles":
+                from utils.rbac_setup import seed_rbac
+
+                summary = seed_rbac(apply_default_role_templates=True)
+                _write_audit(
+                    cursor,
+                    session.get("user_id"),
+                    "SEED_DEFAULT_RBAC",
+                    "roles",
+                    f"Verified default ERP role and permission catalogue ({summary.get('roles_total', 0)} roles, {summary.get('permissions_total', 0)} permissions). Existing custom grants were preserved.",
+                    module_name="Roles & Permissions",
+                )
+                conn.commit()
+                flash("Default ERP role templates were checked. Existing role assignments were preserved.", "success")
+                return redirect(url_for("admin.roles_permissions"))
+
+            if action == "delete_role":
+                if not role_id:
+                    flash("Select a role to delete.", "warning")
+                    return redirect(url_for("admin.roles_permissions"))
+
+                cursor.execute(
+                    "SELECT id, role_name, is_system_role FROM roles WHERE id = %s FOR UPDATE",
+                    (role_id,),
+                )
+                target = cursor.fetchone()
+                if not target:
+                    flash("The selected role no longer exists.", "warning")
+                    return redirect(url_for("admin.roles_permissions"))
+                if bool(target.get("is_system_role")):
+                    flash("Built-in ERP roles cannot be deleted.", "danger")
+                    return redirect(url_for("admin.roles_permissions", role_id=role_id))
+
+                role_name = (target.get("role_name") or "").strip()
+                cursor.execute(
+                    "SELECT COUNT(*) AS total FROM users WHERE LOWER(TRIM(role)) = LOWER(TRIM(%s))",
+                    (role_name,),
+                )
+                assigned_users = int((cursor.fetchone() or {}).get("total") or 0)
+                if assigned_users:
+                    flash(
+                        f"'{role_name}' is assigned to {assigned_users} user(s). Reassign those accounts before deleting the role.",
+                        "warning",
+                    )
+                    return redirect(url_for("admin.roles_permissions", role_id=role_id))
+
+                cursor.execute("DELETE FROM role_permissions WHERE role_id = %s", (role_id,))
+                cursor.execute("DELETE FROM roles WHERE id = %s AND is_system_role = 0", (role_id,))
+                if cursor.rowcount != 1:
+                    conn.rollback()
+                    flash("The role could not be deleted. Refresh and try again.", "danger")
+                    return redirect(url_for("admin.roles_permissions"))
+                _write_audit(
+                    cursor,
+                    session.get("user_id"),
+                    "DELETE_ROLE",
+                    role_id,
+                    f"Deleted custom role '{role_name}'.",
+                    module_name="Roles & Permissions",
+                )
+                conn.commit()
+                flash(f"Custom role '{role_name}' was deleted.", "success")
+                return redirect(url_for("admin.roles_permissions"))
+
+            if action == "edit_role":
+                role_name = " ".join((request.form.get("role_name") or "").strip().split())
+                description = (request.form.get("description") or "").strip() or None
+                if not role_id or not role_name:
+                    flash("A role name is required.", "warning")
+                    return redirect(url_for("admin.roles_permissions"))
+
+                cursor.execute(
+                    "SELECT role_name, is_system_role FROM roles WHERE id = %s FOR UPDATE",
+                    (role_id,),
+                )
+                target = cursor.fetchone()
+                if not target:
+                    flash("The selected role no longer exists.", "warning")
+                    return redirect(url_for("admin.roles_permissions"))
+                if bool(target.get("is_system_role")):
+                    flash("Built-in ERP roles are locked and cannot be edited.", "danger")
+                    return redirect(url_for("admin.roles_permissions", role_id=role_id))
+
+                cursor.execute(
+                    "SELECT id FROM roles WHERE LOWER(TRIM(role_name)) = LOWER(TRIM(%s)) AND id <> %s LIMIT 1",
+                    (role_name, role_id),
+                )
+                if cursor.fetchone():
+                    flash(f"Another role already uses '{role_name}'.", "warning")
+                    return redirect(url_for("admin.roles_permissions", role_id=role_id))
+
+                old_name = (target.get("role_name") or "").strip()
+                cursor.execute(
+                    "UPDATE roles SET role_name = %s, description = %s WHERE id = %s AND is_system_role = 0",
+                    (role_name, description, role_id),
+                )
+                _write_audit(
+                    cursor,
+                    session.get("user_id"),
+                    "UPDATE_ROLE",
+                    role_id,
+                    f"Updated custom role '{old_name}' to '{role_name}'.",
+                    module_name="Roles & Permissions",
+                )
+                conn.commit()
+                flash(f"Role '{role_name}' was updated.", "success")
+                return redirect(url_for("admin.roles_permissions", role_id=role_id))
+
+            if action not in {"", "create_role"}:
+                return jsonify({"ok": False, "message": "Unsupported role action."}), 400
+
+            role_name = " ".join((request.form.get("role_name") or request.form.get("name") or "").strip().split())
             description = (request.form.get("description") or "").strip()
             if not role_name:
                 flash("Role name is required.", "warning")
                 return redirect(url_for("admin.roles_permissions"))
 
-            cursor.execute("SELECT id FROM roles WHERE LOWER(role_name) = LOWER(%s)", (role_name,))
+            cursor.execute("SELECT id FROM roles WHERE LOWER(TRIM(role_name)) = LOWER(TRIM(%s))", (role_name,))
             if cursor.fetchone():
                 flash(f"Role '{role_name}' already exists.", "warning")
                 return redirect(url_for("admin.roles_permissions", role_name=role_name))
 
             cursor.execute(
-                "INSERT INTO roles (role_name, description) VALUES (%s, %s)",
+                "INSERT INTO roles (role_name, description, is_system_role) VALUES (%s, %s, 0)",
                 (role_name, description or None),
             )
-            conn.commit()
             new_role_id = cursor.lastrowid
-            try:
-                log_audit_event(
-                    action="CREATE_ROLE",
-                    module_name="Roles & Permissions",
-                    target_record=role_name,
-                    details=f"Created role '{role_name}'",
-                )
-            except Exception:
-                current_app.logger.exception("Administrator route operation failed.")
-                pass
+            _write_audit(
+                cursor,
+                session.get("user_id"),
+                "CREATE_ROLE",
+                new_role_id,
+                f"Created custom role '{role_name}'.",
+                module_name="Roles & Permissions",
+            )
+            conn.commit()
             flash(f"Role '{role_name}' created successfully.", "success")
             return redirect(url_for("admin.roles_permissions", role_id=new_role_id))
 
