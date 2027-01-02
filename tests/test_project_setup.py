@@ -518,7 +518,9 @@ def test_inventory_adjustment_is_transactionally_locked_and_rejects_over_issue()
 def test_project_and_financial_inputs_reject_non_finite_values():
     routes = (ROOT / "routes" / "operational_overview_routes.py").read_text(encoding="utf-8")
     assert "math.isfinite(contract_value)" in routes
-    assert "math.isfinite(planned_pct)" in routes
+    assert "planned_pct_decimal = _parse_percentage(data.get(\"planned_pct\")" in routes
+    assert "actual_pct_decimal = _parse_percentage(data.get(\"actual_pct\")" in routes
+    assert "def _parse_percentage(" in routes
     assert "math.isfinite(estimated_cost)" in routes
     assert "_inventory_decimal(data.get(\"stock_qty\")" in routes
     assert "_inventory_decimal(data.get(\"reorder_level\")" in routes
