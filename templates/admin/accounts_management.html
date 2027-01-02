@@ -338,7 +338,8 @@
                       </td>
                       <td>
                         <div class="action-btns">
-                          <button type="button" class="btn-sm"
+                          {% if '*' in g.admin_permissions or 'accounts.edit' in g.admin_permissions %}
+<button type="button" class="btn-sm"
                             data-id="{{ row.id }}"
                             data-code="{{ row.account_code|e }}"
                             data-name="{{ row.account_name|e }}"
@@ -346,8 +347,8 @@
                             data-balance="{{ row.balance or 0 }}"
                             data-status="{{ row.status }}"
                             data-notes="{{ (row.notes or '')|e }}"
-                            {% if '*' in g.admin_permissions or 'accounts.edit' in g.admin_permissions %}
-onclick="openAccountModal(this)">Edit</button>
+                            onclick="openAccountModal(this)">Edit</button>
+{% endif %}
 {% endif %}
                           {% if '*' in g.admin_permissions or 'accounts.delete' in g.admin_permissions %}
 <button type="button" class="btn-sm danger" onclick="deleteAccount({{ row.id }})">Delete</button>
