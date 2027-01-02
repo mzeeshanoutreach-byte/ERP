@@ -933,6 +933,12 @@ def test_admin_routes_resolve_least_privilege_module_and_action_permissions():
         "admin.delete_invoice_billing_api", "DELETE"
     ) == "accounts.delete"
     assert resolve_admin_permission(
+        "admin.save_invoice_billing_api", "POST", json_data={"status": "Paid"}
+    ) == "accounts.create"
+    assert resolve_admin_permission(
+        "admin.transition_invoice_api", "POST", json_data={"status": "Paid"}
+    ) == "accounts.approve"
+    assert resolve_admin_permission(
         "admin.save_procurement_api", "POST", json_data={"id": 11, "status": "Pending"}
     ) == "procurement.edit"
     assert resolve_admin_permission(
