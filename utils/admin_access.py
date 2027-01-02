@@ -16,13 +16,18 @@ ADMIN_VIEW_PERMISSIONS = {
     "admin.finance_management": "finance.view",
     "admin.invoices_billing": "accounts.view",
     "admin.accounts_management": "accounts.view",
-    "admin.procurement_management": "procurement.view",
     "admin.reports_analytics": "reports.view",
     "admin.audit_logs": "audit.view",
 }
 
 SYSTEM_ADMIN_ONLY_ENDPOINTS = {
     "admin.security_access",
+    # The legacy company-wide procurement register and APIs have no project
+    # identity. Operational users must use the assigned-project workflow.
+    "admin.procurement_management",
+    "admin.save_procurement_api",
+    "admin.transition_procurement_api",
+    "admin.delete_procurement_api",
     # The company-wide project register has no project scope; all writes stay
     # with System Administrators until the legacy model is replaced.
     "admin.save_project_contract_api",
@@ -64,11 +69,6 @@ def resolve_admin_permission(endpoint: str | None, method: str, form=None, json_
     form = form or {}
     data = json_data or {}
     normalized_role = " ".join(str(role or "").lower().replace("_", " ").replace("-", " ").split())
-
-    # The legacy procurement register has no project identity. Project Managers
-    # must use the project-scoped operational material-request workflow instead.
-    if endpoint == "admin.procurement_management" and normalized_role == "project manager":
-        return None
 
     if endpoint in SYSTEM_ADMIN_ONLY_ENDPOINTS:
         return None
