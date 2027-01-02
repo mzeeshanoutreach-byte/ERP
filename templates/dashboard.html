@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>System Administrator Dashboard | Integrated ERP</title>
+  <title>Dashboard | Integrated ERP</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -476,7 +476,7 @@
   {% set proc = d_dept.get('procurement') or {} %}
   {% set store = d_dept.get('store') or {} %}
   {% set proj = d_dept.get('projects') or {} %}
-  {% set full_name = session.get('full_name') or 'System Administrator' %}
+  {% set full_name = session.get('full_name') or session.get('email') or 'Team member' %}
 
   {% set backup_str = (health.backup_status or '')|lower %}
   {% set backup_is_warning = ('not configured' in backup_str) or ('unverified' in backup_str) or ('fail' in backup_str) or ('unavailable' in backup_str) %}
@@ -549,8 +549,8 @@
 
       <section class="hero">
         <div>
-          <h1>Welcome back, System Administrator</h1>
-          <p>Here is your complete ERP system overview for Integrated ERP.</p>
+          <h1>Welcome back, {{ full_name }}</h1>
+          <p>A clear view of project delivery, teams and business performance.</p>
         </div>
         <div class="hero-tag">{{ 'DB Connected' if health.db_connected else 'DB Offline' }}</div>
       </section>
@@ -601,6 +601,7 @@
         <div class="kpi"><div><small>Average Completion %</small><strong>{{ d_fin_kpi.get('avg_completion_pct') if d_fin_kpi.get('avg_completion_pct') is not none else empty_label }}</strong></div><div class="kpi-badge">CP</div></div>
       </section>
 
+      {% if is_admin_user %}
       <!-- === [MODULE: QUICK ACTIONS] === -->
       <section class="panel">
         <div class="panel-head"><span>Quick Actions</span><span>Shortcuts</span></div>
@@ -614,6 +615,7 @@
             <a href="#analyticsRow" class="q-tile">Generate Report</a>
           </div>
         </div>
+      {% endif %}
       </section>
 
       <!-- === [MODULE: DEPARTMENT OVERVIEW CARDS] === -->
