@@ -15,7 +15,7 @@ MODULE_PERMISSIONS = {
     "Progress Management": ["view", "create", "edit", "approve", "export"],
     "Procurement Management": ["view", "create", "edit", "delete", "approve", "export"],
     "Inventory & Store Management": ["view", "create", "edit", "approve", "export"],
-    "Financial Management": ["view", "view_reports", "approve", "export"],
+    "Financial Management": ["view", "create", "view_reports", "approve", "export"],
     "Accounts & Billing": ["view", "create", "edit", "approve", "export"],
     "Project Documents": ["view", "upload", "edit", "delete", "approve"],
     "Primavera P6 Import/Export": ["view", "import", "export"],
@@ -124,7 +124,7 @@ ROLE_TEMPLATES = {
         ("Notifications", ["view"]),
     ],
     "Finance Officer": [
-        ("Financial Management", ["view", "view_reports", "approve", "export"]),
+        ("Financial Management", ["view", "create", "view_reports", "approve", "export"]),
         ("Accounts & Billing", ["view", "export"]),
         ("Contract Management", ["view", "export"]),
         ("Reports & Analytics", ["view", "export"]),
