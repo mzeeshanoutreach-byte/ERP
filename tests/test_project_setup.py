@@ -166,6 +166,7 @@ def test_project_scope_limitations_are_explicitly_documented():
 def test_vercel_deployment_config_targets_the_flask_app():
     config = json.loads((ROOT / "vercel.json").read_text(encoding="utf-8"))
     assert "app.py" in config["functions"]
+    assert config["git"]["deploymentEnabled"] == {"*": False, "**": False, "main": True, "vercel-preview": True}
     assert config["functions"]["app.py"]["maxDuration"] == 60
     assert (ROOT / ".python-version").read_text(encoding="utf-8").strip() == "3.12"
     app_source = (ROOT / "app.py").read_text(encoding="utf-8")
@@ -1047,6 +1048,88 @@ def test_shared_erp_design_system_is_mirrored_and_used_by_all_full_pages():
     for relative_path in full_pages:
         page = (ROOT / "templates" / relative_path).read_text(encoding="utf-8")
         assert "erp-refinement.css" in page, f"Shared design system is missing from {relative_path}"
+
+
+
+
+def test_vercel_public_static_assets_are_complete_and_byte_identical():
+    local_root = ROOT / "static"
+    public_root = ROOT / "public" / "static"
+    local_files = {
+        path.relative_to(local_root).as_posix()
+        for path in local_root.rglob("*") if path.is_file()
+    }
+    public_files = {
+        path.relative_to(public_root).as_posix()
+        for path in public_root.rglob("*") if path.is_file()
+    }
+
+    assert local_files, "The local static asset directory must not be empty."
+    assert local_files == public_files, (
+        f"Local/Vercel asset paths differ. Missing in public: {sorted(local_files - public_files)}; "
+        f"extra in public: {sorted(public_files - local_files)}"
+    )
+
+    for relative_path in sorted(local_files):
+        local_file = local_root / relative_path
+        public_file = public_root / relative_path
+        assert local_file.read_bytes() == public_file.read_bytes(), (
+            f"Vercel asset is stale or differs from local: {relative_path}"
+        )
+
+
+def test_every_template_static_asset_reference_exists_in_vercel_public():
+    public_root = ROOT / "public" / "static"
+    patterns = (
+        re.compile(r"""url_for\(\s*['"]static['"]\s*,\s*filename\s*=\s*['"]([^'"]+)['"]"""),
+        re.compile(r"""(?:src|href)\s*=\s*['"]/static/([^'"]+)"""),
+        re.compile(r"""url\(\s*['"]?/static/([^)'"]+)"""),
+    )
+    missing = []
+    for template in (ROOT / "templates").rglob("*.html"):
+        source = template.read_text(encoding="utf-8")
+        for pattern in patterns:
+            for match in pattern.finditer(source):
+                relative_path = match.group(1).split("?", 1)[0].split("#", 1)[0]
+                asset_path = (public_root / relative_path).resolve()
+                if not asset_path.is_relative_to(public_root.resolve()) or not asset_path.is_file():
+                    missing.append(f"{template.relative_to(ROOT)} -> /static/{relative_path}")
+    assert not missing, "Missing Vercel public assets: " + "; ".join(sorted(set(missing)))
+
+
+def test_login_and_vercel_static_url_smoke_paths(monkeypatch):
+    app_module = _load_test_app(monkeypatch)
+    client = app_module.app.test_client()
+
+    login = client.get("/login")
+    assert login.status_code == 200
+    assert b"/static/css/erp-refinement.css" in login.data
+    assert b"/static/js/csrf.js" in login.data
+
+    for asset_path in (
+        "/static/css/styles.css",
+        "/static/css/erp-refinement.css",
+        "/static/js/csrf.js",
+    ):
+        response = client.get(asset_path)
+        assert response.status_code == 200, asset_path
+        assert response.data, asset_path
+
+
+def test_vercel_function_bundle_keeps_application_code_and_templates():
+    config = json.loads((ROOT / "vercel.json").read_text(encoding="utf-8"))
+    function = config["functions"]["app.py"]
+    assert function["includeFiles"] == "templates/**"
+    excluded = function["excludeFiles"]
+    for development_only in ("tests/**", "docs/**", "database/**", "scripts/**", "static/**"):
+        assert development_only in excluded
+    for runtime_path in (
+        "app.py", "db.py", "routes/auth_routes.py",
+        "routes/admin_routes.py", "routes/operational_overview_routes.py",
+        "utils/auth_helpers.py", "utils/admin_access.py",
+        "utils/ops_access_guard.py", "templates/login.html",
+    ):
+        assert (ROOT / runtime_path).is_file(), runtime_path
 
 
 def test_migration_runner_tracks_checksums_and_uses_a_mysql_lock():
