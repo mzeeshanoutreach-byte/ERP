@@ -1068,6 +1068,11 @@ def ops_procurement_page():
     cursor = None
     db_connected = False
     requests_list = []
+    rfqs_list = []
+    quotations_list = []
+    purchase_orders = []
+    goods_receipts = []
+    suppliers = []
     projects = []
     unread_alerts_count = 0
 
@@ -1075,12 +1080,9 @@ def ops_procurement_page():
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
         db_connected = True
-
         projects, allowed_codes, _ = _project_scope(cursor, selected_project)
 
-        cursor.execute(
-            "SELECT COUNT(*) AS cnt FROM ops_overview_alerts WHERE is_read = 0"
-        )
+        cursor.execute("SELECT COUNT(*) AS cnt FROM ops_overview_alerts WHERE is_read = 0")
         unread_alerts_count = int((cursor.fetchone() or {}).get("cnt") or 0)
 
         scope_sql, scope_params = _project_filter_sql(allowed_codes)
@@ -1089,11 +1091,83 @@ def ops_procurement_page():
             scope_params,
         )
         requests_list = cursor.fetchall() or []
+
+        rfq_scope, rfq_params = _project_filter_sql(allowed_codes, "r.project_code")
+        cursor.execute(
+            f"""
+            SELECT r.id, r.rfq_no, r.project_code, r.status, r.quote_due_date,
+                   r.issued_at, m.mr_no, m.item_name, m.qty, m.unit,
+                   (SELECT COUNT(*) FROM ops_supplier_quotations q WHERE q.rfq_id = r.id) AS quote_count
+            FROM ops_procurement_rfqs r
+            JOIN ops_material_requests m ON m.id = r.material_request_id
+            WHERE {rfq_scope}
+            ORDER BY r.id DESC
+            """,
+            rfq_params,
+        )
+        rfqs_list = cursor.fetchall() or []
+
+        cursor.execute(
+            f"""
+            SELECT q.id, q.quote_no, q.rfq_id, q.supplier_name, q.quoted_qty,
+                   q.unit_price, q.tax_percent, q.delivery_days, q.valid_until,
+                   q.payment_terms, q.status, r.rfq_no, r.status AS rfq_status,
+                   r.project_code, m.item_name, m.unit
+            FROM ops_supplier_quotations q
+            JOIN ops_procurement_rfqs r ON r.id = q.rfq_id
+            JOIN ops_material_requests m ON m.id = r.material_request_id
+            WHERE {rfq_scope}
+            ORDER BY q.id DESC
+            """,
+            rfq_params,
+        )
+        quotations_list = cursor.fetchall() or []
+
+        cursor.execute(
+            f"""
+            SELECT po.id, po.po_no, po.project_code, po.supplier_name, po.status,
+                   po.subtotal, po.tax_amount, po.total_amount, po.ordered_at,
+                   mr.mr_no, mr.item_name, mr.unit,
+                   poi.ordered_qty, poi.received_qty
+            FROM ops_purchase_orders po
+            JOIN ops_material_requests mr ON mr.id = po.material_request_id
+            JOIN ops_purchase_order_items poi ON poi.po_id = po.id
+            WHERE {_project_filter_sql(allowed_codes, "po.project_code")[0]}
+            ORDER BY po.id DESC
+            """,
+            _project_filter_sql(allowed_codes, "po.project_code")[1],
+        )
+        purchase_orders = cursor.fetchall() or []
+
+        cursor.execute(
+            f"""
+            SELECT gr.id, gr.grn_no, gr.project_code, gr.status, gr.received_at,
+                   gr.delivery_note, po.po_no, po.supplier_name,
+                   gri.quantity_received, gri.quantity_accepted, gri.quantity_rejected
+            FROM ops_goods_receipts gr
+            JOIN ops_purchase_orders po ON po.id = gr.po_id
+            JOIN ops_goods_receipt_items gri ON gri.receipt_id = gr.id
+            WHERE {_project_filter_sql(allowed_codes, "gr.project_code")[0]}
+            ORDER BY gr.id DESC
+            """,
+            _project_filter_sql(allowed_codes, "gr.project_code")[1],
+        )
+        goods_receipts = cursor.fetchall() or []
+
+        cursor.execute(
+            """
+            SELECT id, name
+            FROM contractors_suppliers
+            WHERE type = 'Supplier' AND status = 'Active'
+            ORDER BY name ASC
+            """
+        )
+        suppliers = cursor.fetchall() or []
     except HTTPException:
         raise
-    except Exception as exc:
-        current_app.logger.exception("Could not load material requests.")
-        flash("Could not load material requests. Please try again.", "danger")
+    except Exception:
+        current_app.logger.exception("Could not load the procurement workspace.")
+        flash("Could not load procurement records. Please try again.", "danger")
     finally:
         if cursor:
             cursor.close()
@@ -1111,14 +1185,22 @@ def ops_procurement_page():
         active_nav="procurement",
         db_connected=db_connected,
         projects=projects,
+        suppliers=suppliers,
         selected_project=selected_project,
         requests_list=requests_list,
+        rfqs_list=rfqs_list,
+        quotations_list=quotations_list,
+        purchase_orders=purchase_orders,
+        goods_receipts=goods_receipts,
         unread_alerts_count=unread_alerts_count,
         procurement_summary={
             "total": len(requests_list),
             "pending": pending_cnt,
             "approved": approved_cnt,
             "po_issued": po_cnt,
+            "rfq_total": len(rfqs_list),
+            "po_total": len(purchase_orders),
+            "grn_total": len(goods_receipts),
             "estimated_cost": total_est,
         },
     )
