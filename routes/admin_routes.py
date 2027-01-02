@@ -1292,46 +1292,58 @@ def create_role():
 @login_required
 @admin_action_required
 def update_role_permissions(role_id):
-    selected_ids = [
-        int(raw_id) for raw_id in request.form.getlist("permission_ids") if raw_id.isdigit()
-    ]
+    selected_ids = sorted({
+        int(raw_id)
+        for raw_id in request.form.getlist("permission_ids")
+        if raw_id.isdigit()
+    })
 
     conn = None
     cursor = None
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
-
-        cursor.execute("SELECT role_name FROM roles WHERE id = %s", (role_id,))
+        cursor.execute(
+            "SELECT id, role_name FROM roles WHERE id = %s FOR UPDATE",
+            (role_id,),
+        )
         role_row = cursor.fetchone()
-        role_label = (role_row or {}).get("role_name") or str(role_id)
+        if not role_row:
+            flash("The selected role no longer exists.", "warning")
+            return redirect(url_for("admin.roles_permissions"))
 
+        if selected_ids:
+            placeholders = ",".join(["%s"] * len(selected_ids))
+            cursor.execute(
+                f"SELECT id FROM permissions WHERE id IN ({placeholders})",
+                selected_ids,
+            )
+            valid_ids = {int(row["id"]) for row in cursor.fetchall() or []}
+            if valid_ids != set(selected_ids):
+                flash("One or more selected permissions are invalid. No changes were saved.", "danger")
+                return redirect(url_for("admin.roles_permissions", role_id=role_id))
+
+        role_label = (role_row.get("role_name") or "").strip()
         cursor.execute("DELETE FROM role_permissions WHERE role_id = %s", (role_id,))
-        for perm_id in selected_ids:
+        for permission_id in selected_ids:
             cursor.execute(
                 "INSERT INTO role_permissions (role_id, permission_id) VALUES (%s, %s)",
-                (role_id, perm_id),
+                (role_id, permission_id),
             )
+        _write_audit(
+            cursor,
+            session.get("user_id"),
+            "UPDATE_ROLE_PERMISSIONS",
+            role_id,
+            f"Updated {len(selected_ids)} permissions for role '{role_label}'.",
+            module_name="Roles & Permissions",
+        )
         conn.commit()
-        try:
-            log_audit_event(
-                action="UPDATE_ROLE_PERMISSIONS",
-                module_name="Roles & Permissions",
-                target_record=role_label,
-                details=f"Updated {len(selected_ids)} permissions for '{role_label}'",
-            )
-        except Exception:
-            current_app.logger.exception("Administrator route operation failed.")
-            pass
         flash(f"Permissions updated for '{role_label}'.", "success")
-    except Exception as exc:
-        current_app.logger.exception("Administrator route operation failed.")
+    except Exception:
+        current_app.logger.exception("Role permission update failed.")
         if conn:
-            try:
-                conn.rollback()
-            except Exception:
-                current_app.logger.exception("Administrator route operation failed.")
-                pass
+            conn.rollback()
         flash("Unable to update permissions. Please try again.", "danger")
     finally:
         if cursor:
