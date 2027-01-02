@@ -2354,6 +2354,7 @@ def invoices_billing():
     stats = {
         "total_invoices": "Unavailable",
         "paid_invoices": "Unavailable",
+        "draft_invoices": "Unavailable",
         "pending_invoices": "Unavailable",
         "overdue_invoices": "Unavailable",
         "total_billed": "Unavailable",
@@ -2368,16 +2369,18 @@ def invoices_billing():
             """
             SELECT
                 COUNT(*) AS total_invoices,
+                SUM(CASE WHEN status = 'Draft' THEN 1 ELSE 0 END) AS draft_invoices,
                 SUM(CASE WHEN status = 'Paid' THEN 1 ELSE 0 END) AS paid_invoices,
                 SUM(CASE WHEN status = 'Pending' AND (due_date IS NULL OR due_date >= CURRENT_DATE()) THEN 1 ELSE 0 END) AS pending_invoices,
                 SUM(CASE WHEN status = 'Overdue' OR (status = 'Pending' AND due_date < CURRENT_DATE()) THEN 1 ELSE 0 END) AS overdue_invoices,
-                COALESCE(SUM(amount), 0) AS total_billed
+                COALESCE(SUM(CASE WHEN status <> 'Draft' THEN amount ELSE 0 END), 0) AS total_billed
             FROM invoices_billing
             """
         )
         raw_stats = cursor.fetchone() or {}
         stats = {
             "total_invoices": int(raw_stats.get("total_invoices") or 0),
+            "draft_invoices": int(raw_stats.get("draft_invoices") or 0),
             "paid_invoices": int(raw_stats.get("paid_invoices") or 0),
             "pending_invoices": int(raw_stats.get("pending_invoices") or 0),
             "overdue_invoices": int(raw_stats.get("overdue_invoices") or 0),
