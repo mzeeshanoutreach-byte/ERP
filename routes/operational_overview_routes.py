@@ -1150,70 +1150,127 @@ def ops_scheduling_page():
 @module_required("schedule")
 def ops_schedule_task_create_api():
     data = request.get_json(silent=True) or {}
-    task_code = (data.get("task_code") or "").strip()
+    task_code = " ".join(str(data.get("task_code") or "").strip().upper().split())
     project_code = (data.get("project_code") or "").strip()
-    wbs_code = (data.get("wbs_code") or "1.0").strip()
-    task_title = (data.get("task_title") or "").strip()
-    owner_role = (data.get("owner_role") or "Planning Engineer").strip()
-    start_date = (data.get("start_date") or "").strip()
-    due_date = (data.get("due_date") or "").strip()
-
-    if not all([task_code, project_code, task_title, start_date, due_date]):
-        return jsonify({"ok": False, "error": "Task code, project, title, and dates are required."}), 400
-    if len(task_code) > 40 or len(project_code) > 40 or len(wbs_code) > 40 or len(task_title) > 200 or len(owner_role) > 80:
-        return jsonify({"ok": False, "error": "One or more schedule fields exceed the permitted length."}), 400
+    wbs_code = " ".join(str(data.get("wbs_code") or "").strip().split())
+    task_title = " ".join(str(data.get("task_title") or "").strip().split())
+    owner_role = " ".join(str(data.get("owner_role") or "").strip().split()) or None
     try:
+        start_date = date.fromisoformat(str(data.get("start_date") or ""))
+        due_date = date.fromisoformat(str(data.get("due_date") or ""))
         planned_pct = float(data.get("planned_pct") or 0)
         actual_pct = float(data.get("actual_pct") or 0)
-    except (TypeError, ValueError):
-        return jsonify({"ok": False, "error": "Invalid progress percentage."}), 400
-    if (
-        not math.isfinite(planned_pct) or not math.isfinite(actual_pct)
-        or not 0 <= planned_pct <= 100 or not 0 <= actual_pct <= 100
-    ):
-        return jsonify({"ok": False, "error": "Progress percentages must be between 0 and 100."}), 400
-    try:
-        parsed_start = datetime.strptime(start_date, "%Y-%m-%d").date()
-        parsed_due = datetime.strptime(due_date, "%Y-%m-%d").date()
-    except ValueError:
-        return jsonify({"ok": False, "error": "Task dates must use YYYY-MM-DD."}), 400
-    if parsed_start > parsed_due:
-        return jsonify({"ok": False, "error": "Task due date cannot be before its start date."}), 400
-    status = _derive_schedule_status(actual_pct, parsed_due)
+        weight_percent = Decimal(str(data.get("weight_percent") or "100"))
+        wbs_node_id = int(data.get("wbs_node_id")) if str(data.get("wbs_node_id") or "").strip() else None
+        predecessor_task_id = int(data.get("predecessor_task_id")) if str(data.get("predecessor_task_id") or "").strip() else None
+    except (TypeError, ValueError, InvalidOperation):
+        return jsonify({"ok": False, "error": "Enter valid dates, progress percentages, WBS node and predecessor values."}), 400
 
-    actor = (session.get("username") or session.get("full_name") or "user").strip()
+    if (
+        not task_code or not project_code or not task_title
+        or len(task_code) > 40 or len(project_code) > 40 or len(wbs_code) > 40
+        or len(task_title) > 200 or (owner_role and len(owner_role) > 80)
+        or due_date < start_date
+        or not math.isfinite(planned_pct) or not math.isfinite(actual_pct)
+        or not 0 <= planned_pct <= 100 or not 0 <= actual_pct <= 100
+        or not weight_percent.is_finite() or weight_percent <= 0 or weight_percent > 100
+        or (predecessor_task_id is not None and predecessor_task_id <= 0)
+    ):
+        return jsonify({"ok": False, "error": "Schedule task details are outside the permitted limits."}), 400
+
+    actor = str(session.get("username") or session.get("full_name") or "user").strip()[:120]
+    status = _derive_schedule_status(actual_pct, due_date)
     conn = None
     cursor = None
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
         _require_project_code(cursor, project_code)
+        cursor.execute("SELECT id FROM ops_overview_projects WHERE project_code = %s FOR UPDATE", (project_code,))
+        if not cursor.fetchone():
+            return jsonify({"ok": False, "error": "Project not found."}), 404
+
+        if wbs_node_id is not None:
+            cursor.execute(
+                """
+                SELECT id, wbs_code, parent_id
+                FROM ops_wbs_nodes
+                WHERE id = %s AND project_code = %s
+                FOR UPDATE
+                """,
+                (wbs_node_id, project_code),
+            )
+            node = cursor.fetchone()
+            if not node:
+                return jsonify({"ok": False, "error": "Selected WBS node does not belong to this project."}), 403
+            cursor.execute("SELECT COUNT(*) AS cnt FROM ops_wbs_nodes WHERE parent_id = %s", (wbs_node_id,))
+            if int((cursor.fetchone() or {}).get("cnt") or 0) > 0:
+                return jsonify({"ok": False, "error": "Schedule tasks must be assigned to a leaf WBS node, not a parent package."}), 409
+            wbs_code = node["wbs_code"]
+            cursor.execute(
+                """
+                SELECT COALESCE(SUM(weight_percent), 0) AS total_weight
+                FROM ops_schedule_tasks
+                WHERE wbs_node_id = %s
+                """,
+                (wbs_node_id,),
+            )
+            used_weight = Decimal(str((cursor.fetchone() or {}).get("total_weight") or 0))
+            if used_weight + weight_percent > Decimal("100.00"):
+                return jsonify({"ok": False, "error": "Task weights within a WBS node cannot exceed 100 percent."}), 409
+        else:
+            cursor.execute("SELECT COUNT(*) AS cnt FROM ops_wbs_nodes WHERE project_code = %s", (project_code,))
+            if int((cursor.fetchone() or {}).get("cnt") or 0) > 0:
+                return jsonify({"ok": False, "error": "This project has an approved WBS baseline. Assign new tasks to a leaf WBS node."}), 400
+            if not wbs_code:
+                return jsonify({"ok": False, "error": "Enter a WBS code or select a WBS node."}), 400
+
+        if predecessor_task_id is not None:
+            cursor.execute(
+                """
+                SELECT id, task_code, due_date, actual_pct
+                FROM ops_schedule_tasks
+                WHERE id = %s AND project_code = %s
+                FOR UPDATE
+                """,
+                (predecessor_task_id, project_code),
+            )
+            predecessor = cursor.fetchone()
+            if not predecessor:
+                return jsonify({"ok": False, "error": "Predecessor task must belong to the same project."}), 403
+            if start_date < predecessor["due_date"]:
+                return jsonify({"ok": False, "error": "A successor task cannot start before its predecessor's planned finish date."}), 409
+
         cursor.execute(
             """
             INSERT INTO ops_schedule_tasks
-            (task_code, project_code, wbs_code, task_title, owner_role,
-             start_date, due_date, planned_pct, actual_pct, status, created_by)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                (task_code, project_code, wbs_code, wbs_node_id, weight_percent,
+                 predecessor_task_id, task_title, owner_role, start_date, due_date,
+                 planned_pct, actual_pct, status, created_by)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
-            (task_code, project_code, wbs_code, task_title, owner_role,
-             start_date, due_date, planned_pct, actual_pct, status, actor),
+            (
+                task_code, project_code, wbs_code, wbs_node_id, weight_percent,
+                predecessor_task_id, task_title, owner_role, start_date, due_date,
+                planned_pct, actual_pct, status, actor,
+            ),
         )
+        task_id = cursor.lastrowid
         _write_ops_audit(
-            cursor, "OPS_SCHEDULE_CREATE", "Planning & Scheduling", task_code,
-            f"{project_code} - {task_title}; {actual_pct}% ({status})",
+            cursor, "OPS_SCHEDULE_TASK_CREATE", "Planning & Scheduling",
+            task_code, f"{project_code} - {task_title}; WBS {wbs_code}; weight {weight_percent}%; {actual_pct}% ({status})",
         )
         conn.commit()
-        return jsonify({"ok": True, "status": status})
+        return jsonify({"ok": True, "id": task_id, "status": status})
     except HTTPException:
         raise
-    except Exception:
-        current_app.logger.exception("Operational database operation failed.")
+    except Exception as exc:
+        current_app.logger.exception("Schedule task creation failed.")
         if conn:
-            try:
-                conn.rollback()
-            except Exception:
-                pass
-        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
+            conn.rollback()
+        if getattr(exc, "errno", None) == 1062:
+            return jsonify({"ok": False, "error": "Task code already exists."}), 409
+        return jsonify({"ok": False, "error": "The schedule task could not be saved. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -1241,12 +1298,40 @@ def ops_schedule_task_progress_api(task_id):
         cursor = conn.cursor(dictionary=True)
         _require_record_project(cursor, "schedule_task", task_id)
         cursor.execute(
-            "SELECT task_code, due_date, actual_pct FROM ops_schedule_tasks WHERE id = %s FOR UPDATE",
+            """
+            SELECT task_code, project_code, due_date, actual_pct, predecessor_task_id
+            FROM ops_schedule_tasks
+            WHERE id = %s
+            FOR UPDATE
+            """,
             (task_id,),
         )
         task = cursor.fetchone()
         if not task:
             return jsonify({"ok": False, "error": "Schedule task not found."}), 404
+
+        if task.get("predecessor_task_id") and actual_pct > 0:
+            cursor.execute(
+                "SELECT actual_pct, status FROM ops_schedule_tasks WHERE id = %s AND project_code = %s",
+                (task["predecessor_task_id"], task["project_code"]),
+            )
+            predecessor = cursor.fetchone()
+            if not predecessor or float(predecessor.get("actual_pct") or 0) < 100:
+                return jsonify({"ok": False, "error": "This task is blocked until its predecessor reaches 100 percent completion."}), 409
+
+        if actual_pct < 100:
+            cursor.execute(
+                """
+                SELECT COUNT(*) AS cnt
+                FROM ops_schedule_tasks
+                WHERE predecessor_task_id = %s AND actual_pct > 0
+                """,
+                (task_id,),
+            )
+            started_successors = int((cursor.fetchone() or {}).get("cnt") or 0)
+            if started_successors:
+                return jsonify({"ok": False, "error": "A predecessor cannot be reopened while a dependent successor has started. Reset dependent tasks first."}), 409
+
         status = _derive_schedule_status(actual_pct, task["due_date"])
         cursor.execute(
             "UPDATE ops_schedule_tasks SET actual_pct = %s, status = %s WHERE id = %s",
@@ -1254,20 +1339,17 @@ def ops_schedule_task_progress_api(task_id):
         )
         _write_ops_audit(
             cursor, "OPS_SCHEDULE_PROGRESS", "Planning & Scheduling",
-            task["task_code"], f"{task.get('actual_pct')}% -> {actual_pct}% ({status})",
+            task["task_code"], f"Progress {task.get('actual_pct')}% -> {actual_pct}% ({status})",
         )
         conn.commit()
         return jsonify({"ok": True, "status": status})
     except HTTPException:
         raise
     except Exception:
-        current_app.logger.exception("Operational database operation failed.")
+        current_app.logger.exception("Schedule progress update failed.")
         if conn:
-            try:
-                conn.rollback()
-            except Exception:
-                pass
-        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
+            conn.rollback()
+        return jsonify({"ok": False, "error": "The schedule progress could not be updated. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
