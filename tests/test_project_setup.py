@@ -6,11 +6,11 @@ from pathlib import Path
 
 from jinja2 import Environment
 
-from utils.admin_access import resolve_admin_permission
-
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+
+from utils.admin_access import resolve_admin_permission
 
 
 def python_files():
