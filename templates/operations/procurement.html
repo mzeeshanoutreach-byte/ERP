@@ -105,7 +105,7 @@
         <p>Move material requests from review through approval and purchase order issue. <span class="hero-meta">Open alerts: <strong>{{ unread_alerts_count }}</strong></span></p>
       </div>
       <div class="hero-actions">
-        <button type="button" class="btn btn-light" onclick="openModal('mrModal')">+ New MR</button>
+        {% if '*' in g.admin_permissions or 'procurement.create' in g.admin_permissions %}<button type="button" class="btn btn-light" onclick="openModal('mrModal')">+ New Material Request</button>{% endif %}
         <a class="btn btn-light" href="{{ url_for('ops_overview.operational_overview') }}">← Overview</a>
       </div>
     </section>
@@ -114,7 +114,9 @@
       <div class="kpi-card"><div class="kpi-label">Total MRs</div><div class="kpi-val">{{ procurement_summary.total }}</div></div>
       <div class="kpi-card"><div class="kpi-label">Pending</div><div class="kpi-val">{{ procurement_summary.pending }}</div></div>
       <div class="kpi-card"><div class="kpi-label">Approved</div><div class="kpi-val">{{ procurement_summary.approved }}</div></div>
-      <div class="kpi-card"><div class="kpi-label">PO Issued</div><div class="kpi-val">{{ procurement_summary.po_issued }}</div></div>
+      <div class="kpi-card"><div class="kpi-label">RFQs</div><div class="kpi-val">{{ procurement_summary.rfq_total }}</div></div>
+      <div class="kpi-card"><div class="kpi-label">Purchase Orders</div><div class="kpi-val">{{ procurement_summary.po_total }}</div></div>
+      <div class="kpi-card"><div class="kpi-label">Goods Receipts</div><div class="kpi-val">{{ procurement_summary.grn_total }}</div></div>
       <div class="kpi-card"><div class="kpi-label">Est. Cost</div><div class="kpi-val">PKR {{ "{:,.0f}".format(procurement_summary.estimated_cost) }}</div></div>
     </section>
 
@@ -176,12 +178,19 @@
                   </td>
                   <td>
                     <div style="display:flex;gap:5px;flex-wrap:wrap;">
-                      {% if st == 'pending' %}
+                      {% if st == 'pending' and ('*' in g.admin_permissions or 'procurement.approve' in g.admin_permissions) %}
                         <button type="button" class="btn btn-sm btn-approve" onclick="setMrStatus({{ r.id }}, 'Approved')">Approve</button>
                         <button type="button" class="btn btn-sm btn-reject" onclick="setMrStatus({{ r.id }}, 'Rejected')">Reject</button>
+                      {% elif st == 'pending' %}
+                        <span style="color:var(--text-muted);">Awaiting review</span>
+                      {% elif st == 'approved' and ('*' in g.admin_permissions or 'procurement.create' in g.admin_permissions) %}
+                        <button type="button" class="btn btn-sm btn-po" onclick="openRfqModal({{ r.id }})">Create RFQ</button>
                       {% elif st == 'approved' %}
-                        <button type="button" class="btn btn-sm btn-po" onclick="openPoModal({{ r.id }}, {{ r.po_ref|tojson }})">Issue PO</button>
-                        <button type="button" class="btn btn-sm btn-reject" onclick="setMrStatus({{ r.id }}, 'Rejected')">Reject</button>
+                        <span style="color:var(--text-muted);">Awaiting sourcing</span>
+                      {% elif st == 'rfq issued' %}
+                        <span style="color:var(--text-muted);">Quotation process open</span>
+                      {% elif st == 'po issued' or st == 'partially received' %}
+                        <span style="color:var(--text-muted);">PO in progress</span>
                       {% else %}
                         <span style="color:var(--text-muted);">No further action</span>
                       {% endif %}
@@ -197,6 +206,120 @@
       </div>
     </section>
   </main>
+
+
+    <section class="panel" style="margin-top:14px;">
+      <div class="panel-head">
+        <h2 class="panel-title">Requests for Quotation</h2>
+        <span style="font-size:12px;color:var(--text-muted);">{{ rfqs_list|length }} RFQs</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>RFQ</th><th>Material Request</th><th>Project</th><th>Item</th><th>Required Qty</th><th>Quote Deadline</th><th>Quotes</th><th>Status</th><th>Action</th></tr></thead>
+          <tbody>
+          {% for rfq in rfqs_list %}
+            <tr>
+              <td><strong>{{ rfq.rfq_no }}</strong></td><td>{{ rfq.mr_no }}</td><td>{{ rfq.project_code }}</td>
+              <td>{{ rfq.item_name }}</td><td>{{ rfq.qty|float }} {{ rfq.unit }}</td>
+              <td>{{ rfq.quote_due_date or 'No deadline' }}</td><td>{{ rfq.quote_count }}</td>
+              <td><span class="badge {% if rfq.status == 'Awarded' %}badge-approved{% else %}badge-pending{% endif %}">{{ rfq.status }}</span></td>
+              <td>
+                {% if rfq.status == 'Issued' and ('*' in g.admin_permissions or 'procurement.create' in g.admin_permissions) %}
+                  <button type="button" class="btn btn-sm btn-approve" onclick="openQuoteModal({{ rfq.id }}, {{ rfq.qty }})">Add Quote</button>
+                {% else %}<span style="color:var(--text-muted);">—</span>{% endif %}
+              </td>
+            </tr>
+          {% else %}
+            <tr><td colspan="9">Approved material requests will appear here when an RFQ is issued.</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel" style="margin-top:14px;">
+      <div class="panel-head">
+        <h2 class="panel-title">Supplier Quotations &amp; Evaluation</h2>
+        <span style="font-size:12px;color:var(--text-muted);">{{ quotations_list|length }} quotations</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Quote Ref</th><th>RFQ</th><th>Supplier</th><th>Quoted Qty</th><th>Unit Price</th><th>Tax</th><th>Lead Time</th><th>Valid Until</th><th>Status</th><th>Decision</th></tr></thead>
+          <tbody>
+          {% for quote in quotations_list %}
+            <tr>
+              <td><strong>{{ quote.quote_no }}</strong></td><td>{{ quote.rfq_no }}</td><td>{{ quote.supplier_name }}</td>
+              <td>{{ quote.quoted_qty|float }} {{ quote.unit }}</td><td>PKR {{ "{:,.2f}".format(quote.unit_price|float) }}</td>
+              <td>{{ "{:.2f}".format(quote.tax_percent|float) }}%</td><td>{{ quote.delivery_days }} days</td>
+              <td>{{ quote.valid_until }}</td><td><span class="badge {% if quote.status == 'Selected' %}badge-approved{% elif quote.status == 'Not Selected' %}badge-rejected{% else %}badge-pending{% endif %}">{{ quote.status }}</span></td>
+              <td>
+                {% if quote.status == 'Submitted' and quote.rfq_status == 'Issued' and ('*' in g.admin_permissions or 'procurement.approve' in g.admin_permissions) %}
+                  <button type="button" class="btn btn-sm btn-approve" onclick="openAwardModal({{ quote.rfq_id }}, {{ quote.id }})">Award &amp; Create PO</button>
+                {% else %}<span style="color:var(--text-muted);">—</span>{% endif %}
+              </td>
+            </tr>
+          {% else %}
+            <tr><td colspan="10">Supplier quotations will be listed here for comparison and award.</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel" style="margin-top:14px;">
+      <div class="panel-head">
+        <h2 class="panel-title">Purchase Orders &amp; Delivery Status</h2>
+        <span style="font-size:12px;color:var(--text-muted);">{{ purchase_orders|length }} purchase orders</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>PO</th><th>Material Request</th><th>Project</th><th>Supplier</th><th>Order Qty</th><th>Accepted Qty</th><th>PO Value</th><th>Status</th><th>Action</th></tr></thead>
+          <tbody>
+          {% for po in purchase_orders %}
+            <tr>
+              <td><strong>{{ po.po_no }}</strong></td><td>{{ po.mr_no }}</td><td>{{ po.project_code }}</td>
+              <td>{{ po.supplier_name }}</td><td>{{ po.ordered_qty|float }} {{ po.unit }}</td>
+              <td>{{ po.received_qty|float }} / {{ po.ordered_qty|float }}</td>
+              <td>PKR {{ "{:,.2f}".format(po.total_amount|float) }}</td>
+              <td><span class="badge {% if po.status == 'Received' %}badge-approved{% elif po.status == 'Partially Received' %}badge-pending{% else %}badge-po{% endif %}">{{ po.status }}</span></td>
+              <td>
+                {% if po.status in ['Approved', 'Partially Received'] and ('*' in g.admin_permissions or 'inventory.create' in g.admin_permissions) %}
+                  <button type="button" class="btn btn-sm btn-po" onclick="openReceiptModal({{ po.id }}, {{ (po.ordered_qty|float - po.received_qty|float)|round(2) }})">Receive Goods</button>
+                {% else %}<span style="color:var(--text-muted);">—</span>{% endif %}
+              </td>
+            </tr>
+          {% else %}
+            <tr><td colspan="9">Awarded supplier quotations create purchase orders here.</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel" style="margin-top:14px;">
+      <div class="panel-head">
+        <h2 class="panel-title">Goods Receipts &amp; Stock Posting</h2>
+        <span style="font-size:12px;color:var(--text-muted);">{{ goods_receipts|length }} receipts</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>GRN</th><th>PO</th><th>Supplier</th><th>Delivery Note</th><th>Received</th><th>Accepted</th><th>Rejected</th><th>Receipt Status</th><th>Date</th></tr></thead>
+          <tbody>
+          {% for gr in goods_receipts %}
+            <tr>
+              <td><strong>{{ gr.grn_no }}</strong></td><td>{{ gr.po_no }}</td><td>{{ gr.supplier_name }}</td>
+              <td>{{ gr.delivery_note or '—' }}</td><td>{{ gr.quantity_received|float }}</td>
+              <td>{{ gr.quantity_accepted|float }}</td><td>{{ gr.quantity_rejected|float }}</td>
+              <td><span class="badge {% if gr.status == 'Accepted' %}badge-approved{% elif gr.status == 'Rejected' %}badge-rejected{% else %}badge-pending{% endif %}">{{ gr.status }}</span></td>
+              <td>{{ gr.received_at }}</td>
+            </tr>
+          {% else %}
+            <tr><td colspan="9">Recorded goods receipts will appear here with accepted and rejected quantities.</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
 
   <div id="mrModal" class="modal-backdrop">
     <div class="modal-card">
@@ -224,14 +347,76 @@
     </div>
   </div>
 
-  <div id="poModal" class="modal-backdrop">
+
+  <div id="rfqModal" class="modal-backdrop">
     <div class="modal-card">
-      <h3 style="font-size:15px;color:var(--navy);">Issue Purchase Order</h3>
-      <input type="hidden" id="poMrId" />
-      <div class="field"><label for="poRefInput">PO Reference</label><input id="poRefInput" placeholder="PO-2026-020" /></div>
+      <h3 style="font-size:15px;color:var(--navy);">Issue Request for Quotation</h3>
+      <input type="hidden" id="rfqMrId">
+      <div class="field"><label for="rfqNo">RFQ Reference</label><input id="rfqNo" maxlength="40" placeholder="RFQ-2027-001" required></div>
+      <div class="field"><label for="rfqDueDate">Quotation Deadline</label><input id="rfqDueDate" type="date"></div>
       <div class="modal-actions">
-        <button type="button" class="btn btn-light" onclick="closeModal('poModal')">Cancel</button>
-        <button type="button" class="btn btn-teal" onclick="submitPo()">Save PO Issued</button>
+        <button type="button" class="btn btn-light" onclick="closeModal('rfqModal')">Cancel</button>
+        <button type="button" class="btn btn-teal" onclick="submitRfq()">Issue RFQ</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="quoteModal" class="modal-backdrop">
+    <div class="modal-card">
+      <h3 style="font-size:15px;color:var(--navy);">Record Supplier Quotation</h3>
+      <input type="hidden" id="quoteRfqId">
+      <div class="modal-grid">
+        <div class="field"><label for="quoteNo">Quotation Reference</label><input id="quoteNo" maxlength="60" required></div>
+        <div class="field"><label for="quoteSupplier">Supplier</label>
+          <select id="quoteSupplier" required>
+            <option value="">Select supplier</option>
+            {% for supplier in suppliers %}<option value="{{ supplier.id }}">{{ supplier.name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="field"><label for="quoteQty">Quoted Quantity</label><input id="quoteQty" type="number" step="0.01" min="0.01" required></div>
+        <div class="field"><label for="quoteUnitPrice">Unit Price (PKR)</label><input id="quoteUnitPrice" type="number" step="0.01" min="0" required></div>
+        <div class="field"><label for="quoteTax">Tax (%)</label><input id="quoteTax" type="number" step="0.01" min="0" max="100" value="0"></div>
+        <div class="field"><label for="quoteLead">Delivery Lead Time (days)</label><input id="quoteLead" type="number" min="0" max="65535" value="0"></div>
+        <div class="field"><label for="quoteValid">Valid Until</label><input id="quoteValid" type="date" required></div>
+        <div class="field"><label for="quoteTerms">Payment Terms</label><input id="quoteTerms" maxlength="120" placeholder="e.g. 30 days"></div>
+      </div>
+      <div class="field"><label for="quoteNotes">Evaluation Notes</label><textarea id="quoteNotes" rows="2" maxlength="2000"></textarea></div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-light" onclick="closeModal('quoteModal')">Cancel</button>
+        <button type="button" class="btn btn-teal" onclick="submitQuote()">Save Quotation</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="awardModal" class="modal-backdrop">
+    <div class="modal-card">
+      <h3 style="font-size:15px;color:var(--navy);">Award Supplier &amp; Create Purchase Order</h3>
+      <input type="hidden" id="awardRfqId"><input type="hidden" id="awardQuoteId">
+      <div class="field"><label for="awardPoNo">Purchase Order Number</label><input id="awardPoNo" maxlength="40" placeholder="PO-2027-001" required></div>
+      <p style="font-size:12px;color:var(--text-muted);">Awarding records the selected quotation and creates an approved PO for the material request quantity.</p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-light" onclick="closeModal('awardModal')">Cancel</button>
+        <button type="button" class="btn btn-teal" onclick="submitAward()">Award &amp; Create PO</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="receiptModal" class="modal-backdrop">
+    <div class="modal-card">
+      <h3 style="font-size:15px;color:var(--navy);">Record Goods Receipt</h3>
+      <input type="hidden" id="receiptPoId">
+      <div class="modal-grid">
+        <div class="field"><label for="grnNo">Goods Receipt Number</label><input id="grnNo" maxlength="40" placeholder="GRN-2027-001" required></div>
+        <div class="field"><label for="grnDeliveryNote">Delivery Note</label><input id="grnDeliveryNote" maxlength="80"></div>
+        <div class="field"><label for="grnReceived">Delivered Quantity</label><input id="grnReceived" type="number" step="0.01" min="0.01" required></div>
+        <div class="field"><label for="grnAccepted">Accepted Quantity</label><input id="grnAccepted" type="number" step="0.01" min="0" required></div>
+        <div class="field"><label for="grnRejected">Rejected Quantity</label><input id="grnRejected" type="number" step="0.01" min="0" value="0"></div>
+      </div>
+      <div class="field"><label for="grnNotes">Inspection Notes</label><textarea id="grnNotes" rows="2" maxlength="2000"></textarea></div>
+      <p style="font-size:11px;color:var(--text-muted);">Accepted quantities increase project stock through a traceable inventory receipt. Rejected quantities do not increase stock and remain outstanding on the PO.</p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-light" onclick="closeModal('receiptModal')">Cancel</button>
+        <button type="button" class="btn btn-teal" onclick="submitReceipt()">Record Receipt</button>
       </div>
     </div>
   </div>
@@ -243,40 +428,114 @@
   <script>
     function openModal(id) { document.getElementById(id).classList.add("open"); }
     function closeModal(id) { document.getElementById(id).classList.remove("open"); }
-    function openPoModal(id, existingPo) {
-      document.getElementById("poMrId").value = id;
-      document.getElementById("poRefInput").value = existingPo || "";
-      openModal("poModal");
+
+    async function postProcurement(url, payload, errorText) {
+      try {
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data.ok) throw new Error(data.error || errorText);
+        location.reload();
+      } catch (error) {
+        alert(error.message || errorText);
+      }
     }
+
     async function submitMr() {
       const payload = {
-        mr_no: document.getElementById("mNo").value,
-        project_code: document.getElementById("mProject").value,
-        unit: document.getElementById("mUnit").value,
+        mr_no: document.getElementById("mNo").value.trim(),
+        project_code: document.getElementById("mProject").value.trim(),
+        unit: document.getElementById("mUnit").value.trim(),
         qty: document.getElementById("mQty").value,
         estimated_cost: document.getElementById("mCost").value,
         priority: document.getElementById("mPriority").value,
-        item_name: document.getElementById("mItem").value
+        item_name: document.getElementById("mItem").value.trim()
       };
-      const res = await fetch("{{ url_for('ops_overview.ops_mr_create_api') }}", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
-      });
-      const data = await res.json();
-      if (data.ok) location.reload(); else alert(data.error || "Could not create MR.");
+      await postProcurement("{{ url_for('ops_overview.ops_mr_create_api') }}", payload, "Could not create material request.");
     }
-    async function setMrStatus(mrId, status, poRef = null) {
-      const body = poRef !== null ? { status, po_ref: poRef } : { status };
-      const res = await fetch(`/operations/api/material-requests/${mrId}/status`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
-      });
-      const data = await res.json();
-      if (data.ok) location.reload(); else alert(data.error || "Could not update MR.");
+    async function setMrStatus(mrId, status) {
+      await postProcurement(\`/operations/api/material-requests/\${mrId}/status\`, { status }, "Could not update material request.");
     }
-    async function submitPo() {
-      const mrId = document.getElementById("poMrId").value;
-      const poRef = document.getElementById("poRefInput").value.trim();
-      if (!poRef) { alert("PO reference is required."); return; }
-      await setMrStatus(mrId, "PO Issued", poRef);
+    function openRfqModal(mrId) {
+      document.getElementById("rfqMrId").value = mrId;
+      document.getElementById("rfqNo").value = "";
+      document.getElementById("rfqDueDate").value = "";
+      openModal("rfqModal");
+    }
+    async function submitRfq() {
+      const mrId = document.getElementById("rfqMrId").value;
+      const payload = {
+        rfq_no: document.getElementById("rfqNo").value.trim(),
+        quote_due_date: document.getElementById("rfqDueDate").value
+      };
+      await postProcurement(\`/operations/api/material-requests/\${mrId}/rfq\`, payload, "Could not issue RFQ.");
+    }
+    function openQuoteModal(rfqId, requestedQty) {
+      document.getElementById("quoteRfqId").value = rfqId;
+      document.getElementById("quoteQty").value = requestedQty;
+      document.getElementById("quoteNo").value = "";
+      document.getElementById("quoteSupplier").value = "";
+      document.getElementById("quoteUnitPrice").value = "";
+      document.getElementById("quoteTax").value = "0";
+      document.getElementById("quoteLead").value = "0";
+      document.getElementById("quoteValid").value = "";
+      document.getElementById("quoteTerms").value = "";
+      document.getElementById("quoteNotes").value = "";
+      openModal("quoteModal");
+    }
+    async function submitQuote() {
+      const rfqId = document.getElementById("quoteRfqId").value;
+      const payload = {
+        quote_no: document.getElementById("quoteNo").value.trim(),
+        supplier_id: document.getElementById("quoteSupplier").value,
+        quoted_qty: document.getElementById("quoteQty").value,
+        unit_price: document.getElementById("quoteUnitPrice").value,
+        tax_percent: document.getElementById("quoteTax").value,
+        delivery_days: document.getElementById("quoteLead").value,
+        valid_until: document.getElementById("quoteValid").value,
+        payment_terms: document.getElementById("quoteTerms").value.trim(),
+        notes: document.getElementById("quoteNotes").value.trim()
+      };
+      await postProcurement(\`/operations/api/rfqs/\${rfqId}/quotations\`, payload, "Could not save supplier quotation.");
+    }
+    function openAwardModal(rfqId, quoteId) {
+      document.getElementById("awardRfqId").value = rfqId;
+      document.getElementById("awardQuoteId").value = quoteId;
+      document.getElementById("awardPoNo").value = "";
+      openModal("awardModal");
+    }
+    async function submitAward() {
+      const rfqId = document.getElementById("awardRfqId").value;
+      const payload = {
+        quotation_id: document.getElementById("awardQuoteId").value,
+        po_no: document.getElementById("awardPoNo").value.trim()
+      };
+      await postProcurement(\`/operations/api/rfqs/\${rfqId}/award\`, payload, "Could not award quotation.");
+    }
+    function openReceiptModal(poId, remaining) {
+      document.getElementById("receiptPoId").value = poId;
+      document.getElementById("grnNo").value = "";
+      document.getElementById("grnDeliveryNote").value = "";
+      document.getElementById("grnReceived").value = remaining;
+      document.getElementById("grnAccepted").value = remaining;
+      document.getElementById("grnRejected").value = "0";
+      document.getElementById("grnNotes").value = "";
+      openModal("receiptModal");
+    }
+    async function submitReceipt() {
+      const poId = document.getElementById("receiptPoId").value;
+      const payload = {
+        grn_no: document.getElementById("grnNo").value.trim(),
+        delivery_note: document.getElementById("grnDeliveryNote").value.trim(),
+        quantity_received: document.getElementById("grnReceived").value,
+        quantity_accepted: document.getElementById("grnAccepted").value,
+        quantity_rejected: document.getElementById("grnRejected").value,
+        notes: document.getElementById("grnNotes").value.trim()
+      };
+      await postProcurement(\`/operations/api/purchase-orders/\${poId}/goods-receipts\`, payload, "Could not record goods receipt.");
     }
   </script>
 </body>
