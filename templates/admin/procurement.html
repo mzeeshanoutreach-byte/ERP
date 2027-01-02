@@ -333,7 +333,8 @@
                       </td>
                       <td>
                         <div class="action-btns">
-                          <button type="button" class="btn-sm"
+                          {% if '*' in g.admin_permissions or 'procurement.edit' in g.admin_permissions %}
+<button type="button" class="btn-sm"
                             data-id="{{ row.id }}"
                             data-req="{{ row.request_no|e }}"
                             data-item="{{ row.item_name|e }}"
@@ -343,8 +344,8 @@
                             data-cost="{{ row.estimated_cost or 0 }}"
                             data-status="{{ row.status }}"
                             data-notes="{{ (row.notes or '')|e }}"
-                            {% if '*' in g.admin_permissions or 'procurement.edit' in g.admin_permissions %}
-onclick="openProcurementModal(this)">Edit</button>
+                            onclick="openProcurementModal(this)">Edit</button>
+{% endif %}
 {% endif %}
                           {% if '*' in g.admin_permissions or 'procurement.delete' in g.admin_permissions %}
 <button type="button" class="btn-sm danger" onclick="deleteProcurement({{ row.id }})">Delete</button>
