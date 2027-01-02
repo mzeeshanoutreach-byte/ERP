@@ -320,6 +320,10 @@ jobs:
               cursor.close()
               connection.close()
           PY
+      - name: Verify tracked migration runner and repeat-run safety
+        run: |
+          python -m scripts.migrate
+          python -m scripts.migrate
       - name: Install Chromium for browser acceptance tests
         run: python -m playwright install --with-deps chromium
       - name: Compile Python sources
