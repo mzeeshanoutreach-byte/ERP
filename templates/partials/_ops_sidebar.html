@@ -24,8 +24,8 @@
     <div class="brand">
       <div class="brand-badge">{{ company_code }}</div>
       <div>
-        <strong>Operations ERP</strong>
-        <small>Execution &amp; Field Control</small>
+        <strong>{{ company.name if company and company.name else (company.company_name if company and company.company_name else 'Operations ERP') }}</strong>
+        <small>Project execution workspace</small>
       </div>
     </div>
 
