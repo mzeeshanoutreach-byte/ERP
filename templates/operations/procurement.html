@@ -508,7 +508,7 @@
       await postProcurement("{{ url_for('ops_overview.ops_mr_create_api') }}", payload, "Could not create material request.");
     }
     async function setMrStatus(mrId, status) {
-      await postProcurement(\`/operations/api/material-requests/\${mrId}/status\`, { status }, "Could not update material request.");
+      await postProcurement(`/operations/api/material-requests/${mrId}/status`, { status }, "Could not update material request.");
     }
     function openRfqModal(mrId) {
       document.getElementById("rfqMrId").value = mrId;
@@ -522,7 +522,7 @@
         rfq_no: document.getElementById("rfqNo").value.trim(),
         quote_due_date: document.getElementById("rfqDueDate").value
       };
-      await postProcurement(\`/operations/api/material-requests/\${mrId}/rfq\`, payload, "Could not issue RFQ.");
+      await postProcurement(`/operations/api/material-requests/${mrId}/rfq`, payload, "Could not issue RFQ.");
     }
     function openQuoteModal(rfqId, requestedQty) {
       document.getElementById("quoteRfqId").value = rfqId;
@@ -550,7 +550,7 @@
         payment_terms: document.getElementById("quoteTerms").value.trim(),
         notes: document.getElementById("quoteNotes").value.trim()
       };
-      await postProcurement(\`/operations/api/rfqs/\${rfqId}/quotations\`, payload, "Could not save supplier quotation.");
+      await postProcurement(`/operations/api/rfqs/${rfqId}/quotations`, payload, "Could not save supplier quotation.");
     }
     function openAwardModal(rfqId, quoteId) {
       document.getElementById("awardRfqId").value = rfqId;
@@ -564,7 +564,7 @@
         quotation_id: document.getElementById("awardQuoteId").value,
         po_no: document.getElementById("awardPoNo").value.trim()
       };
-      await postProcurement(\`/operations/api/rfqs/\${rfqId}/award\`, payload, "Could not award quotation.");
+      await postProcurement(`/operations/api/rfqs/${rfqId}/award`, payload, "Could not award quotation.");
     }
     function openReceiptModal(poId, remaining) {
       document.getElementById("receiptPoId").value = poId;
@@ -586,7 +586,7 @@
         quantity_rejected: document.getElementById("grnRejected").value,
         notes: document.getElementById("grnNotes").value.trim()
       };
-      await postProcurement(\`/operations/api/purchase-orders/\${poId}/goods-receipts\`, payload, "Could not record goods receipt.");
+      await postProcurement(`/operations/api/purchase-orders/${poId}/goods-receipts`, payload, "Could not record goods receipt.");
     }
 
     function openSupplierInvoiceModal(poId, poAmount) {
@@ -607,7 +607,7 @@
         due_date: document.getElementById("supplierInvoiceDue").value,
         notes: document.getElementById("supplierInvoiceNotes").value.trim()
       };
-      await postProcurement(\`/operations/api/purchase-orders/\${poId}/supplier-invoice\`, payload, "Could not match supplier invoice.");
+      await postProcurement(`/operations/api/purchase-orders/${poId}/supplier-invoice`, payload, "Could not match supplier invoice.");
     }
 
   </script>
