@@ -1024,7 +1024,7 @@ def test_real_chromium_login_csrf_dashboard_logout_and_mobile_layout(mysql_case)
                 # Verify the synchronizer token is rendered in both the form and
                 # page metadata, and that the browser retained the signed session.
                 meta_token = page.locator('meta[name="csrf-token"]').get_attribute("content")
-                form_token = page.locator('form[action="/login"] input[name="csrf_token"]').get_attribute("value")
+                form_token = page.locator('#loginForm input[name="csrf_token"]').get_attribute("value")
                 assert meta_token and form_token and form_token == meta_token
                 assert any(cookie["name"] == "session" for cookie in context.cookies(base_url))
 
