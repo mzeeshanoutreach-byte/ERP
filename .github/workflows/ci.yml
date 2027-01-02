@@ -136,6 +136,24 @@ jobs:
               )
               legacy_admin_user_id = cursor.lastrowid
               cursor.execute("DROP TABLE ops_inventory_movements")
+
+              # Simulate a pre-procurement-lifecycle installation before 0008.
+              for table in (
+                  "ops_goods_receipt_items",
+                  "ops_goods_receipts",
+                  "ops_purchase_order_items",
+                  "ops_purchase_orders",
+                  "ops_supplier_quotations",
+                  "ops_procurement_rfqs",
+              ):
+                  cursor.execute(f"DROP TABLE IF EXISTS `{table}`")
+              cursor.execute(
+                  """
+                  ALTER TABLE ops_material_requests
+                  MODIFY COLUMN status ENUM('Pending','Approved','PO Issued','Rejected')
+                  NOT NULL DEFAULT 'Pending'
+                  """
+              )
               cursor.execute(
                   """
                   INSERT INTO ops_inventory_items
@@ -168,6 +186,7 @@ jobs:
                   Path("database/migrations/0005_finance_create_permission.sql"),
                   Path("database/migrations/0006_custom_role_names.sql"),
                   Path("database/migrations/0007_operations_rbac.sql"),
+                  Path("database/migrations/0008_procurement_lifecycle.sql"),
               )
               for migration in migrations:
                   sql = "\n".join(
@@ -214,6 +233,35 @@ jobs:
                   (item_id,),
               )
               assert cursor.fetchone()["movement_count"] == 1
+              cursor.execute(
+                  """
+                  SELECT COLUMN_TYPE
+                  FROM information_schema.columns
+                  WHERE table_schema = DATABASE()
+                    AND table_name = 'ops_material_requests'
+                    AND column_name = 'status'
+                  """
+              )
+              mr_status_column = cursor.fetchone()
+              assert "'RFQ Issued'" in mr_status_column["COLUMN_TYPE"], mr_status_column
+              for table in (
+                  "ops_procurement_rfqs",
+                  "ops_supplier_quotations",
+                  "ops_purchase_orders",
+                  "ops_purchase_order_items",
+                  "ops_goods_receipts",
+                  "ops_goods_receipt_items",
+              ):
+                  cursor.execute(
+                      """
+                      SELECT COUNT(*) AS table_count
+                      FROM information_schema.tables
+                      WHERE table_schema = DATABASE() AND table_name = %s
+                      """,
+                      (table,),
+                  )
+                  assert cursor.fetchone()["table_count"] == 1, table
+
               cursor.execute("SELECT session_version FROM users LIMIT 0")
               cursor.fetchall()
               cursor.execute(
