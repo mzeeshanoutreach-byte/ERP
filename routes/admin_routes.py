@@ -1070,12 +1070,19 @@ def roles_permissions():
                     "UPDATE roles SET role_name = %s, description = %s WHERE id = %s AND is_system_role = 0",
                     (role_name, description, role_id),
                 )
+                # User accounts store the role name as a string. Rename those
+                # assignments in this transaction so they retain their grants.
+                cursor.execute(
+                    "UPDATE users SET role = %s WHERE LOWER(TRIM(role)) = LOWER(TRIM(%s))",
+                    (role_name, old_name),
+                )
+                reassigned_users = cursor.rowcount
                 _write_audit(
                     cursor,
                     session.get("user_id"),
                     "UPDATE_ROLE",
                     role_id,
-                    f"Updated custom role '{old_name}' to '{role_name}'.",
+                    f"Updated custom role '{old_name}' to '{role_name}' and retained {reassigned_users} user assignment(s).",
                     module_name="Roles & Permissions",
                 )
                 conn.commit()
