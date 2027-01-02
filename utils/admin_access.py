@@ -23,6 +23,10 @@ ADMIN_VIEW_PERMISSIONS = {
 
 SYSTEM_ADMIN_ONLY_ENDPOINTS = {
     "admin.security_access",
+    # The company-wide project register has no project scope; all writes stay
+    # with System Administrators until the legacy model is replaced.
+    "admin.save_project_contract_api",
+    "admin.delete_project_contract_api",
     "admin.delete_security_event_api",
     "admin.backup_restore",
     "admin.create_backup_api",
@@ -129,6 +133,8 @@ def resolve_admin_permission(endpoint: str | None, method: str, form=None, json_
             return "accounts.edit" if data.get("id") else "accounts.create"
         if endpoint == "admin.delete_invoice_billing_api":
             return "accounts.delete"
+        if endpoint == "admin.transition_invoice_api":
+            return "accounts.approve"
 
         if endpoint == "admin.save_account_management_api":
             return "accounts.edit" if data.get("id") else "accounts.create"
