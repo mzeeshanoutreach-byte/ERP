@@ -962,6 +962,8 @@ def test_finance_create_permission_is_seeded_for_finance_officer():
     rbac = (ROOT / "utils" / "rbac_setup.py").read_text(encoding="utf-8")
     migration = (ROOT / "database" / "migrations" / "0005_finance_create_permission.sql").read_text(encoding="utf-8")
     assert '"Financial Management": ["view", "create", "view_reports", "approve", "export"]' in rbac
+    assert '"Accountant": [' in rbac
+    assert '"Executive": [' in rbac
     assert '"Financial Management": "finance"' in rbac
     assert '"Financial Management": ["view", "create", "view_reports", "approve", "export"]' in rbac
     assert "Finance Officer" in rbac
