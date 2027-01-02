@@ -7,6 +7,7 @@ from __future__ import annotations
 
 
 ADMIN_VIEW_PERMISSIONS = {
+    "admin.user_management": "users.view",
     "admin.employees_management": "employees.view",
     "admin.roles_permissions": "roles.view",
     "admin.departments_management": "departments.view",
@@ -46,7 +47,6 @@ SYSTEM_ADMIN_ONLY_ENDPOINTS = {
     "admin.flag_security_event_api",
     # User/credential administration includes account status, role and
     # project assignments; it remains System Administrator-only for writes.
-    "admin.user_management",
 }
 
 
