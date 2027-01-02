@@ -1136,6 +1136,11 @@ def ops_scheduling_page():
                 parent_id = wbs_by_id[int(parent_id)].get("parent_id")
             node["depth"] = depth
 
+        parent_node_ids = {
+            int(node["parent_id"]) for node in wbs_nodes if node.get("parent_id") is not None
+        }
+        wbs_leaf_nodes = [node for node in wbs_nodes if int(node["id"]) not in parent_node_ids]
+
         task_scope_sql, task_scope_params = _project_filter_sql(allowed_codes, "t.project_code")
         cursor.execute(
             f"""
@@ -1179,6 +1184,7 @@ def ops_scheduling_page():
         selected_project=selected_project,
         tasks=tasks,
         wbs_nodes=wbs_nodes,
+        wbs_leaf_nodes=wbs_leaf_nodes,
         weighted_progress=weighted_progress,
         unread_alerts_count=unread_alerts_count,
         schedule_summary={
