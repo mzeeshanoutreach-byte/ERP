@@ -2618,37 +2618,47 @@ def delete_invoice_billing_api(rec_id):
     cursor = None
     try:
         conn = get_db_connection()
-        cursor = conn.cursor()
-        cursor.execute("DELETE FROM invoices_billing WHERE id=%s", (rec_id,))
-        affected = cursor.rowcount
-        conn.commit()
-        if affected == 0:
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute(
+            "SELECT id, invoice_no, status FROM invoices_billing WHERE id = %s FOR UPDATE",
+            (rec_id,),
+        )
+        invoice = cursor.fetchone()
+        if not invoice:
             return jsonify({"ok": False, "error": "Invoice not found."}), 404
-        try:
-            log_audit_event(
-                action="DELETE_INVOICE",
-                module_name="Invoices & Billing",
-                target_record=str(rec_id),
-                details=f"Deleted invoice id={rec_id}",
-            )
-        except Exception:
-            current_app.logger.exception("Administrator route operation failed.")
-            pass
+        if (invoice.get("status") or "").strip() != "Draft":
+            return jsonify({
+                "ok": False,
+                "error": "Only Draft invoices can be deleted. Issued and paid invoices are retained for audit.",
+            }), 409
+        cursor.execute(
+            "DELETE FROM invoices_billing WHERE id = %s AND status = 'Draft'",
+            (rec_id,),
+        )
+        if cursor.rowcount != 1:
+            conn.rollback()
+            return jsonify({"ok": False, "error": "The draft invoice changed before deletion. Refresh and try again."}), 409
+        _write_audit(
+            cursor,
+            session.get("user_id"),
+            "DELETE_INVOICE",
+            rec_id,
+            f"Deleted Draft invoice {invoice.get('invoice_no')}.",
+            module_name="Invoices & Billing",
+        )
+        conn.commit()
         return jsonify({"ok": True})
-    except Exception as exc:
-        current_app.logger.exception("Administrator route operation failed.")
+    except Exception:
+        current_app.logger.exception("Invoice deletion failed.")
         if conn:
-            try:
-                conn.rollback()
-            except Exception:
-                current_app.logger.exception("Administrator route operation failed.")
-                pass
-        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
+            conn.rollback()
+        return jsonify({"ok": False, "error": "The invoice could not be deleted. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
         if conn and conn.is_connected():
             conn.close()
+
 
 @admin_bp.route("/accounts-management", methods=["GET"])
 @login_required
