@@ -329,7 +329,7 @@
                       </td>
                       <td>
                         <div class="action-btns">
-                          {% if '*' in g.admin_permissions or '__SYSADMIN__' in g.admin_permissions %}
+                          {% if '*' in g.admin_permissions %}
 <button type="button" class="btn-sm"
                             data-id="{{ row.id }}"
                             data-code="{{ row.item_code|e }}"
