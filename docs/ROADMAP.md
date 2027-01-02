@@ -6,12 +6,13 @@
 - [x] Add Flask dependencies, WSGI entry, Docker local stack, schema-only database snapshot and no-default-password admin bootstrap.
 - [x] Add environment sample, ignore files, GitHub Actions CI, Dependabot and Vercel deployment configuration.
 - [x] Add Vercel static asset mapping, database TLS requirements and liveness/readiness endpoints.
+- [x] Add a checksum-aware MySQL migration runner with advisory locking and migration sequence 0002–0011; verify upgrade/replay in CI.
 - [x] Disable metadata-only backup/restore actions and label history as unverified metadata.
 - [x] Add server-enforced CSRF for unsafe requests and make logout POST-only.
 - [x] Apply project assignment scope across operational pages and record-ID mutation endpoints on the current review branch.
 - [x] Remove cached session permission/admin bypasses and add module role guards for operational routes.
 - [x] Add validation for dates, progress, financial amounts and stock movement; lock inventory rows before adjustment.
-- [ ] Merge the review branch after CI and code review.
+- [ ] Merge the review branch after the latest CI is green and the external Vercel deployment status is reconciled.
 - [ ] Provision isolated MySQL 8 staging and run schema, login, role, project-isolation, transaction and concurrency integration tests.
 - [ ] Create the Vercel project, set Production/Preview variables and deploy a private Preview; verify health/readiness/static assets and end-to-end login.
 
@@ -25,10 +26,10 @@
 
 ## Phase 2 — WBS, schedule and progress control
 
-- [ ] Add hierarchical WBS nodes and discipline/work-package definitions.
-- [ ] Add activity/WBS mapping, calendars, dependencies, baselines, milestones and critical-path fields.
-- [ ] Add phase weights and enforce the sum-of-weights rule.
-- [ ] Calculate planned/actual weighted progress and preserve dated progress snapshots.
+- [x] Add project-scoped hierarchical WBS packages, parent/child validation and WBS-to-schedule task assignment.
+- [ ] Add discipline/work-package metadata, calendars, dependencies, baselines, milestones and critical-path fields.
+- [x] Add sibling WBS weights and enforce the 100% ceiling at each level.
+- [x] Calculate project planned/actual weighted progress through the WBS/task hierarchy; preserve dated snapshots and earned-value curves as follow-up work.
 - [ ] Add schedule variance, delay, float and planned-vs-actual curves.
 
 ## Phase 3 — Primavera P6 exchange
@@ -100,7 +101,7 @@
 
 ## Audit branch implementation update
 
-The following security and usability foundations have now been implemented on `audit/vercel-deployment-readiness`: shared responsive interface styling across local/Vercel static assets; role-aware admin and operations navigation; database-driven administrator action permissions; custom-role schema migration; governed role maintenance; and separate audited finance, procurement and invoice state transitions.
+The following security and usability foundations have now been implemented on `audit/vercel-deployment-readiness`: shared responsive interface styling across local/Vercel static assets; role-aware admin and operations navigation; database-backed administrator and operations module/action permission gates; custom-role schema migration; governed role maintenance; WBS hierarchy and weighted progress; and separate audited finance, procurement and invoice state transitions.
 
 These items remain **release gates**, not completed claims: database-backed operational RBAC with project-scope enforcement, route-wide negative authorization tests, abuse/rate limiting and security-header hardening, consolidation of legacy data models, full Project 1 functional lifecycle, real backup/restore, and private Vercel Preview/production-like end-to-end verification. See `PRODUCTION_AUDIT.md` and `VERCEL_DEPLOYMENT.md` for the verification requirements.
 
