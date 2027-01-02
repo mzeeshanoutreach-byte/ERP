@@ -323,6 +323,13 @@ def test_admin_master_data_create_update_read_delete_round_trip(mysql_case):
     )
     assert issued.status_code == 200, issued.get_data(as_text=True)
 
+    blocked_issued_edit = client.post(
+        "/admin/api/invoices-billing",
+        json={**invoice_payload, "amount": 1500.00, "status": "Draft"},
+        headers=headers,
+    )
+    assert blocked_issued_edit.status_code == 409, blocked_issued_edit.get_data(as_text=True)
+
     paid = client.post(
         f"/admin/api/invoices-billing/{invoice_id}/transition",
         json={"status": "Paid"},
