@@ -62,6 +62,7 @@
 
     .filter-bar { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; display: flex; gap: 10px; flex-wrap: wrap; align-items: end; }
     .field { display: flex; flex-direction: column; gap: 4px; }
+    .field[hidden] { display: none !important; }
     .field label { font-size: 11px; color: var(--text-muted); font-weight: 600; }
     .field input, .field select { border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; font-family: inherit; font-size: 12px; background: #fff; color: var(--text-main); }
 
@@ -168,6 +169,11 @@
         </div>
         <span style="font-size:12px;color:var(--text-muted);">{{ wbs_nodes|length }} WBS nodes</span>
       </div>
+      {% if wbs_unassigned_count > 0 %}
+        <div class="flash-item" style="margin-bottom:12px;border-left-color:#d97706;">
+          {{ wbs_unassigned_count }} existing schedule task(s) still need WBS assignment. Project progress will continue using its existing figures until every task is mapped to a leaf package.
+        </div>
+      {% endif %}
       <div class="table-wrap">
         <table>
           <thead><tr><th>WBS</th><th>Package</th><th>Project</th><th>Parent</th><th>Weight</th><th>Level</th><th>Actions</th></tr></thead>
@@ -226,7 +232,11 @@
                 {% set st = (t.status or 'Not Started')|lower %}
                 <tr>
                   <td><strong>{{ t.task_code }}</strong></td>
-                  <td>{{ t.assigned_wbs_code or t.wbs_code }}</td>
+                  <td>
+                    {% if t.project_code in wbs_project_codes and not t.wbs_node_id %}
+                      <span class="badge badge-pending">Needs WBS assignment</span>
+                    {% else %}{{ t.assigned_wbs_code or t.wbs_code }}{% endif %}
+                  </td>
                   <td>{{ t.project_code }}</td>
                   <td>{{ t.task_title }}</td>
                   <td>{{ t.owner_role or 'Unassigned' }}</td>
@@ -243,7 +253,10 @@
                       {{ t.status }}
                     </span>
                   </td>
-                  <td>
+                  <td style="white-space:nowrap;">
+                    {% if not t.wbs_node_id and t.project_code in wbs_project_codes and ('*' in g.admin_permissions or 'schedules.edit' in g.admin_permissions) %}
+                      <button type="button" class="btn btn-sm btn-light" onclick="openAssignWbsModal({{ t.id }}, {{ t.project_code|tojson }})">Assign to WBS</button>
+                    {% endif %}
                     {% if '*' in g.admin_permissions or 'progress.edit' in g.admin_permissions %}
                       <button type="button" class="btn btn-sm btn-light" onclick="openProgressModal({{ t.id }}, {{ t.actual_pct|float }})">Update progress</button>
                     {% else %}<span style="color:var(--text-muted);">View only</span>{% endif %}
@@ -339,6 +352,25 @@
       <div class="modal-actions">
         <button type="button" class="btn btn-light" onclick="closeModal('wbsEditModal')">Cancel</button>
         <button type="button" class="btn btn-teal" onclick="submitWbsUpdate()">Save Changes</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="assignWbsModal" class="modal-backdrop">
+    <div class="modal-card">
+      <h3 style="font-size:15px;color:var(--navy);">Assign Existing Task to WBS</h3>
+      <input type="hidden" id="assignWbsTaskId" />
+      <div class="field"><label for="assignWbsNode">Leaf WBS package</label>
+        <select id="assignWbsNode" required>
+          <option value="">Select leaf package</option>
+          {% for node in wbs_leaf_nodes %}<option value="{{ node.id }}" data-project="{{ node.project_code }}">{{ node.project_code }} — {{ node.wbs_code }} — {{ node.node_name }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="field"><label for="assignWbsWeight">Task weight within package (%)</label><input id="assignWbsWeight" type="number" min="0.01" max="100" step="0.01" value="100" required /></div>
+      <p style="font-size:11px;color:var(--text-muted);">Assign every existing task before the project switches to weighted WBS progress. Task weights inside a leaf package cannot exceed 100%.</p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-light" onclick="closeModal('assignWbsModal')">Cancel</button>
+        <button type="button" class="btn btn-teal" onclick="submitAssignWbs()">Assign Task</button>
       </div>
     </div>
   </div>
@@ -479,6 +511,28 @@
     async function deleteWbsNode(id, code) {
       if (!window.confirm(\`Delete empty WBS package \${code}? Packages with children or assigned tasks cannot be deleted.\`)) return;
       await postSchedule(\`/operations/api/wbs-nodes/\${id}\`, null, "DELETE", "Could not delete WBS package.");
+    }
+
+    function openAssignWbsModal(taskId, projectCode) {
+      const select = document.getElementById("assignWbsNode");
+      document.getElementById("assignWbsTaskId").value = taskId;
+      document.getElementById("assignWbsWeight").value = "100";
+      Array.from(select.options).forEach((option, index) => {
+        if (index === 0) return;
+        const allowed = option.dataset.project === projectCode;
+        option.hidden = !allowed;
+        option.disabled = !allowed;
+      });
+      select.value = "";
+      openModal("assignWbsModal");
+    }
+
+    async function submitAssignWbs() {
+      const taskId = document.getElementById("assignWbsTaskId").value;
+      await postSchedule(\`/operations/api/schedule-tasks/\${taskId}/assign-wbs\`, {
+        wbs_node_id: document.getElementById("assignWbsNode").value,
+        weight_percent: document.getElementById("assignWbsWeight").value
+      }, "POST", "Could not assign the existing task to WBS.");
     }
 
     function openProgressModal(id, actual) {
