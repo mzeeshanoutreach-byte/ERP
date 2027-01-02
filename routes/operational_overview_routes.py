@@ -135,6 +135,23 @@ def _inventory_decimal(raw_value, default="0"):
     return rounded
 
 
+def _parse_percentage(raw_value, default="0", minimum="0", maximum="100"):
+    """Parse an exact DECIMAL(5,2) percentage without silently rounding input."""
+    try:
+        value = Decimal(str(default if raw_value is None or raw_value == "" else raw_value))
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValueError("Percentage must be a valid number with up to two decimal places.")
+    if not value.is_finite() or value < Decimal(str(minimum)) or value > Decimal(str(maximum)):
+        raise ValueError("Percentage must be within the permitted range.")
+    try:
+        rounded = value.quantize(Decimal("0.01"))
+    except InvalidOperation:
+        raise ValueError("Percentage is outside the supported precision.")
+    if value != rounded:
+        raise ValueError("Percentage must use no more than two decimal places.")
+    return rounded
+
+
 def _parse_date_or_default(raw_val, default_val):
     val = (raw_val or "").strip()
     try:
