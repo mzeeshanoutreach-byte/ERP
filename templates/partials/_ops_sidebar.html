@@ -96,6 +96,8 @@
       </li>
       {% endif %}
 
+      </ul>
+
       {% if role_key == 'managing director' or role_key == 'md' %}
       <div class="nav-group">Executive oversight</div>
       <ul class="nav-list">
@@ -107,6 +109,7 @@
       </ul>
       {% endif %}
 
+      <ul class="nav-list">
       <li>
         <a href="{{ url_for('auth.profile') }}" class="nav-link {% if ep == 'auth.profile' %}active{% endif %}" aria-current="{% if ep == 'auth.profile' %}page{% endif %}">
           <svg class="nav-ico" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
