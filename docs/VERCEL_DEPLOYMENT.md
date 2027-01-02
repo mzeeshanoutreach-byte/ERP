@@ -96,6 +96,12 @@ docker compose exec web python -m scripts.bootstrap_admin
 - Test login/logout, password reset, one-time setup links and key workflows with non-production accounts and data.
 - Inspect Vercel runtime logs for TLS, connection limits, template/static-file and runtime errors. Never log environment variables or credentials.
 
+
+
+## Current Vercel integration checkpoint — 2 January 2027
+
+The GitHub integration identifies an existing Vercel project named `erp` and reported a branch Preview deployment as Ready at `erp-git-audit-vercel-deployment-readiness-combo-s-dev.vercel.app` (reported 14:12 UTC). A later deployment attempt for a newer commit reported `api-deployments-free-per-day` / more than 100 deployments and was blocked by the account's daily deployment quota. This means the existence of a Ready Preview artifact does not prove the current branch head was deployed. Re-trigger a Preview build after the quota resets or the account limit is increased, then verify `/healthz`, `/readyz`, login, static assets, database TLS and representative workflows. Do not treat the Preview artifact as a Production release.
+
 ## Production readiness warning
 
 A successful Vercel deployment does not make this ERP safe for business use. Open blockers remain in `SECURITY_REVIEW.md`:
