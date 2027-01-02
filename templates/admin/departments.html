@@ -502,7 +502,8 @@
       const d = departments.find((x) => Number(x.id) === Number(id));
       if (!d || !confirm(`Delete department '${d.name}'? The server will check employee and project references first.`)) return;
       try {
-        const url = departmentDeleteUrl.replace(/\\/0$/, "/" + encodeURIComponent(id));
+        const lastSlash = departmentDeleteUrl.lastIndexOf("/");
+        const url = departmentDeleteUrl.slice(0, lastSlash + 1) + encodeURIComponent(id);
         const response = await fetch(url, { method: "DELETE", headers: { "Accept": "application/json" } });
         const result = await response.json().catch(() => ({}));
         if (!response.ok || !result.ok) {
