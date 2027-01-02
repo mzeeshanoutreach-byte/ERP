@@ -20,7 +20,7 @@ python -m scripts.bootstrap_admin
 
 The bootstrap script prompts for the administrator's name, email and password and does not create a shared default password. Run it with the database connection variables intended for the deployment.
 
-Use separate database identities for schema administration/migrations and normal runtime access. For an existing database, back up first and apply the SQL migrations in order: `0003_inventory_movement_ledger.sql`, `0004_session_version_revocation.sql`, then `0005_finance_create_permission.sql`. Run `python -m utils.rbac_setup` before migration 0005 so the Finance Officer role and RBAC catalogue exist. The migration is idempotent and grants `finance.create` without replacing custom role assignments. Review application query requirements before tightening privileges.
+Use separate database identities for schema administration/migrations and normal runtime access. For an existing database, back up first and apply the SQL migrations in order: `0003_inventory_movement_ledger.sql`, `0004_session_version_revocation.sql`, `0005_finance_create_permission.sql`, then `0006_custom_role_names.sql`. Run `python -m utils.rbac_setup` before migration 0005 so the Finance Officer role and RBAC catalogue exist. The migrations are idempotent. Migration 0005 grants `finance.create` without replacing custom role assignments; migration 0006 converts the legacy `users.role` ENUM to `VARCHAR(100)` while preserving existing role names so custom roles can be assigned. Review application query requirements before tightening privileges.
 
 ### Persistent files and backups
 
