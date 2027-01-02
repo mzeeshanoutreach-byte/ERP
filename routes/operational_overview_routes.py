@@ -1209,6 +1209,7 @@ def ops_scheduling_page():
     db_connected = False
     tasks = []
     wbs_nodes = []
+    wbs_leaf_nodes = []
     weighted_progress = {}
     projects = []
     unread_alerts_count = 0
@@ -1298,10 +1299,7 @@ def ops_scheduling_page():
             task_progress_by_project.setdefault(project_code, []).append(task)
 
     project_progress_rows = []
-    for project in projects:
-        project_code = project.get("project_code")
-        if not project_code:
-            continue
+    for project_code in allowed_codes:
         weighted = weighted_progress.get(project_code)
         if weighted:
             project_progress_rows.append(weighted)
