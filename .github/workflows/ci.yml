@@ -263,6 +263,7 @@ jobs:
               )
               mr_status_column = cursor.fetchone()
               assert "'RFQ Issued'" in mr_status_column["COLUMN_TYPE"], mr_status_column
+
               for table in (
                   "ops_procurement_rfqs",
                   "ops_supplier_quotations",
@@ -273,26 +274,6 @@ jobs:
                   "ops_supplier_invoices",
                   "ops_wbs_nodes",
               ):
-              cursor.execute(
-                  """
-                  SELECT COUNT(*) AS constraint_columns
-                  FROM information_schema.key_column_usage
-                  WHERE table_schema = DATABASE()
-                    AND table_name = 'ops_schedule_tasks'
-                    AND constraint_name = 'fk_ops_schedule_wbs_node'
-                  """
-              )
-              assert cursor.fetchone()["constraint_columns"] == 2
-              cursor.execute(
-                  """
-                  SELECT COUNT(*) AS constraint_columns
-                  FROM information_schema.key_column_usage
-                  WHERE table_schema = DATABASE()
-                    AND table_name = 'ops_schedule_tasks'
-                    AND constraint_name = 'fk_ops_schedule_predecessor'
-                  """
-              )
-              assert cursor.fetchone()["constraint_columns"] == 2
                   cursor.execute(
                       """
                       SELECT COUNT(*) AS table_count
@@ -302,6 +283,23 @@ jobs:
                       (table,),
                   )
                   assert cursor.fetchone()["table_count"] == 1, table
+
+              for table_name, constraint_name in (
+                  ("ops_wbs_nodes", "fk_ops_wbs_parent"),
+                  ("ops_schedule_tasks", "fk_ops_schedule_wbs_node"),
+                  ("ops_schedule_tasks", "fk_ops_schedule_predecessor"),
+              ):
+                  cursor.execute(
+                      """
+                      SELECT COUNT(*) AS constraint_columns
+                      FROM information_schema.key_column_usage
+                      WHERE table_schema = DATABASE()
+                        AND table_name = %s
+                        AND constraint_name = %s
+                      """,
+                      (table_name, constraint_name),
+                  )
+                  assert cursor.fetchone()["constraint_columns"] == 2, constraint_name
 
               cursor.execute(
                   "SELECT wbs_node_id, weight_percent, predecessor_task_id FROM ops_schedule_tasks LIMIT 0"
