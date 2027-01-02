@@ -20,7 +20,7 @@ python -m scripts.bootstrap_admin
 
 The bootstrap script prompts for the administrator's name, email and password and does not create a shared default password. Run it with the database connection variables intended for the deployment.
 
-Use separate database identities for schema administration/migrations and normal runtime access. Review application query requirements before tightening privileges; unfinished modules and inconsistent permission checks remain.
+Use separate database identities for schema administration/migrations and normal runtime access. For an existing database, back up first and apply the SQL migrations in order: `0003_inventory_movement_ledger.sql`, `0004_session_version_revocation.sql`, then `0005_finance_create_permission.sql`. Run `python -m utils.rbac_setup` before migration 0005 so the Finance Officer role and RBAC catalogue exist. The migration is idempotent and grants `finance.create` without replacing custom role assignments. Review application query requirements before tightening privileges.
 
 ### Persistent files and backups
 
@@ -34,7 +34,7 @@ The app creates and closes direct MySQL connections for individual operations; i
 
 ## Create the Vercel project
 
-1. Import `mzeeshanoutreach-byte/ERP` from GitHub in Vercel.
+1. Import `muhammadzeeshan-root/ERP` from GitHub in Vercel.
 2. Set Root Directory to the repository root (`.`).
 3. Let Vercel detect the Flask/Python framework. Do not set a custom Build Command or Output Directory.
 4. Set `main` as the Production Branch. Use feature branches and Preview deployments for verification.
@@ -92,7 +92,7 @@ docker compose exec web python -m scripts.bootstrap_admin
 
 - `GET /healthz` returns `200 {"status":"ok"}` without opening a database connection.
 - `GET /readyz` returns `200 {"status":"ready","database":"available"}` only when MySQL accepts a connection and `SELECT 1` succeeds; otherwise it returns a generic `503`.
-- `GET /login` renders and the stylesheet loads from `/static/css/styles.css`.
+- `GET /login` renders and the stylesheet loads from `/static/css/erp-refinement.css`.
 - Test login/logout, password reset, one-time setup links and key workflows with non-production accounts and data.
 - Inspect Vercel runtime logs for TLS, connection limits, template/static-file and runtime errors. Never log environment variables or credentials.
 
@@ -100,10 +100,10 @@ docker compose exec web python -m scripts.bootstrap_admin
 
 A successful Vercel deployment does not make this ERP safe for business use. Open blockers remain in `SECURITY_REVIEW.md`:
 
-1. Project-level authorization is not consistently enforced on every operations page/API and admin data action.
-2. CSRF protection and login/password-reset rate limiting are not implemented across all browser/AJAX mutations.
-3. Module/action permissions are not consistently enforced.
-4. Backup/restore is disabled pending a real external provider integration.
-5. Core Project 1 workflows (weighted hierarchical WBS/progress, full P6 exchange, procurement lifecycle, certified billing/profitability, Power BI and actual document import/export) remain partial or missing.
+1. Project-level authorization is not yet consistently enforced across every operational page/API and every legacy administrator data action. The current operational guard still uses a separate static role map; it has not yet been unified with database-backed RBAC.
+2. Login and password-reset request rate limiting, lockout policy consistency, and abuse monitoring still require a complete security pass. CSRF synchronizer tokens are present on server-rendered POST forms, and the shared browser fetch helper adds the token to same-origin mutation requests; this does not replace endpoint-specific authorization.
+3. Administrator routes now use a database-backed, deny-by-default module/action permission resolver. Some sensitive legacy operations remain System Administrator-only, and several modules still need end-to-end authorization and negative-path acceptance tests.
+4. Backup/restore is disabled pending a real external provider integration and a verified restore drill.
+5. Core Project 1 workflows (weighted hierarchical WBS/progress, full P6 exchange, RFQ-to-PO-to-GRN procurement lifecycle, certified billing/profitability, Power BI and actual document import/export) remain partial or missing. A private Preview deployment and disaster-recovery verification have not yet been completed.
 
-Deploy a private Preview for technical verification first. Do not put operational users or real business records on a public Production deployment until the security blockers have been fixed and tested.
+Deploy a private Preview for technical verification first. Verify the selected MySQL instance, environment isolation, migrations, backups and restoration, access-control negative cases, and real browser workflows before a Production release. Do not put operational users or real business records on a public Production deployment until the remaining blockers have been fixed and tested.
