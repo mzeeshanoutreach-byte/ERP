@@ -1037,6 +1037,7 @@ def test_migration_runner_tracks_checksums_and_uses_a_mysql_lock():
     assert "Create a new numbered migration" in runner
     assert "seed_rbac(apply_default_role_templates=True)" in runner
     assert (ROOT / "database" / "migrations" / "0009_supplier_invoice_finance_match.sql").is_file()
+    assert (ROOT / "database" / "migrations" / "0010_wbs_hierarchy_weighted_progress.sql").is_file()
 
 
 def test_clean_schema_contains_procurement_finance_reconciliation_tables():
@@ -1050,6 +1051,22 @@ def test_clean_schema_contains_procurement_finance_reconciliation_tables():
         "ops_goods_receipts",
         "ops_goods_receipt_items",
         "ops_supplier_invoices",
+        "ops_wbs_nodes",
     ):
         assert f"CREATE TABLE `{table}`" in schema or f"CREATE TABLE {table} (" in schema
     assert "finance_transaction_id" in schema
+    assert "wbs_node_id" in schema
+    assert "predecessor_task_id" in schema
+
+
+def test_weighted_wbs_rollup_and_action_permissions_are_integrated():
+    routes = (ROOT / "routes" / "operational_overview_routes.py").read_text(encoding="utf-8")
+    guard = (ROOT / "utils" / "ops_access_guard.py").read_text(encoding="utf-8")
+    assert "def _weighted_progress_by_project" in routes
+    assert "weighted_progress = _weighted_progress_by_project" in routes
+    assert "ops_wbs_node_create_api" in routes
+    assert "ops_wbs_node_update_api" in routes
+    assert "ops_wbs_node_delete_api" in routes
+    assert '"ops_overview.ops_wbs_node_create_api": "wbs.create"' in guard
+    assert '"ops_overview.ops_wbs_node_update_api": "wbs.edit"' in guard
+    assert '"ops_overview.ops_wbs_node_delete_api": "wbs.delete"' in guard
