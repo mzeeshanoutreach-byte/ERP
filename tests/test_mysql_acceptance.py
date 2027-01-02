@@ -1322,7 +1322,7 @@ def test_legacy_schedule_tasks_are_preserved_until_mapped_to_wbs(mysql_case):
     assert before_assignment.status_code == 200
     before_body = before_assignment.get_data(as_text=True)
     assert "existing schedule task(s) still need WBS assignment" in before_body
-    assert "0</div>" in before_body  # No weighted baseline is published while an existing task is unmapped.
+    assert "WBS Baseline Projects</div><div class=\"kpi-val\">0</div>" in before_body
 
     blocked_parent_assignment = client.post(
         f"/operations/api/schedule-tasks/{legacy_task_id}/assign-wbs",
