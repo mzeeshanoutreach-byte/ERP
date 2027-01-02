@@ -304,7 +304,10 @@ def test_post_forms_and_pages_wire_the_csrf_token():
         assert "filename='js/csrf.js'" in source, f"Missing CSRF fetch helper: {path}"
         for match in re.finditer(r"<form\b(?=[^>]*\bmethod\s*=\s*[^>]*post)[^>]*>", source, re.IGNORECASE):
             following = source[match.end():match.end() + 240]
-            assert "csrf_field()" in following, f"Missing CSRF field in POST form: {path}"
+            assert (
+                "csrf_field()" in following
+                or ('name="csrf_token"' in following and "{{ csrf_token() }}" in following)
+            ), f"Missing CSRF field in POST form: {path}"
 
 
 def test_logout_is_not_a_state_changing_get():
