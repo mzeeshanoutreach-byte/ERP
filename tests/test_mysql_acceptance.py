@@ -1236,6 +1236,65 @@ def test_weighted_wbs_hierarchy_and_predecessor_controls(mysql_case):
     )
     assert blocked_foreign_update.status_code == 403
 
+    foreign_root_id = foreign_root.get_json()["id"]
+
+    # The database independently rejects cross-project references, even if a
+    # future application route accidentally omits the project-scope predicate.
+    def assert_project_fk_rejects(sql, parameters):
+        connection = _connect()
+        cursor = connection.cursor()
+        try:
+            with pytest.raises(Exception) as raised:
+                cursor.execute(sql, parameters)
+            assert getattr(raised.value, "errno", None) == 1452
+            connection.rollback()
+        finally:
+            cursor.close()
+            connection.close()
+
+    assert_project_fk_rejects(
+        """
+        INSERT INTO ops_wbs_nodes
+            (project_code, wbs_code, node_name, parent_id, weight_percent)
+        VALUES (%s, %s, 'Cross-project child', %s, 100)
+        """,
+        (code_a, f"99-{suffix}", foreign_root_id),
+    )
+    assert_project_fk_rejects(
+        """
+        UPDATE ops_schedule_tasks
+        SET wbs_node_id = %s
+        WHERE id = %s AND project_code = %s
+        """,
+        (foreign_root_id, task_a_id, code_a),
+    )
+
+    foreign_task = client_b.post(
+        "/operations/api/schedule-tasks",
+        json={
+            "task_code": f"FOREIGN-PREDECESSOR-{suffix}",
+            "project_code": code_b,
+            "wbs_node_id": foreign_root_id,
+            "weight_percent": "100",
+            "task_title": "Project B predecessor fixture",
+            "owner_role": "Planning Engineer",
+            "start_date": today.isoformat(),
+            "due_date": tomorrow.isoformat(),
+            "planned_pct": "100",
+            "actual_pct": "100",
+        },
+        headers=headers_b,
+    )
+    assert foreign_task.status_code == 200, foreign_task.get_data(as_text=True)
+    assert_project_fk_rejects(
+        """
+        UPDATE ops_schedule_tasks
+        SET predecessor_task_id = %s
+        WHERE id = %s AND project_code = %s
+        """,
+        (foreign_task.get_json()["id"], task_b_id, code_a),
+    )
+
     blocked_successor_progress = client_a.post(
         f"/operations/api/schedule-tasks/{task_b_id}/progress",
         json={"actual_pct": "25"},
