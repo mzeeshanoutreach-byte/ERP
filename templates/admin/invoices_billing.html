@@ -230,7 +230,9 @@
           </div>
           <div class="banner-actions">
             <span class="pill-db">{{ 'DB Connected' if db_connected else 'DB Unavailable' }}</span>
-            <button type="button" class="btn-primary-erp" onclick="openInvoiceModal()">+ Generate Invoice</button>
+            {% if '*' in g.admin_permissions or 'accounts.create' in g.admin_permissions %}
+<button type="button" class="btn-primary-erp" onclick="openInvoiceModal()">+ Generate Invoice</button>
+{% endif %}
           </div>
         </div>
 
@@ -282,7 +284,9 @@
         <div class="panel-card">
           <div class="panel-head">
             <h2>Invoices &amp; Billing Directory</h2>
-            <button type="button" class="btn-primary-erp" onclick="openInvoiceModal()">+ Generate Invoice</button>
+            {% if '*' in g.admin_permissions or 'accounts.create' in g.admin_permissions %}
+<button type="button" class="btn-primary-erp" onclick="openInvoiceModal()">+ Generate Invoice</button>
+{% endif %}
           </div>
           <div class="panel-body">
             <form method="GET" action="{{ url_for('admin.invoices_billing') }}" class="toolbar">
@@ -342,8 +346,12 @@
                             data-amount="{{ row.amount or 0 }}"
                             data-status="{{ row.status }}"
                             data-notes="{{ (row.notes or '')|e }}"
-                            onclick="openInvoiceModal(this)">Edit</button>
-                          <button type="button" class="btn-sm danger" onclick="deleteInvoice({{ row.id }})">Delete</button>
+                            {% if '*' in g.admin_permissions or 'accounts.edit' in g.admin_permissions %}
+onclick="openInvoiceModal(this)">Edit</button>
+{% endif %}
+                          {% if '*' in g.admin_permissions or 'accounts.delete' in g.admin_permissions %}
+<button type="button" class="btn-sm danger" onclick="deleteInvoice({{ row.id }})">Delete</button>
+{% endif %}
                         </div>
                       </td>
                     </tr>
