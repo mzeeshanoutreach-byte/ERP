@@ -94,3 +94,10 @@
 - Unify the legacy administration inventory table and project-scoped operations inventory through a controlled data migration.
 - Complete request-to-RFQ-to-PO-to-goods-receipt-to-inspection-to-issue/return workflows and supplier invoice matching.
 - Add inter-store transfers, stock reservations/allocations, and lot/batch or serial tracking where the business requires it.
+
+
+## Audit branch implementation update
+
+The following security and usability foundations have now been implemented on `audit/vercel-deployment-readiness`: shared responsive interface styling across local/Vercel static assets; role-aware admin and operations navigation; database-driven administrator action permissions; custom-role schema migration; governed role maintenance; and separate audited finance, procurement and invoice state transitions.
+
+These items remain **release gates**, not completed claims: database-backed operational RBAC with project-scope enforcement, route-wide negative authorization tests, abuse/rate limiting and security-header hardening, consolidation of legacy data models, full Project 1 functional lifecycle, real backup/restore, and private Vercel Preview/production-like end-to-end verification. See `PRODUCTION_AUDIT.md` and `VERCEL_DEPLOYMENT.md` for the verification requirements.
