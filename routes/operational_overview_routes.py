@@ -288,7 +288,24 @@ def _weighted_progress_by_project(cursor, project_codes):
 
     output = {}
     project_codes_with_nodes = {node["project_code"] for node in nodes}
+    cursor.execute(
+        f"""
+        SELECT project_code, COUNT(*) AS unassigned_count
+        FROM ops_schedule_tasks
+        WHERE project_code IN ({placeholders}) AND wbs_node_id IS NULL
+        GROUP BY project_code
+        """,
+        tuple(codes),
+    )
+    unassigned_by_project = {
+        row["project_code"]: int(row.get("unassigned_count") or 0)
+        for row in (cursor.fetchall() or [])
+    }
     for project_code in project_codes_with_nodes:
+        # Preserve the pre-WBS project percentage until every legacy task has
+        # been explicitly assigned to a leaf package.
+        if unassigned_by_project.get(project_code, 0):
+            continue
         roots = children.get((project_code, None), [])
         planned = actual = 0.0
         for root in roots:
@@ -1475,6 +1492,96 @@ def ops_schedule_task_create_api():
             cursor.close()
         if conn and conn.is_connected():
             conn.close()
+
+
+@ops_overview_bp.route("/api/schedule-tasks/<int:task_id>/assign-wbs", methods=["POST"])
+@login_required
+@ops_access_required
+@module_required("schedule")
+def ops_schedule_task_assign_wbs_api(task_id):
+    data = request.get_json(silent=True) or {}
+    try:
+        wbs_node_id = int(data.get("wbs_node_id") or 0)
+        weight_percent = Decimal(str(data.get("weight_percent") or "100"))
+    except (TypeError, ValueError, InvalidOperation):
+        return jsonify({"ok": False, "error": "Select a WBS leaf and enter a valid task weight."}), 400
+    if wbs_node_id <= 0 or not weight_percent.is_finite() or weight_percent <= 0 or weight_percent > 100:
+        return jsonify({"ok": False, "error": "WBS assignment details are outside the permitted limits."}), 400
+
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        _require_record_project(cursor, "schedule_task", task_id)
+        cursor.execute(
+            """
+            SELECT id, task_code, project_code, wbs_node_id, weight_percent
+            FROM ops_schedule_tasks
+            WHERE id = %s
+            FOR UPDATE
+            """,
+            (task_id,),
+        )
+        task = cursor.fetchone()
+        if not task:
+            return jsonify({"ok": False, "error": "Schedule task not found."}), 404
+
+        cursor.execute(
+            "SELECT id, wbs_code FROM ops_wbs_nodes WHERE id = %s AND project_code = %s FOR UPDATE",
+            (wbs_node_id, task["project_code"]),
+        )
+        node = cursor.fetchone()
+        if not node:
+            return jsonify({"ok": False, "error": "Selected WBS node does not belong to this project."}), 403
+
+        cursor.execute("SELECT COUNT(*) AS cnt FROM ops_wbs_nodes WHERE parent_id = %s", (wbs_node_id,))
+        if int((cursor.fetchone() or {}).get("cnt") or 0):
+            return jsonify({"ok": False, "error": "Tasks can only be assigned to leaf WBS packages."}), 409
+
+        cursor.execute("SELECT id FROM ops_overview_projects WHERE project_code = %s FOR UPDATE", (task["project_code"],))
+        if not cursor.fetchone():
+            return jsonify({"ok": False, "error": "Project not found."}), 404
+
+        cursor.execute(
+            """
+            SELECT COALESCE(SUM(weight_percent), 0) AS used_weight
+            FROM ops_schedule_tasks
+            WHERE wbs_node_id = %s AND id <> %s
+            """,
+            (wbs_node_id, task_id),
+        )
+        used_weight = Decimal(str((cursor.fetchone() or {}).get("used_weight") or 0))
+        if used_weight + weight_percent > Decimal("100.00"):
+            return jsonify({"ok": False, "error": "Task weights within this WBS leaf cannot exceed 100 percent."}), 409
+
+        cursor.execute(
+            """
+            UPDATE ops_schedule_tasks
+            SET wbs_node_id = %s, wbs_code = %s, weight_percent = %s
+            WHERE id = %s
+            """,
+            (wbs_node_id, node["wbs_code"], weight_percent, task_id),
+        )
+        _write_ops_audit(
+            cursor, "OPS_SCHEDULE_WBS_ASSIGN", "Planning & Scheduling",
+            task["task_code"], f"Assigned to WBS {node['wbs_code']} at {weight_percent}% weight.",
+        )
+        conn.commit()
+        return jsonify({"ok": True, "wbs_code": node["wbs_code"], "weight_percent": str(weight_percent)})
+    except HTTPException:
+        raise
+    except Exception:
+        current_app.logger.exception("Legacy schedule task WBS assignment failed.")
+        if conn:
+            conn.rollback()
+        return jsonify({"ok": False, "error": "The task could not be assigned to the WBS. Please try again."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
 
 
 @ops_overview_bp.route("/api/schedule-tasks/<int:task_id>/progress", methods=["POST"])
