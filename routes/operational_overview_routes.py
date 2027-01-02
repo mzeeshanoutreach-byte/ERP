@@ -990,7 +990,7 @@ def ops_vo_status_api(vo_id):
 def ops_wbs_node_create_api():
     data = request.get_json(silent=True) or {}
     project_code = (data.get("project_code") or "").strip()
-    wbs_code = ".".join(str(data.get("wbs_code") or "").strip().split())
+    wbs_code = ".".join(str(data.get("wbs_code") or "1.0").strip().split())
     node_name = " ".join(str(data.get("node_name") or "").strip().split())
     description = str(data.get("description") or "").strip() or None
     try:
