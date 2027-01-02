@@ -165,7 +165,9 @@
           <h1>Clients &amp; Consultants</h1>
           <p>Manage clients and consultants across active ERP contracts.</p>
         </div>
-        <button type="button" onclick="openClientModal()">+ Add Client</button>
+        {% if '*' in g.admin_permissions or 'clients.create' in g.admin_permissions %}
+<button type="button" onclick="openClientModal()">+ Add Client</button>
+{% endif %}
       </section>
 
       <section class="kpi-grid">
@@ -198,7 +200,9 @@
       <div class="card">
         <div class="card-head">
           <span>Clients &amp; Consultants Directory</span>
-          <button type="button" class="sm" onclick="openClientModal()">+ Add Client</button>
+          {% if '*' in g.admin_permissions or 'clients.create' in g.admin_permissions %}
+<button type="button" class="sm" onclick="openClientModal()">+ Add Client</button>
+{% endif %}
         </div>
         <div class="card-body">
           <div class="toolbar">
@@ -357,8 +361,12 @@
           <td><span class="badge ${r.status === "Active" ? "badge-ok" : "badge-off"}">${esc(r.status)}</span></td>
           <td>
             <div style="display:flex; gap:6px;">
-              <button type="button" class="outline sm" onclick="openClientModal(${r.id})">Edit</button>
-              <button type="button" class="danger-soft sm" onclick="deleteClient(${r.id})">Delete</button>
+              {% if '*' in g.admin_permissions or 'clients.edit' in g.admin_permissions %}
+<button type="button" class="outline sm" onclick="openClientModal(${r.id})">Edit</button>
+{% endif %}
+              {% if '*' in g.admin_permissions or 'clients.delete' in g.admin_permissions %}
+<button type="button" class="danger-soft sm" onclick="deleteClient(${r.id})">Delete</button>
+{% endif %}
             </div>
           </td>
         </tr>
