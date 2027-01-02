@@ -35,7 +35,9 @@ JOIN permissions p
     (r.role_name = 'Project Manager'
       AND p.perm_key IN (
         'operations.view', 'procurement.view', 'procurement.create',
-        'inventory.view', 'quality.view'
+        'procurement.approve', 'inventory.view', 'inventory.create',
+        'inventory.edit', 'quality.view', 'quality.create', 'quality.edit',
+        'contracts.create', 'contracts.approve'
       ))
     OR
     (r.role_name = 'Planning Engineer'
