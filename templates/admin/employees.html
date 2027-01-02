@@ -386,7 +386,7 @@
           <div class="field"><label>Full Name *</label><input type="text" name="full_name" required /></div>
           <div class="field"><label>Email</label><input type="email" name="email" /></div>
           <div class="field"><label>Phone</label><input type="text" name="phone" /></div>
-          <div class="field"><label>Department</label><input type="text" name="department" value="Site Operations" list="activeDepartmentOptions" maxlength="80" required /><small>Select an active department from Department Management.</small></div>
+          <div class="field"><label>Department</label><input type="text" name="department" value="{{ active_departments[0] if active_departments else '' }}" list="activeDepartmentOptions" maxlength="80" required placeholder="Select an active department" /><small>Select an active department from Department Management.</small></div>
           <div class="field"><label>Designation</label><input type="text" name="designation" value="Engineer" /></div>
           <div class="field"><label>ERP Role</label><select name="role_name"><option value="">— Select —</option>{% for r in roles %}<option value="{{ r.role_name }}">{{ r.role_name }}</option>{% endfor %}</select></div>
           <div class="field"><label>Link Existing User</label><select name="user_id"><option value="">— None —</option>{% for u in users %}<option value="{{ u.id }}">{{ u.full_name }} ({{ u.email }})</option>{% endfor %}</select></div>
