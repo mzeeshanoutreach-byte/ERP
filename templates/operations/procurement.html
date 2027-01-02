@@ -102,10 +102,7 @@
     <section class="hero">
       <div>
         <h1>Procurement &amp; Material Requests</h1>
-        <p>
-          DB: <strong>{{ 'Connected' if db_connected else 'Unavailable' }}</strong> ·
-          Unread Alerts: <strong>{{ unread_alerts_count }}</strong>
-        </p>
+        <p>Move material requests from review through approval and purchase order issue. <span class="hero-meta">Open alerts: <strong>{{ unread_alerts_count }}</strong></span></p>
       </div>
       <div class="hero-actions">
         <button type="button" class="btn btn-light" onclick="openModal('mrModal')">+ New MR</button>
