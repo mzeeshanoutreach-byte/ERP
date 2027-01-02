@@ -18,13 +18,13 @@ The clean-install snapshot includes the current operational status fields, inven
 python -m scripts.migrate
 ```
 
-The migrator acquires a MySQL advisory lock, seeds the RBAC catalogue, applies migrations `0002`–`0009` in numeric order, records each version and SHA-256 checksum in `schema_migrations`, and refuses to run if an already-applied migration file has been edited. All repository migrations are designed to be safely retried. Do not edit an applied migration; create a new numbered migration instead. The first-administrator bootstrap also runs outstanding migrations before creating the account:
+The migrator acquires a MySQL advisory lock, seeds the RBAC catalogue, applies migrations `0002`–`0011` in numeric order, records each version and SHA-256 checksum in `schema_migrations`, and refuses to run if an already-applied migration file has been edited. All repository migrations are designed to be safely retried. Do not edit an applied migration; create a new numbered migration instead. The first-administrator bootstrap also runs outstanding migrations before creating the account:
 
 ```bash
 python -m scripts.bootstrap_admin
 ```
 
-Migration 0003 backfills non-zero inventory balances as opening ledger movements. Migration 0004 adds database-backed session revocation. Migration 0008 adds the supplier-sourcing, PO and goods-receipt lifecycle. Migration 0009 links supplier invoices to Pending Expense entries in the finance ledger; the linked invoice becomes Paid only when Finance clears that entry. Review migration changes against the exact production MySQL version in a disposable staging database before rollout. The readiness endpoint refuses traffic when the required inventory, procurement and supplier-invoice tables are absent.
+Migration 0003 backfills non-zero inventory balances as opening ledger movements. Migration 0004 adds database-backed session revocation. Migration 0008 adds the supplier-sourcing, PO and goods-receipt lifecycle. Migration 0009 links supplier invoices to Pending Expense entries in the finance ledger; the linked invoice becomes Paid only when Finance clears that entry. Migration 0011 upgrades WBS parent, schedule WBS assignment and predecessor links to composite project-aware foreign keys; cross-project references are rejected by MySQL itself. Review migration changes against the exact production MySQL version in a disposable staging database before rollout. The readiness endpoint refuses traffic when the required inventory, procurement and supplier-invoice tables are absent.
 
 
 ## Local MySQL setup
