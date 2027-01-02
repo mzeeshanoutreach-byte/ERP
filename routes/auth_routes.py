@@ -761,9 +761,9 @@ def dashboard():
         "audit_logs_count": None,
     }
     try:
-        users_module_url = url_for("admin.clients_consultants")
+        users_module_url = url_for("admin.user_management")
     except Exception:
-        users_module_url = url_for("auth.admin_users")
+        users_module_url = url_for("admin.user_management")
 
     modules_summary = {
         "overview": {"status": "Live", "count": None, "url": url_for("auth.dashboard")},
