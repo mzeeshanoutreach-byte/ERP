@@ -1227,6 +1227,8 @@ def ops_scheduling_page():
     tasks = []
     wbs_nodes = []
     wbs_leaf_nodes = []
+    wbs_project_codes = []
+    wbs_unassigned_count = 0
     weighted_progress = {}
     projects = []
     unread_alerts_count = 0
@@ -1279,6 +1281,7 @@ def ops_scheduling_page():
             int(node["parent_id"]) for node in wbs_nodes if node.get("parent_id") is not None
         }
         wbs_leaf_nodes = [node for node in wbs_nodes if int(node["id"]) not in parent_node_ids]
+        wbs_project_codes = sorted({node["project_code"] for node in wbs_nodes})
 
         task_scope_sql, task_scope_params = _project_filter_sql(allowed_codes, "t.project_code")
         cursor.execute(
@@ -1295,6 +1298,11 @@ def ops_scheduling_page():
             task_scope_params,
         )
         tasks = cursor.fetchall() or []
+        wbs_project_code_set = set(wbs_project_codes)
+        wbs_unassigned_count = sum(
+            1 for task in tasks
+            if task.get("project_code") in wbs_project_code_set and task.get("wbs_node_id") is None
+        )
         weighted_progress = _weighted_progress_by_project(cursor, allowed_codes)
 
     except HTTPException:
@@ -1347,6 +1355,8 @@ def ops_scheduling_page():
         tasks=tasks,
         wbs_nodes=wbs_nodes,
         wbs_leaf_nodes=wbs_leaf_nodes,
+        wbs_project_codes=wbs_project_codes,
+        wbs_unassigned_count=wbs_unassigned_count,
         weighted_progress=weighted_progress,
         unread_alerts_count=unread_alerts_count,
         schedule_summary={
