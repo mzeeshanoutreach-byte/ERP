@@ -1067,7 +1067,10 @@ def ops_wbs_node_create_api():
             code_segments = wbs_code.split(".")
             if code_segments[:-1] != parent_segments or len(code_segments) != len(parent_segments) + 1:
                 return jsonify({"ok": False, "error": "Child WBS code must add exactly one numeric level to its parent."}), 400
-            cursor.execute("SELECT COUNT(*) AS cnt FROM ops_schedule_tasks WHERE wbs_node_id = %s", (parent_id,))
+            cursor.execute(
+                "SELECT COUNT(*) AS cnt FROM ops_schedule_tasks WHERE wbs_node_id = %s AND project_code = %s",
+                (parent_id, project_code),
+            )
             if int((cursor.fetchone() or {}).get("cnt") or 0) > 0:
                 return jsonify({"ok": False, "error": "A WBS node with assigned tasks cannot become a parent. Move the tasks to a child node first."}), 409
             cursor.execute(
@@ -1169,9 +1172,9 @@ def ops_wbs_node_update_api(node_id):
             """
             UPDATE ops_wbs_nodes
             SET node_name = %s, weight_percent = %s, sort_order = %s, description = %s
-            WHERE id = %s
+            WHERE id = %s AND project_code = %s
             """,
-            (node_name, weight, sort_order, description, node_id),
+            (node_name, weight, sort_order, description, node_id, project_code),
         )
         _write_ops_audit(cursor, "OPS_WBS_UPDATE", "WBS Management", node["wbs_code"], f"Updated node {node_name} to weight {weight}%")
         conn.commit()
@@ -1600,9 +1603,9 @@ def ops_schedule_task_assign_wbs_api(task_id):
             """
             UPDATE ops_schedule_tasks
             SET wbs_node_id = %s, wbs_code = %s, weight_percent = %s
-            WHERE id = %s
+            WHERE id = %s AND project_code = %s
             """,
-            (wbs_node_id, node["wbs_code"], weight_percent, task_id),
+            (wbs_node_id, node["wbs_code"], weight_percent, task_id, project_code),
         )
         _write_ops_audit(
             cursor, "OPS_SCHEDULE_WBS_ASSIGN", "Planning & Scheduling",
@@ -1683,8 +1686,8 @@ def ops_schedule_task_progress_api(task_id):
 
         status = _derive_schedule_status(actual_pct, task["due_date"])
         cursor.execute(
-            "UPDATE ops_schedule_tasks SET actual_pct = %s, status = %s WHERE id = %s",
-            (actual_pct_decimal, status, task_id),
+            "UPDATE ops_schedule_tasks SET actual_pct = %s, status = %s WHERE id = %s AND project_code = %s",
+            (actual_pct_decimal, status, task_id, project_code),
         )
         _write_ops_audit(
             cursor, "OPS_SCHEDULE_PROGRESS", "Planning & Scheduling",
