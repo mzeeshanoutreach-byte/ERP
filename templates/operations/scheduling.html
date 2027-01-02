@@ -505,12 +505,12 @@
         sort_order: document.getElementById("wbsEditSort").value,
         description: document.getElementById("wbsEditDescription").value.trim()
       };
-      await postSchedule(\`/operations/api/wbs-nodes/\${id}/update\`, payload, "POST", "Could not update WBS package.");
+      await postSchedule(`/operations/api/wbs-nodes/${id}/update`, payload, "POST", "Could not update WBS package.");
     }
 
     async function deleteWbsNode(id, code) {
-      if (!window.confirm(\`Delete empty WBS package \${code}? Packages with children or assigned tasks cannot be deleted.\`)) return;
-      await postSchedule(\`/operations/api/wbs-nodes/\${id}\`, null, "DELETE", "Could not delete WBS package.");
+      if (!window.confirm(`Delete empty WBS package ${code}? Packages with children or assigned tasks cannot be deleted.`)) return;
+      await postSchedule(`/operations/api/wbs-nodes/${id}`, null, "DELETE", "Could not delete WBS package.");
     }
 
     function openAssignWbsModal(taskId, projectCode) {
@@ -529,7 +529,7 @@
 
     async function submitAssignWbs() {
       const taskId = document.getElementById("assignWbsTaskId").value;
-      await postSchedule(\`/operations/api/schedule-tasks/\${taskId}/assign-wbs\`, {
+      await postSchedule(`/operations/api/schedule-tasks/${taskId}/assign-wbs`, {
         wbs_node_id: document.getElementById("assignWbsNode").value,
         weight_percent: document.getElementById("assignWbsWeight").value
       }, "POST", "Could not assign the existing task to WBS.");
@@ -561,7 +561,7 @@
 
     async function submitProgress() {
       const taskId = document.getElementById("pTaskId").value;
-      await postSchedule(\`/operations/api/schedule-tasks/\${taskId}/progress\`, {
+      await postSchedule(`/operations/api/schedule-tasks/${taskId}/progress`, {
         actual_pct: document.getElementById("pActual").value
       }, "POST", "Could not update schedule progress.");
     }
