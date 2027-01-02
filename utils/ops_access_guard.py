@@ -40,7 +40,7 @@ OPS_ACTION_PERMISSIONS = {
     "ops_overview.ops_inventory_create_api": "inventory.create",
     "ops_overview.ops_inventory_adjust_api": "inventory.edit",
     "ops_overview.ops_qs_create_api": "quality.create",
-    "ops_overview.ops_qs_status_api": "quality.approve",
+    "ops_overview.ops_qs_status_api": "quality.edit",
 }
 
 
@@ -129,6 +129,20 @@ def _load_role_permissions(user_id):
             conn.close()
 
 
+def _required_permission(module_key: str):
+    if request.method in {"GET", "HEAD", "OPTIONS"}:
+        return OPS_MODULE_VIEW_PERMISSIONS.get(module_key)
+
+    if request.endpoint == "ops_overview.ops_qs_status_api":
+        payload = request.get_json(silent=True) or request.form
+        status = _normalize_role(payload.get("status"))
+        # Closing a quality/safety record is an approval; routine workflow
+        # changes such as Open -> In Progress remain an edit.
+        return "quality.approve" if status == "closed" else "quality.edit"
+
+    return OPS_ACTION_PERMISSIONS.get(request.endpoint)
+
+
 def module_required(module_key: str):
     """Enforce database-backed view and action permissions for operations routes."""
     def decorator(fn):
@@ -140,10 +154,7 @@ def module_required(module_key: str):
                     return jsonify({"ok": False, "error": "Authentication required."}), 401
                 return redirect(url_for("auth.login"))
 
-            if request.method in {"GET", "HEAD", "OPTIONS"}:
-                permission_key = OPS_MODULE_VIEW_PERMISSIONS.get(module_key)
-            else:
-                permission_key = OPS_ACTION_PERMISSIONS.get(request.endpoint)
+            permission_key = _required_permission(module_key)
 
             # Unknown module or mutation endpoints fail closed.
             if not permission_key:
