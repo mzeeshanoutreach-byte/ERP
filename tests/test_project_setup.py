@@ -300,6 +300,10 @@ def test_dashboard_copy_and_role_shortcuts_are_not_hardcoded_to_administrators()
     assert "<title>Dashboard | Integrated ERP</title>" in dashboard
     assert "Welcome back, {{ full_name }}" in dashboard
     assert "Welcome back, System Administrator" not in dashboard
+    sidebar = (ROOT / "templates" / "partials" / "_sidebar.html").read_text(encoding="utf-8")
+    assert "url_for('admin.user_management')" in sidebar
+    assert "url_for('auth.admin_users')" not in sidebar
+    assert "'users.view' in granted" in sidebar
     quick_actions_start = dashboard.index("<!-- === [MODULE: QUICK ACTIONS] === -->")
     quick_actions_end = dashboard.index("<!-- === [MODULE: DEPARTMENT OVERVIEW CARDS] === -->")
     quick_actions = dashboard[quick_actions_start:quick_actions_end]
