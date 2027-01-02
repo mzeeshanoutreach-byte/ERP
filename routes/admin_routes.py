@@ -2865,32 +2865,41 @@ def delete_procurement_api(rec_id):
     cursor = None
     try:
         conn = get_db_connection()
-        cursor = conn.cursor()
-        cursor.execute("DELETE FROM procurement_requests WHERE id=%s", (rec_id,))
-        affected = cursor.rowcount
-        conn.commit()
-        if affected == 0:
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute(
+            "SELECT id, request_no, status FROM procurement_requests WHERE id = %s FOR UPDATE",
+            (rec_id,),
+        )
+        request_row = cursor.fetchone()
+        if not request_row:
             return jsonify({"ok": False, "error": "Procurement request not found."}), 404
-        try:
-            log_audit_event(
-                action="DELETE_PROCUREMENT",
-                module_name="Procurement",
-                target_record=str(rec_id),
-                details=f"Deleted procurement request id={rec_id}",
-            )
-        except Exception:
-            current_app.logger.exception("Administrator route operation failed.")
-            pass
+        if (request_row.get("status") or "Pending").strip() != "Pending":
+            return jsonify({
+                "ok": False,
+                "error": "Only pending procurement requests can be deleted. Approved or ordered records are retained for audit.",
+            }), 409
+        cursor.execute(
+            "DELETE FROM procurement_requests WHERE id = %s AND status = 'Pending'",
+            (rec_id,),
+        )
+        if cursor.rowcount != 1:
+            conn.rollback()
+            return jsonify({"ok": False, "error": "The procurement request changed before deletion. Refresh and try again."}), 409
+        _write_audit(
+            cursor,
+            session.get("user_id"),
+            "DELETE_PROCUREMENT",
+            rec_id,
+            f"Deleted pending procurement request {request_row.get('request_no')}.",
+            module_name="Procurement",
+        )
+        conn.commit()
         return jsonify({"ok": True})
-    except Exception as exc:
-        current_app.logger.exception("Administrator route operation failed.")
+    except Exception:
+        current_app.logger.exception("Procurement request deletion failed.")
         if conn:
-            try:
-                conn.rollback()
-            except Exception:
-                current_app.logger.exception("Administrator route operation failed.")
-                pass
-        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
+            conn.rollback()
+        return jsonify({"ok": False, "error": "The procurement request could not be deleted. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
