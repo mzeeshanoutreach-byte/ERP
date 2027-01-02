@@ -13,7 +13,6 @@ ADMIN_VIEW_PERMISSIONS = {
     "admin.departments_management": "departments.view",
     "admin.clients_consultants": "clients.view",
     "admin.contractors_suppliers": "vendors.view",
-    "admin.projects_contracts": "projects.view",
     "admin.finance_management": "finance.view",
     "admin.invoices_billing": "accounts.view",
     "admin.accounts_management": "accounts.view",
