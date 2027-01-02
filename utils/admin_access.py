@@ -157,6 +157,8 @@ def resolve_admin_permission(endpoint: str | None, method: str, form=None, json_
             return "reports.export"
 
     if method == "DELETE":
+        if endpoint == "admin.delete_department_api":
+            return "departments.delete"
         if endpoint == "admin.delete_client_consultant_api":
             return "clients.delete"
         if endpoint == "admin.delete_contractor_supplier_api":
