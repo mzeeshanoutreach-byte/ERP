@@ -257,6 +257,7 @@
                     <th>Title</th>
                     <th>Amount</th>
                     <th>Status</th>
+                    <th>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -268,11 +269,26 @@
                       <td>{{ row.category }}</td>
                       <td>{{ row.title }}</td>
                       <td>PKR {{ "{:,.2f}".format(row.amount or 0) }}</td>
-                      <td>{{ row.status }}</td>
+                      <td>
+                        {% if row.status == 'Cleared' %}
+                          <span class="badge-st st-approved">Cleared</span>
+                        {% elif row.status == 'Pending' %}
+                          <span class="badge-st st-pending">Pending</span>
+                        {% else %}
+                          <span class="badge-st">Draft</span>
+                        {% endif %}
+                      </td>
+                      <td>
+                        {% if row.status in ['Pending', 'Draft'] and ('*' in g.admin_permissions or 'finance.approve' in g.admin_permissions) %}
+                          <button type="button" class="btn-sm" onclick="clearFinanceEntry({{ row.id }})">Clear entry</button>
+                        {% else %}
+                          <span class="muted">—</span>
+                        {% endif %}
+                      </td>
                     </tr>
                   {% else %}
                     <tr>
-                      <td colspan="7" style="text-align:center; color:#64748b; padding:22px;">
+                      <td colspan="8" style="text-align:center; color:#64748b; padding:22px;">
                         No finance records found.
                       </td>
                     </tr>
@@ -345,10 +361,10 @@
         <div class="form-group">
           <label for="finStatus">Status</label>
           <select id="finStatus">
-            <option value="Cleared">Cleared</option>
-            <option value="Pending">Pending</option>
             <option value="Draft">Draft</option>
+            <option value="Pending">Pending</option>
           </select>
+          <small class="form-help">Clearing a transaction is a separate approval action and is recorded in the audit history.</small>
         </div>
         <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:14px;">
           <button type="button" class="btn-sm" onclick="closeFinanceModal()">Cancel</button>
@@ -415,6 +431,20 @@
 
     function closeFinanceModal() {
       document.getElementById("financeModal").classList.remove("open");
+    }
+
+    async function clearFinanceEntry(id) {
+      if (!confirm("Clear this finance entry? It will be included in approved financial totals.")) return;
+      const res = await fetch(`/admin/api/finance-transactions/${id}/clear`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" }
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        alert(data.error || "The finance entry could not be cleared.");
+        return;
+      }
+      window.location.reload();
     }
 
     async function submitFinanceForm(e) {
