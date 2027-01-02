@@ -400,7 +400,12 @@ def test_operation_routes_use_module_specific_role_policies():
     routes = (ROOT / "routes" / "operational_overview_routes.py").read_text(encoding="utf-8")
     guard = (ROOT / "utils" / "ops_access_guard.py").read_text(encoding="utf-8")
     sidebar = (ROOT / "templates" / "partials" / "_ops_sidebar.html").read_text(encoding="utf-8")
-    assert '"operations manager"' in guard
+    assert '"overview": "operations.view"' in guard
+    assert '"contracts": "contracts.view"' in guard
+    assert '"ops_overview.ops_inventory_adjust_api": "inventory.edit"' in guard
+    assert "OPS_ACTION_PERMISSIONS" in guard
+    assert "g.admin_permissions = permissions" in guard
+    assert "g.admin_permissions" in sidebar
     for condition in (
         "can_overview",
         "can_work_dashboard",
