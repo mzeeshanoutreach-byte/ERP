@@ -1763,6 +1763,155 @@ def ops_goods_receipt_create_api(po_id):
 
 
 
+@ops_overview_bp.route("/api/purchase-orders/<int:po_id>/supplier-invoice", methods=["POST"])
+@login_required
+@ops_access_required
+@module_required("procurement")
+def ops_supplier_invoice_match_api(po_id):
+    data = request.get_json(silent=True) or {}
+    invoice_no = " ".join(str(data.get("supplier_invoice_no") or "").strip().upper().split())
+    notes = " ".join(str(data.get("notes") or "").strip().split()) or None
+    try:
+        invoice_date = date.fromisoformat(str(data.get("invoice_date") or ""))
+        due_raw = str(data.get("due_date") or "").strip()
+        due_date = date.fromisoformat(due_raw) if due_raw else None
+        invoice_amount = Decimal(str(data.get("invoice_amount")))
+    except (InvalidOperation, TypeError, ValueError):
+        return jsonify({"ok": False, "error": "Enter a valid invoice reference, dates and amount."}), 400
+
+    if (
+        not invoice_no or len(invoice_no) > 60
+        or not invoice_amount.is_finite() or invoice_amount <= 0
+        or invoice_amount > Decimal("9999999999999.99")
+        or invoice_amount.quantize(Decimal("0.01")) != invoice_amount
+        or (due_date and due_date < invoice_date)
+        or (notes and len(notes) > 65535)
+    ):
+        return jsonify({"ok": False, "error": "Supplier invoice details are outside the permitted limits."}), 400
+
+    actor = str(session.get("username") or session.get("full_name") or "user").strip()[:120]
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        _require_record_project(cursor, "purchase_order", po_id)
+        cursor.execute(
+            """
+            SELECT id, po_no, project_code, supplier_id, supplier_name,
+                   status, subtotal, tax_amount, total_amount
+            FROM ops_purchase_orders
+            WHERE id = %s
+            FOR UPDATE
+            """,
+            (po_id,),
+        )
+        po = cursor.fetchone()
+        if not po:
+            return jsonify({"ok": False, "error": "Purchase order not found."}), 404
+        if po["status"] != "Received":
+            return jsonify({"ok": False, "error": "Supplier invoices can only be matched after the purchase order is fully received and accepted."}), 409
+
+        cursor.execute(
+            """
+            SELECT COALESCE(SUM(ordered_qty), 0) AS ordered_qty,
+                   COALESCE(SUM(received_qty), 0) AS accepted_qty
+            FROM ops_purchase_order_items
+            WHERE po_id = %s
+            """,
+            (po_id,),
+        )
+        quantities = cursor.fetchone() or {}
+        ordered_qty = Decimal(str(quantities.get("ordered_qty") or 0))
+        accepted_qty = Decimal(str(quantities.get("accepted_qty") or 0))
+        if ordered_qty <= 0 or accepted_qty != ordered_qty:
+            return jsonify({"ok": False, "error": "The purchase order does not yet have a complete accepted goods receipt."}), 409
+
+        expected_amount = Decimal(str(po["total_amount"])).quantize(Decimal("0.01"))
+        if abs(invoice_amount - expected_amount) > Decimal("0.01"):
+            return jsonify({
+                "ok": False,
+                "error": f"Invoice amount must match the approved PO total of {expected_amount} PKR.",
+            }), 409
+
+        cursor.execute(
+            """
+            SELECT id
+            FROM ops_supplier_invoices
+            WHERE purchase_order_id = %s OR supplier_invoice_no = %s
+            LIMIT 1
+            FOR UPDATE
+            """,
+            (po_id, invoice_no),
+        )
+        if cursor.fetchone():
+            return jsonify({"ok": False, "error": "This purchase order or supplier invoice number has already been matched."}), 409
+
+        finance_notes = (
+            f"Supplier: {po['supplier_name']}; PO: {po['po_no']}; "
+            f"Project: {po['project_code']}; Supplier invoice: {invoice_no}. "
+            f"{notes or ''}"
+        ).strip()
+        cursor.execute(
+            """
+            INSERT INTO finance_transactions
+                (entry_date, month_label, entry_type, category, title, amount, status, notes)
+            VALUES (%s, %s, 'Expense', 'Materials Procurement', %s, %s, 'Pending', %s)
+            """,
+            (
+                invoice_date,
+                invoice_date.strftime("%b %Y"),
+                f"Supplier invoice {invoice_no} / {po['po_no']}",
+                invoice_amount,
+                finance_notes[:65535],
+            ),
+        )
+        finance_transaction_id = cursor.lastrowid
+        cursor.execute(
+            """
+            INSERT INTO ops_supplier_invoices
+                (supplier_invoice_no, purchase_order_id, project_code, supplier_id,
+                 supplier_name, invoice_date, due_date, invoice_amount, status,
+                 finance_transaction_id, matched_at, notes, created_by)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'Matched', %s, NOW(), %s, %s)
+            """,
+            (
+                invoice_no, po_id, po["project_code"], po["supplier_id"],
+                po["supplier_name"], invoice_date, due_date, invoice_amount,
+                finance_transaction_id, notes, actor,
+            ),
+        )
+        invoice_id = cursor.lastrowid
+        _write_ops_audit(
+            cursor, "OPS_SUPPLIER_INVOICE_MATCHED", "Procurement & Finance",
+            invoice_no,
+            f"Matched invoice to PO {po['po_no']} at {invoice_amount} PKR; finance entry {finance_transaction_id} awaits clearance.",
+        )
+        conn.commit()
+        return jsonify({
+            "ok": True,
+            "id": invoice_id,
+            "finance_transaction_id": finance_transaction_id,
+            "status": "Matched",
+            "finance_status": "Pending",
+        })
+    except HTTPException:
+        raise
+    except Exception as exc:
+        current_app.logger.exception("Supplier invoice matching failed.")
+        if conn:
+            conn.rollback()
+        if getattr(exc, "errno", None) == 1062:
+            return jsonify({"ok": False, "error": "Supplier invoice or purchase order has already been matched."}), 409
+        return jsonify({"ok": False, "error": "Supplier invoice could not be matched. Please try again."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
+
 @ops_overview_bp.route("/inventory", methods=["GET"])
 @login_required
 @ops_access_required
