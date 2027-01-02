@@ -1113,6 +1113,8 @@ def test_dashboard_routes_each_business_role_to_its_authorized_home(mysql_case):
             ("Managing Director", "/operations/dashboard"),
             ("Finance Officer", "/admin/finance-management"),
             ("Accounts Officer", "/admin/invoices-billing"),
+            ("Accountant", "/admin/invoices-billing"),
+            ("Executive", "/admin/reports-analytics"),
             ("HR/Admin", "/admin/user-management"),
         )
         for role, expected_path in cases:
