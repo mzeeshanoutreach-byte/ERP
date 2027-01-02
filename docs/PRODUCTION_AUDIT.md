@@ -1,6 +1,6 @@
 # Production audit — system-wide findings and delivery gates
 
-**Repository:** `mzeeshanoutreach-byte/ERP`  
+**Repository:** `muhammadzeeshan-root/ERP`  
 **Product basis:** Project 1, Integrated ERP for civil, mechanical and electrical construction/engineering contractor  
 **Audit type:** source review, schema/route/template inspection and automated CI regression checks  
 **Deployment target:** Vercel native Python runtime + externally hosted MySQL 8-compatible database  
@@ -20,7 +20,7 @@ The current review branch closes several foundational defects: cross-project ope
 | User interface | Jinja server-rendered HTML; admin and operations page families | Repeated templates and inline scripts; browser e2e coverage absent |
 | Authentication | Signed Flask session cookie, Werkzeug password hashes, DB account/role revalidation and session-version revocation | No shared IP rate limits, centralized session store or end-to-end mail delivery |
 | Authorization | Role checks, DB permission rows, project assignment helpers | DB permission catalogue and route role maps are not one authoritative policy |
-| Database | MySQL 8 schema snapshot, 36 tables | Duplicate project/inventory concepts, sparse foreign keys, no migrations framework |
+| Database | MySQL 8 schema snapshot, 45 tables at the current audited head | Duplicate project/inventory concepts, sparse foreign keys, no migrations framework |
 | Operational domain | Contracts, variations, schedules, material requests, stock and quality/safety rows | Workflow state machines, audit/ledger and engineering planning depth incomplete |
 | Finance | Transaction, invoice, account tables and screens | No verified contract-to-bill-to-certified-to-paid ledger or profit calculation |
 | Integrations | Vercel config and SMTP helper foundation | No P6, Power BI, object storage, backup provider or verified import/export pipeline |
@@ -44,7 +44,7 @@ The operations overview originally scoped project rows, but several other operat
 
 The scope uses the current data model: PM ownership by `pm_username`, legacy `ops_project_assignments` username assignments and `user_project_assignments` links to operational project IDs. This is a containment measure, not the final relational design.
 
-**Still required:** MySQL integration tests with two users and two projects, including read/list, forged IDs, project-code substitution, status changes, creation and delete paths. All administrator data routes need a final action-by-action permission matrix. The role-map system and the seeded DB permission rows need to be unified.
+**Still required:** MySQL integration tests with two users and two projects, including read/list, forged IDs, project-code substitution, status changes, creation and delete paths. All administrator data routes need a final action-by-action permission matrix. Administrator and operations routes now use database-backed module/action permissions, including deny-by-default operations write mappings; the two policy resolver implementations still need consolidation into a shared policy service and a complete route/action test matrix.
 
 ### 3. Data integrity and transaction behavior
 
@@ -65,11 +65,11 @@ The schema defines 36 tables. It has only a small number of explicit foreign-key
 The highest-impact modeling gaps:
 - `projects_contracts` and `ops_overview_projects` represent overlapping project concepts without one canonical project identity;
 - `user_project_assignments.project_id` points to operational project IDs without a declared project foreign key;
-- `ops_schedule_tasks.wbs_code` is a string, not a WBS tree;
+- `ops_wbs_nodes` now models a project-scoped WBS hierarchy, with weighted packages linked to schedule tasks; advanced baselines, calendars, resources and earned-value snapshots remain outstanding;
 - `store_inventory` and `ops_inventory_items` are separate inventory representations;
 - finance, invoices, procurement and operational work are not consistently linked to a single project/cost-code/contract identity;
 - `ops_overview_alerts` lacks user and project recipient keys;
-- no versioned migration tool or baseline migration history exists.
+- a checksum-aware migration runner applies migrations 0002–0011 under a MySQL advisory lock; there is no automated downgrade path, so releases still require verified backups and forward-fix migrations.
 
 **Do not add major modules by extending these parallel models.** Design a canonical project/contract/party/cost-code model and migrate existing rows through versioned, testable migrations first.
 
@@ -101,14 +101,14 @@ Next optimization work:
 
 | Gate | Required evidence | State |
 |---|---|---|
-| Source compile and automated suite | GitHub Actions on the current complete-code head | Passed: 87 tests in 6.11 seconds on MySQL 8; push and PR checks green |
-| Migration upgrade | Existing-schema simulation, opening stock preservation and repeat application of migrations 0003/0004 | Passed in the current CI workflow |
+| Source compile and automated suite | GitHub Actions on commit `5fb76992746c5d161209efc4c55ac6525a5c1d4b` | Passed: 106 tests in 13.60 seconds on MySQL 8; both CI jobs successful |
+| Migration upgrade | Existing-schema simulation, opening-stock preservation, WBS/project-scope constraints, procurement/finance tables and repeat application of migrations 0003–0011 | Passed in the current CI workflow |
 | CSRF | Token tests for protected mutation paths; browser negative tests reject missing tokens on all surfaces | Shared middleware/helpers and automated checks present; browser-wide negative test still pending |
 | Project isolation | Two-user/two-project MySQL reads and selected cross-project mutation/ID-tampering cases | Selected MySQL acceptance cases pass; full route/action matrix still required |
-| Role matrix | Per-role/per-module/action test matrix passes | Partial; central permission-key enforcement remains |
+| Role matrix | Per-role/per-module/action test matrix passes | Partial; database-backed module/action gates exist, but admin/operations resolvers and complete route-level negative coverage remain |
 | Database install | Clean MySQL 8 schema import and live `/healthz` + `/readyz` probes | Passed on ephemeral CI MySQL 8; bootstrap/managed-host verification remains |
 | Transactions | Concurrent stock issues, row locks, movement/audit transaction and selected workflow transitions | Selected MySQL acceptance cases pass; invoice/payment concurrency coverage remains
-| Vercel Preview | Runtime, health/readiness, static files, session cookies and DB TLS verified | Not deployed |
+| Vercel Preview | Runtime, health/readiness, static files, session cookies and DB TLS verified | Vercel GitHub integration reported a branch Preview deployment Ready at `erp-git-audit-vercel-deployment-readiness-combo-s-dev.vercel.app`; live `/readyz`, TLS and business-flow checks were not independently verified. A later deployment status reported the Vercel daily deployment quota exceeded, so the current head may not have a fresh artifact. |
 | Backup/restore | Provider PITR enabled and restore drill completed | Not integrated here |
 | ERP workflows | P6/WBS/procurement/billing/profitability/Power BI/export acceptance tests pass | Incomplete |
 | Branch protection | Required green CI checks and review before merge to `main` | Not enabled; `main` is currently unprotected |
@@ -163,9 +163,9 @@ This does not complete authentication abuse protection: a shared IP/email rate l
 
 ## CI evidence update
 
-The current branch's GitHub Actions workflow provisions an ephemeral MySQL 8 service, imports the clean schema, compiles the application, and runs database-backed CRUD, project-isolation, workflow and concurrency acceptance tests. The latest verified full-code run on commit `7c3094fb464fce3be0cd1aef387ce316b9d52749` passed 87 tests in 6.11 seconds. This verifies selected behavior against that CI MySQL service; it does not prove operation against a separately managed production database or a live Vercel deployment.
+The current branch's GitHub Actions workflow provisions an ephemeral MySQL 8 service, imports the clean schema, compiles the application, checks templates, installs Chromium, simulates a pre-migration database upgrade, replays migrations 0003–0011, and runs database-backed CRUD, project-isolation, role/action authorization, workflow, browser and concurrency acceptance tests. The latest verified full-code run on commit `5fb76992746c5d161209efc4c55ac6525a5c1d4b` passed 106 tests in 13.60 seconds. This verifies selected behavior against ephemeral CI MySQL 8; it does not prove the intended hosted database or latest Vercel deployment is healthy.
 
-The same workflow also exercises migrations 0003 and 0004 against a simulated pre-migration schema, checks that an existing stock balance is backfilled as exactly one opening movement, and reruns both migrations to check idempotence. The health/readiness acceptance test calls the Flask endpoints against this MySQL service, not a mocked connection.
+The same workflow exercises migrations 0003–0011 against a simulated pre-migration schema, checks opening-stock preservation, WBS project-aware constraints, procurement tables and the finance permission backfill, and reruns migrations to check idempotence. Health/readiness acceptance tests call Flask endpoints against this MySQL service, not a mocked connection.
 
 
 The repository's `main` branch is currently unprotected. Before merging this draft PR, enable branch protection or a ruleset requiring the successful CI checks and an independent review. The GitHub Actions green result is useful evidence, but it is not enforced as a merge gate at present.
@@ -192,7 +192,7 @@ These changes are implemented on the audit branch; they are not a declaration of
 2. Complete a route-by-route negative-path authorization audit, including cross-project reads, writes, exports, attachments and indirect identifiers.
 3. Complete login/password-reset throttling, lockout and abuse monitoring; review CSP, cookie, session, secret rotation and dependency policies.
 4. Consolidate duplicate legacy and operational project, inventory and procurement data models. The unscoped legacy company-wide registers remain deliberately restricted.
-5. Complete the remaining Project 1 lifecycle: canonical project/contracts and cost codes, weighted hierarchical WBS/progress, Primavera P6 interchange, multi-line and multi-stage procurement controls, certified billing/retention/variations, project cost/margin reporting, and validated document import/export.
+5. Complete the remaining Project 1 lifecycle: canonical project/contracts and cost codes; extend the new WBS hierarchy/weighted progress with baselines, resource/cost rollups and dated snapshots; add Primavera P6 interchange, multi-line and multi-stage procurement controls, certified billing/retention/variations, project cost/margin reporting, and validated document import/export.
 6. Integrate a real backup provider and complete an independently verified restore drill. A visible backup screen is not proof that recoverability exists.
 7. Complete external integration, data migration, performance/load, accessibility, browser/device and deployment verification against the actual target environment.
 ## Procurement-to-finance implementation update
