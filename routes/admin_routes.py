@@ -13,6 +13,7 @@ from flask import (
     Response,
     current_app,
     flash,
+    g,
     jsonify,
     redirect,
     render_template,
@@ -92,21 +93,25 @@ def admin_action_required(fn):
 
             role = " ".join(str(account.get("role") or "").lower().replace("_", " ").replace("-", " ").split())
             if role in ADMIN_ROLES:
+                g.admin_permissions = {"*"}
                 allowed = True
-            elif permission_key:
+            else:
                 cursor.execute(
                     """
-                    SELECT 1
+                    SELECT p.perm_key
                     FROM roles r
                     JOIN role_permissions rp ON rp.role_id = r.id
                     JOIN permissions p ON p.id = rp.permission_id
                     WHERE LOWER(TRIM(r.role_name)) = LOWER(TRIM(%s))
-                      AND p.perm_key = %s
-                    LIMIT 1
                     """,
-                    (account.get("role") or "", permission_key),
+                    (account.get("role") or "",),
                 )
-                allowed = cursor.fetchone() is not None
+                g.admin_permissions = {
+                    row.get("perm_key")
+                    for row in cursor.fetchall() or []
+                    if row.get("perm_key")
+                }
+                allowed = bool(permission_key and permission_key in g.admin_permissions)
         except Exception:
             current_app.logger.exception("Administrator permission check failed.")
             if _wants_json_response():
