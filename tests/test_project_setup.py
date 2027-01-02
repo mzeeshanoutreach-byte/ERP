@@ -312,6 +312,20 @@ def test_dashboard_copy_and_role_shortcuts_are_not_hardcoded_to_administrators()
     assert "{% endif %}" in quick_actions
 
 
+def test_legacy_user_admin_routes_delegate_to_the_governed_directory():
+    auth = (ROOT / "routes" / "auth_routes.py").read_text(encoding="utf-8")
+    for name in ("admin_users", "update_user_role", "toggle_user_status"):
+        start = auth.index(f"def {name}(")
+        next_route = auth.find("@auth_bp.route", start)
+        body = auth[start:next_route if next_route >= 0 else len(auth)]
+        assert 'url_for("admin.user_management")' in body
+        assert "INSERT INTO users" not in body
+        assert "UPDATE users" not in body
+    admin = (ROOT / "routes" / "admin_routes.py").read_text(encoding="utf-8")
+    start = admin.index("def user_management(")
+    assert "SELECT role_name FROM roles ORDER BY role_name ASC" in admin[start:start + 15000]
+
+
 def test_post_forms_and_pages_wire_the_csrf_token():
     for path in (ROOT / "templates").rglob("*.html"):
         if "partials" in path.parts:
