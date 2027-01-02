@@ -693,6 +693,27 @@ def user_management():
 @admin_bp.route("/employees", methods=["GET", "POST"])
 @login_required
 @admin_action_required
+def _lock_active_department(cursor, department_name):
+    """Lock an active canonical department before assigning an employee to it."""
+    normalized_name = " ".join(str(department_name or "").strip().split())
+    if not normalized_name or len(normalized_name) > 80:
+        return None
+    cursor.execute(
+        """
+        SELECT id, department_name, status
+        FROM departments
+        WHERE LOWER(TRIM(department_name)) = LOWER(TRIM(%s))
+        LIMIT 1
+        FOR UPDATE
+        """,
+        (normalized_name,),
+    )
+    row = cursor.fetchone()
+    if not row or row.get("status") != "Active":
+        return None
+    return row
+
+
 def employees_management():
     conn = None
     cursor = None
@@ -719,6 +740,12 @@ def employees_management():
 
                 if not emp_code or not full_name:
                     flash("Employee Code and Full Name are required.", "danger")
+                    return redirect(url_for("admin.employees_management"))
+                if len(department) > 80:
+                    flash("Department must be 80 characters or fewer.", "danger")
+                    return redirect(url_for("admin.employees_management"))
+                if not _lock_active_department(cursor, department):
+                    flash("Create or select an active department in Department Management before assigning an employee.", "danger")
                     return redirect(url_for("admin.employees_management"))
 
                 if status not in {"Active", "On Leave", "Inactive", "Terminated"}:
@@ -777,6 +804,19 @@ def employees_management():
                 if not emp_id or not full_name:
                     flash("Invalid employee record or missing name.", "danger")
                     return redirect(url_for("admin.employees_management"))
+                if len(department) > 80:
+                    flash("Department must be 80 characters or fewer.", "danger")
+                    return redirect(url_for("admin.employees_management"))
+                cursor.execute("SELECT department FROM employees WHERE id = %s", (emp_id,))
+                existing_employee = cursor.fetchone()
+                if not existing_employee:
+                    flash("The selected employee no longer exists.", "warning")
+                    return redirect(url_for("admin.employees_management"))
+                existing_department = str(existing_employee.get("department") or "").strip()
+                if existing_department.casefold() != department.casefold():
+                    if not _lock_active_department(cursor, department):
+                        flash("Select an active registered department before changing the employee's department.", "danger")
+                        return redirect(url_for("admin.employees_management"))
 
                 if status not in {"Active", "On Leave", "Inactive", "Terminated"}:
                     status = "Active"
@@ -905,6 +945,8 @@ def employees_management():
 
         cursor.execute("SELECT DISTINCT department FROM employees WHERE department IS NOT NULL AND department != '' ORDER BY department ASC")
         departments = [r["department"] for r in cursor.fetchall()]
+        cursor.execute("SELECT department_name FROM departments WHERE status = 'Active' ORDER BY department_name ASC")
+        active_departments = [r["department_name"] for r in cursor.fetchall()]
 
         cursor.execute("SELECT DISTINCT designation FROM employees WHERE designation IS NOT NULL AND designation != '' ORDER BY designation ASC")
         designations = [r["designation"] for r in cursor.fetchall()]
@@ -933,6 +975,7 @@ def employees_management():
             roles=roles,
             users=users,
             departments=departments,
+            active_departments=active_departments,
             designations=designations,
             stats=stats,
             emp_code_q=emp_code_q,
@@ -957,6 +1000,7 @@ def employees_management():
             roles=[],
             users=[],
             departments=[],
+            active_departments=[],
             designations=[],
             stats={"total_emp": 0, "active_emp": 0, "inactive_emp": 0, "linked_emp": 0},
             emp_code_q="",
