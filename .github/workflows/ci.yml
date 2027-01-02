@@ -138,6 +138,7 @@ jobs:
               cursor.execute("DROP TABLE ops_inventory_movements")
 
               # Simulate a pre-procurement-lifecycle installation before 0008.
+              cursor.execute("DROP TABLE IF EXISTS ops_supplier_invoices")
               for table in (
                   "ops_goods_receipt_items",
                   "ops_goods_receipts",
@@ -187,6 +188,7 @@ jobs:
                   Path("database/migrations/0006_custom_role_names.sql"),
                   Path("database/migrations/0007_operations_rbac.sql"),
                   Path("database/migrations/0008_procurement_lifecycle.sql"),
+                  Path("database/migrations/0009_supplier_invoice_finance_match.sql"),
               )
               for migration in migrations:
                   sql = "\n".join(
@@ -251,6 +253,7 @@ jobs:
                   "ops_purchase_order_items",
                   "ops_goods_receipts",
                   "ops_goods_receipt_items",
+                  "ops_supplier_invoices",
               ):
                   cursor.execute(
                       """
