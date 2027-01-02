@@ -1330,3 +1330,75 @@ def test_role_view_permission_does_not_allow_role_mutations(mysql_case):
             cursor.close()
             connection.close()
 
+def test_operations_permissions_are_action_level_and_support_custom_roles(mysql_case):
+    client, headers = _client(mysql_case, "pm_a")
+    user = mysql_case["users"]["pm_a"]
+    original_role = user["role"]
+    role_name = f"IT Contracts Read Only {mysql_case['suffix']}"
+
+    connection = _connect()
+    cursor = connection.cursor()
+    role_id = None
+    try:
+        cursor.execute(
+            "INSERT INTO roles (role_name, description, is_system_role) VALUES (%s, %s, 0)",
+            (role_name, "Custom read-only operations role"),
+        )
+        role_id = cursor.lastrowid
+        for perm_key in ("operations.view", "contracts.view"):
+            cursor.execute("SELECT id FROM permissions WHERE perm_key = %s", (perm_key,))
+            permission = cursor.fetchone()
+            assert permission, f"RBAC permission {perm_key} must be seeded"
+            cursor.execute(
+                "INSERT INTO role_permissions (role_id, permission_id) VALUES (%s, %s)",
+                (role_id, permission[0]),
+            )
+        cursor.execute(
+            "UPDATE users SET role = %s WHERE id = %s",
+            (role_name, user["id"]),
+        )
+        connection.commit()
+    finally:
+        cursor.close()
+        connection.close()
+
+    try:
+        # Custom roles are allowed by their database grants; they are not
+        # blocked by the former hard-coded operations role allow-list.
+        page = client.get("/operations/contracts")
+        assert page.status_code == 200, page.get_data(as_text=True)
+
+        # A view-only grant must not authorize contract creation or approval.
+        create_denied = client.post(
+            "/operations/api/contracts",
+            json={
+                "contract_no": f"IT-CONTRACT-{mysql_case['suffix']}",
+                "project_code": mysql_case["projects"]["pm_a"]["code"],
+                "title": "Permission boundary test",
+            },
+            headers=headers,
+        )
+        assert create_denied.status_code == 403
+        assert create_denied.get_json()["ok"] is False
+
+        approve_denied = client.post(
+            "/operations/api/vos/999999/status",
+            json={"status": "Approved"},
+            headers=headers,
+        )
+        assert approve_denied.status_code == 403
+    finally:
+        connection = _connect()
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
+                "UPDATE users SET role = %s WHERE id = %s",
+                (original_role, user["id"]),
+            )
+            if role_id is not None:
+                cursor.execute("DELETE FROM role_permissions WHERE role_id = %s", (role_id,))
+                cursor.execute("DELETE FROM roles WHERE id = %s AND is_system_role = 0", (role_id,))
+            connection.commit()
+        finally:
+            cursor.close()
+            connection.close()
