@@ -379,6 +379,7 @@ def test_admin_master_data_create_update_read_delete_round_trip(mysql_case):
         "amount": 250.00,
         "status": "Draft",
     }
+    overdue_payload.pop("id", None)
     overdue_created = client.post("/admin/api/invoices-billing", json=overdue_payload, headers=headers)
     assert overdue_created.status_code == 200, overdue_created.get_data(as_text=True)
     overdue_id = overdue_created.get_json()["id"]
