@@ -1051,5 +1051,5 @@ def test_clean_schema_contains_procurement_finance_reconciliation_tables():
         "ops_goods_receipt_items",
         "ops_supplier_invoices",
     ):
-        assert re.search(rf"CREATE TABLE `?{table}`?\\s*\\(", schema)
+        assert f"CREATE TABLE `{table}`" in schema or f"CREATE TABLE {table} (" in schema
     assert "finance_transaction_id" in schema
