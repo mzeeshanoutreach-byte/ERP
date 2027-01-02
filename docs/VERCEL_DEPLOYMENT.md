@@ -6,6 +6,16 @@ This is a server-rendered Flask application. Root-level `app.py` exports a Flask
 
 The repository includes `vercel.json` (Python function configuration), `.python-version` (Python 3.12), `app.py` (Flask app with `/healthz` and `/readyz` probes), `db.py` (production MySQL configuration and verified TLS), and `public/static/` (static assets served by Vercel at `/static/`). Docker and Compose remain for local or container hosting; Vercel uses its native Python runtime, not the Dockerfile/Gunicorn command.
 
+## Request routing, application files and static paths
+
+Vercel's Flask framework preset recognizes the root `app.py` entrypoint and its top-level `app` object. It sends application URLs to Flask, so routes such as `/login`, `/dashboard`, `/operations/...`, `/admin/...`, `/healthz` and `/readyz` remain normal Flask routes. Do not add a `/api/index.py` wrapper, a rewrite to `/app.py`, or a catch-all rewrite: those workarounds are not needed for the framework preset and can interfere with route handling.
+
+Static assets are served by Vercel from `public/` at the project root. This repository keeps a byte-identical local copy under `static/` for the Flask development server and local test client, while the Vercel function excludes `static/**` and Vercel serves the matching `public/static/**` files from the CDN. Existing Jinja `url_for('static', filename=...)` references therefore resolve to the same public URL, for example `/static/css/erp-refinement.css` and `/static/js/csrf.js`. Every asset referenced by a template must have a matching file under `public/static/`.
+
+The function bundles `templates/**` because Jinja loads those files at request time. Python application modules under `routes/` and `utils/` are included through the runtime's dependency tracing. `database/`, `scripts/`, `tests/` and `docs/` are deliberately excluded from the web function: migrations and administrator bootstrap are run as controlled commands from a trusted checkout, not from a user request or Vercel build.
+
+CI checks all of these paths: exact parity between `static/` and `public/static/`, every template's static asset references, the login/static smoke paths, the Flask entrypoint and runtime files, and the Vercel function bundle configuration.
+
 ## Required external services
 
 ### Persistent MySQL 8 database
