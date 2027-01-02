@@ -104,8 +104,29 @@ jobs:
           cursor = connection.cursor(dictionary=True)
           try:
               # Simulate an existing installation immediately before migrations
-              # 0003–0005, while retaining all other production baseline tables.
+              # 0003–0006, while retaining all other production baseline tables.
               cursor.execute("ALTER TABLE users DROP COLUMN session_version")
+              # Recreate the deployed legacy ENUM so migration 0006 is tested
+              # as a true upgrade, not only against the new clean-install schema.
+              cursor.execute(
+                  """
+                  ALTER TABLE users
+                  MODIFY COLUMN role ENUM(
+                    'Admin','System Administrator','Managing Director','Project Manager',
+                    'Planning Engineer','Site Engineer','Procurement Officer','Store Officer',
+                    'Finance Officer','Accounts Officer','HR/Admin','Accountant',
+                    'Executive','Client/Consultant'
+                  ) NOT NULL DEFAULT 'Site Engineer'
+                  """
+              )
+              cursor.execute(
+                  """
+                  INSERT INTO users (full_name, email, password_hash, role)
+                  VALUES ('CI Legacy Role', 'ci-legacy-role@example.invalid',
+                          'migration-test-hash', 'Site Engineer')
+                  """
+              )
+              legacy_user_id = cursor.lastrowid
               cursor.execute("DROP TABLE ops_inventory_movements")
               cursor.execute(
                   """
@@ -137,6 +158,7 @@ jobs:
                   Path("database/migrations/0003_inventory_movement_ledger.sql"),
                   Path("database/migrations/0004_session_version_revocation.sql"),
                   Path("database/migrations/0005_finance_create_permission.sql"),
+                  Path("database/migrations/0006_custom_role_names.sql"),
               )
               for migration in migrations:
                   sql = "\n".join(
@@ -197,8 +219,36 @@ jobs:
               )
               assert cursor.fetchone()["granted"] == 1
 
+              cursor.execute(
+                  """
+                  SELECT DATA_TYPE, COLUMN_TYPE
+                  FROM information_schema.columns
+                  WHERE table_schema = DATABASE()
+                    AND table_name = 'users' AND column_name = 'role'
+                  """
+              )
+              role_column = cursor.fetchone()
+              assert role_column["DATA_TYPE"] == "varchar", role_column
+              assert role_column["COLUMN_TYPE"].startswith("varchar(100)"), role_column
+              cursor.execute("SELECT role FROM users WHERE id = %s", (legacy_user_id,))
+              assert cursor.fetchone()["role"] == "Site Engineer"
+
+              cursor.execute(
+                  "INSERT INTO roles (role_name, description, is_system_role) VALUES (%s, %s, 0)",
+                  ("CI Custom Migration Role", "Migration compatibility check"),
+              )
+              custom_role_id = cursor.lastrowid
+              cursor.execute(
+                  "UPDATE users SET role = %s WHERE id = %s",
+                  ("CI Custom Migration Role", legacy_user_id),
+              )
+              cursor.execute("SELECT role FROM users WHERE id = %s", (legacy_user_id,))
+              assert cursor.fetchone()["role"] == "CI Custom Migration Role"
+
               cursor.execute("DELETE FROM ops_inventory_movements WHERE item_id = %s", (item_id,))
               cursor.execute("DELETE FROM ops_inventory_items WHERE id = %s", (item_id,))
+              cursor.execute("DELETE FROM users WHERE id = %s", (legacy_user_id,))
+              cursor.execute("DELETE FROM roles WHERE id = %s", (custom_role_id,))
               connection.commit()
           finally:
               cursor.close()
