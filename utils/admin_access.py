@@ -7,7 +7,6 @@ from __future__ import annotations
 
 
 ADMIN_VIEW_PERMISSIONS = {
-    "admin.user_management": "users.view",
     "admin.employees_management": "employees.view",
     "admin.roles_permissions": "roles.view",
     "admin.departments_management": "departments.view",
