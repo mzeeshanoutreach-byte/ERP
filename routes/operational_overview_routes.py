@@ -1028,7 +1028,7 @@ def ops_wbs_node_create_api():
     node_name = " ".join(str(data.get("node_name") or "").strip().split())
     description = str(data.get("description") or "").strip() or None
     try:
-        weight = Decimal(str(data.get("weight_percent") or "100"))
+        weight = _parse_percentage(data.get("weight_percent"), default="100", minimum="0.01")
         sort_order = int(data.get("sort_order") or 0)
         parent_id = int(data.get("parent_id")) if str(data.get("parent_id") or "").strip() else None
     except (InvalidOperation, TypeError, ValueError):
@@ -1037,7 +1037,6 @@ def ops_wbs_node_create_api():
     if (
         not project_code or not re.fullmatch(r"\d+(?:\.\d+)*", wbs_code)
         or not node_name or len(wbs_code) > 40 or len(node_name) > 200
-        or not weight.is_finite() or weight <= 0 or weight > 100
         or sort_order < 0 or sort_order > 1000000
         or (description and len(description) > 65535)
     ):
@@ -1122,11 +1121,11 @@ def ops_wbs_node_update_api(node_id):
     node_name = " ".join(str(data.get("node_name") or "").strip().split())
     description = str(data.get("description") or "").strip() or None
     try:
-        weight = Decimal(str(data.get("weight_percent")))
+        weight = _parse_percentage(data.get("weight_percent"), minimum="0.01")
         sort_order = int(data.get("sort_order") or 0)
     except (InvalidOperation, TypeError, ValueError):
         return jsonify({"ok": False, "error": "Enter a valid WBS weight and sort order."}), 400
-    if not node_name or len(node_name) > 200 or not weight.is_finite() or weight <= 0 or weight > 100 or sort_order < 0 or sort_order > 1000000:
+    if not node_name or len(node_name) > 200 or sort_order < 0 or sort_order > 1000000 or (description and len(description) > 65535):
         return jsonify({"ok": False, "error": "WBS details are outside the permitted limits."}), 400
 
     conn = None
@@ -1401,9 +1400,11 @@ def ops_schedule_task_create_api():
     try:
         start_date = date.fromisoformat(str(data.get("start_date") or ""))
         due_date = date.fromisoformat(str(data.get("due_date") or ""))
-        planned_pct = float(data.get("planned_pct") or 0)
-        actual_pct = float(data.get("actual_pct") or 0)
-        weight_percent = Decimal(str(data.get("weight_percent") or "100"))
+        planned_pct_decimal = _parse_percentage(data.get("planned_pct"), default="0")
+        actual_pct_decimal = _parse_percentage(data.get("actual_pct"), default="0")
+        planned_pct = float(planned_pct_decimal)
+        actual_pct = float(actual_pct_decimal)
+        weight_percent = _parse_percentage(data.get("weight_percent"), default="100", minimum="0.01")
         wbs_node_id = int(data.get("wbs_node_id")) if str(data.get("wbs_node_id") or "").strip() else None
         predecessor_task_id = int(data.get("predecessor_task_id")) if str(data.get("predecessor_task_id") or "").strip() else None
     except (TypeError, ValueError, InvalidOperation):
@@ -1414,9 +1415,6 @@ def ops_schedule_task_create_api():
         or len(task_code) > 40 or len(project_code) > 40 or len(wbs_code) > 40
         or len(task_title) > 200 or (owner_role and len(owner_role) > 80)
         or due_date < start_date
-        or not math.isfinite(planned_pct) or not math.isfinite(actual_pct)
-        or not 0 <= planned_pct <= 100 or not 0 <= actual_pct <= 100
-        or not weight_percent.is_finite() or weight_percent <= 0 or weight_percent > 100
         or (predecessor_task_id is not None and predecessor_task_id <= 0)
     ):
         return jsonify({"ok": False, "error": "Schedule task details are outside the permitted limits."}), 400
@@ -1495,7 +1493,7 @@ def ops_schedule_task_create_api():
             (
                 task_code, project_code, wbs_code, wbs_node_id, weight_percent,
                 predecessor_task_id, task_title, owner_role, start_date, due_date,
-                planned_pct, actual_pct, status, actor,
+                planned_pct_decimal, actual_pct_decimal, status, actor,
             ),
         )
         task_id = cursor.lastrowid
@@ -1529,10 +1527,10 @@ def ops_schedule_task_assign_wbs_api(task_id):
     data = request.get_json(silent=True) or {}
     try:
         wbs_node_id = int(data.get("wbs_node_id") or 0)
-        weight_percent = Decimal(str(data.get("weight_percent") or "100"))
+        weight_percent = _parse_percentage(data.get("weight_percent"), default="100", minimum="0.01")
     except (TypeError, ValueError, InvalidOperation):
         return jsonify({"ok": False, "error": "Select a WBS leaf and enter a valid task weight."}), 400
-    if wbs_node_id <= 0 or not weight_percent.is_finite() or weight_percent <= 0 or weight_percent > 100:
+    if wbs_node_id <= 0:
         return jsonify({"ok": False, "error": "WBS assignment details are outside the permitted limits."}), 400
 
     conn = None
@@ -1618,11 +1616,10 @@ def ops_schedule_task_assign_wbs_api(task_id):
 def ops_schedule_task_progress_api(task_id):
     data = request.get_json(silent=True) or {}
     try:
-        actual_pct = float(data.get("actual_pct"))
-    except (TypeError, ValueError):
-        return jsonify({"ok": False, "error": "Invalid actual percentage."}), 400
-    if not math.isfinite(actual_pct) or not 0 <= actual_pct <= 100:
-        return jsonify({"ok": False, "error": "Actual percentage must be between 0 and 100."}), 400
+        actual_pct_decimal = _parse_percentage(data.get("actual_pct"), default="0")
+        actual_pct = float(actual_pct_decimal)
+    except (TypeError, ValueError, InvalidOperation):
+        return jsonify({"ok": False, "error": "Actual percentage must be a valid number with up to two decimal places between 0 and 100."}), 400
 
     conn = None
     cursor = None
@@ -1668,7 +1665,7 @@ def ops_schedule_task_progress_api(task_id):
         status = _derive_schedule_status(actual_pct, task["due_date"])
         cursor.execute(
             "UPDATE ops_schedule_tasks SET actual_pct = %s, status = %s WHERE id = %s",
-            (actual_pct, status, task_id),
+            (actual_pct_decimal, status, task_id),
         )
         _write_ops_audit(
             cursor, "OPS_SCHEDULE_PROGRESS", "Planning & Scheduling",
