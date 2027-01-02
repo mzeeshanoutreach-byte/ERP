@@ -100,10 +100,7 @@
     <section class="hero">
       <div>
         <h1>Inventory &amp; Stock Checks</h1>
-        <p>
-          DB: <strong>{{ 'Connected' if db_connected else 'Unavailable' }}</strong> ·
-          Unread Alerts: <strong>{{ unread_alerts_count }}</strong>
-        </p>
+        <p>Review stock on hand, record every movement and identify materials that need replenishment. <span class="hero-meta">Open alerts: <strong>{{ unread_alerts_count }}</strong></span></p>
       </div>
       <div class="hero-actions">
         <button type="button" class="btn btn-light" onclick="openModal('itemModal')">+ Add SKU</button>
