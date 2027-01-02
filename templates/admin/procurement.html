@@ -346,7 +346,6 @@
                             data-notes="{{ (row.notes or '')|e }}"
                             onclick="openProcurementModal(this)">Edit</button>
 {% endif %}
-{% endif %}
                           {% if row.status == 'Pending' and ('*' in g.admin_permissions or 'procurement.approve' in g.admin_permissions) %}
                             <button type="button" class="btn-sm" onclick="transitionProcurement({{ row.id }}, 'Approved')">Approve</button>
                             <button type="button" class="btn-sm danger" onclick="transitionProcurement({{ row.id }}, 'Rejected')">Reject</button>
