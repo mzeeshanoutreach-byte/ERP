@@ -84,7 +84,6 @@ ROLE_TEMPLATES = {
         ("WBS Management", ["view", "create", "edit", "export"]),
         ("Schedule Management", ["view", "create", "edit", "approve", "export"]),
         ("Progress Management", ["view", "create", "edit", "approve", "export"]),
-        ("Procurement Management", ["view", "create", "export"]),
         ("Project Documents", ["view", "upload", "edit", "approve"]),
         ("Primavera P6 Import/Export", ["view", "import", "export"]),
         ("Reports & Analytics", ["view", "export"]),
