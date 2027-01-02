@@ -203,6 +203,107 @@ def _project_filter_sql(project_codes, column="project_code"):
     return f"{column} IN ({placeholders})", tuple(project_codes)
 
 
+def _weighted_progress_by_project(cursor, project_codes):
+    """Calculate project progress from the project -> WBS -> task weight tree.
+
+    Root weights are percentages of the project. Child-node weights are
+    percentages of their parent. Task weights are percentages of their leaf
+    WBS node. Unallocated percentages intentionally contribute zero until
+    the baseline is completed; no progress is fabricated for empty packages.
+    """
+    codes = sorted({str(code).strip() for code in (project_codes or []) if code})
+    if not codes:
+        return {}
+
+    placeholders = ",".join(["%s"] * len(codes))
+    cursor.execute(
+        f"""
+        SELECT id, project_code, parent_id, weight_percent
+        FROM ops_wbs_nodes
+        WHERE project_code IN ({placeholders})
+        ORDER BY project_code, parent_id, sort_order, id
+        """,
+        tuple(codes),
+    )
+    nodes = cursor.fetchall() or []
+    if not nodes:
+        return {}
+
+    cursor.execute(
+        f"""
+        SELECT project_code, wbs_node_id, weight_percent, planned_pct, actual_pct
+        FROM ops_schedule_tasks
+        WHERE project_code IN ({placeholders}) AND wbs_node_id IS NOT NULL
+        ORDER BY project_code, wbs_node_id, id
+        """,
+        tuple(codes),
+    )
+    tasks = cursor.fetchall() or []
+
+    children = {}
+    tasks_by_node = {}
+    for node in nodes:
+        children.setdefault((node["project_code"], node.get("parent_id")), []).append(node)
+    for task in tasks:
+        tasks_by_node.setdefault((task["project_code"], int(task["wbs_node_id"])), []).append(task)
+
+    def weight_of(row):
+        try:
+            value = float(row.get("weight_percent") or 0)
+        except (TypeError, ValueError):
+            return 0.0
+        return value if math.isfinite(value) and 0 <= value <= 100 else 0.0
+
+    def bounded_percent(value):
+        try:
+            value = float(value or 0)
+        except (TypeError, ValueError):
+            return 0.0
+        return min(100.0, max(0.0, value)) if math.isfinite(value) else 0.0
+
+    def evaluate_node(project_code, node, ancestry):
+        node_id = int(node["id"])
+        if node_id in ancestry:
+            # Defensive cycle handling; the API prevents cycles by only
+            # allowing a child code one level below an existing parent.
+            return 0.0, 0.0
+        next_ancestry = ancestry | {node_id}
+        descendants = children.get((project_code, node_id), [])
+        if descendants:
+            planned = actual = 0.0
+            for child in descendants:
+                share = weight_of(child) / 100.0
+                child_planned, child_actual = evaluate_node(project_code, child, next_ancestry)
+                planned += share * child_planned
+                actual += share * child_actual
+            return planned, actual
+
+        leaf_tasks = tasks_by_node.get((project_code, node_id), [])
+        planned = actual = 0.0
+        for task in leaf_tasks:
+            share = weight_of(task) / 100.0
+            planned += share * bounded_percent(task.get("planned_pct"))
+            actual += share * bounded_percent(task.get("actual_pct"))
+        return planned, actual
+
+    output = {}
+    project_codes_with_nodes = {node["project_code"] for node in nodes}
+    for project_code in project_codes_with_nodes:
+        roots = children.get((project_code, None), [])
+        planned = actual = 0.0
+        for root in roots:
+            share = weight_of(root) / 100.0
+            root_planned, root_actual = evaluate_node(project_code, root, set())
+            planned += share * root_planned
+            actual += share * root_actual
+        output[project_code] = {
+            "planned_pct": round(min(100.0, max(0.0, planned)), 2),
+            "actual_pct": round(min(100.0, max(0.0, actual)), 2),
+            "progress_basis": "WBS Weighted",
+        }
+    return output
+
+
 def _fetch_ops_common(
     cursor,
     selected_project="ALL",
@@ -239,6 +340,20 @@ def _fetch_ops_common(
     )
     all_projects = cursor.fetchall() or []
 
+    # The current WBS baseline becomes the source of truth for project
+    # planned/actual progress. Legacy projects without WBS nodes keep their
+    # existing percentages until a baseline is created.
+    weighted_progress = _weighted_progress_by_project(
+        cursor,
+        [row.get("project_code") for row in all_projects if row.get("project_code")],
+    )
+    for project_row in all_projects:
+        weighted = weighted_progress.get(project_row.get("project_code"))
+        if weighted:
+            project_row["planned_pct"] = weighted["planned_pct"]
+            project_row["actual_pct"] = weighted["actual_pct"]
+            project_row["progress_basis"] = weighted["progress_basis"]
+
     where_sql = ["record_date BETWEEN %s AND %s"]
     params = [date_from, date_to or date.today().isoformat()]
     if scoped_codes is not None:
@@ -259,6 +374,12 @@ def _fetch_ops_common(
         params,
     )
     projects = cursor.fetchall() or []
+    for project_row in projects:
+        weighted = weighted_progress.get(project_row.get("project_code"))
+        if weighted:
+            project_row["planned_pct"] = weighted["planned_pct"]
+            project_row["actual_pct"] = weighted["actual_pct"]
+            project_row["progress_basis"] = weighted["progress_basis"]
 
     activity_scope_sql = ""
     activity_params = []
@@ -1205,7 +1326,7 @@ def ops_schedule_task_create_api():
     data = request.get_json(silent=True) or {}
     task_code = " ".join(str(data.get("task_code") or "").strip().upper().split())
     project_code = (data.get("project_code") or "").strip()
-    wbs_code = " ".join(str(data.get("wbs_code") or "").strip().split())
+    wbs_code = " ".join(str(data.get("wbs_code") or "1.0").strip().split())
     task_title = " ".join(str(data.get("task_title") or "").strip().split())
     owner_role = " ".join(str(data.get("owner_role") or "").strip().split()) or None
     try:
