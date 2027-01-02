@@ -1291,8 +1291,34 @@ def ops_scheduling_page():
             conn.close()
 
     total_tasks = len(tasks)
-    avg_planned = round(sum(float(t.get("planned_pct") or 0) for t in tasks) / total_tasks, 1) if total_tasks else 0
-    avg_actual = round(sum(float(t.get("actual_pct") or 0) for t in tasks) / total_tasks, 1) if total_tasks else 0
+    task_progress_by_project = {}
+    for task in tasks:
+        project_code = task.get("project_code")
+        if project_code:
+            task_progress_by_project.setdefault(project_code, []).append(task)
+
+    project_progress_rows = []
+    for project in projects:
+        project_code = project.get("project_code")
+        if not project_code:
+            continue
+        weighted = weighted_progress.get(project_code)
+        if weighted:
+            project_progress_rows.append(weighted)
+            continue
+        legacy_tasks = task_progress_by_project.get(project_code, [])
+        if legacy_tasks:
+            project_progress_rows.append({
+                "planned_pct": sum(float(task.get("planned_pct") or 0) for task in legacy_tasks) / len(legacy_tasks),
+                "actual_pct": sum(float(task.get("actual_pct") or 0) for task in legacy_tasks) / len(legacy_tasks),
+            })
+
+    avg_planned = round(
+        sum(row["planned_pct"] for row in project_progress_rows) / len(project_progress_rows), 1
+    ) if project_progress_rows else 0
+    avg_actual = round(
+        sum(row["actual_pct"] for row in project_progress_rows) / len(project_progress_rows), 1
+    ) if project_progress_rows else 0
     delayed_tasks = sum(1 for t in tasks if t.get("status") == "Delayed")
     completed_tasks = sum(1 for t in tasks if t.get("status") == "Completed")
 
