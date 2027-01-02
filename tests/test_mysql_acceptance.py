@@ -1129,3 +1129,124 @@ def test_dashboard_routes_each_business_role_to_its_authorized_home(mysql_case):
         cursor.close()
         connection.close()
 
+
+
+def test_role_management_custom_role_create_edit_assign_and_safe_delete(mysql_case):
+    client, headers = _client(mysql_case, "admin")
+    suffix = mysql_case["suffix"]
+    original_role = mysql_case["users"]["pm_a"]["role"]
+    initial_name = f"IT Custom Role {suffix}"
+    updated_name = f"IT Custom Role Updated {suffix}"
+
+    created = client.post(
+        "/admin/roles/create",
+        data={"role_name": initial_name, "description": "Acceptance test role"},
+        headers=headers,
+        follow_redirects=False,
+    )
+    assert created.status_code == 302, created.get_data(as_text=True)
+    role_row = _db_row("SELECT id, is_system_role FROM roles WHERE role_name = %s", (initial_name,))
+    assert role_row and role_row["is_system_role"] == 0
+    role_id = role_row["id"]
+
+    try:
+        edited = client.post(
+            "/admin/roles",
+            data={
+                "form_type": "edit_role",
+                "role_id": str(role_id),
+                "role_name": updated_name,
+                "description": "Updated acceptance role",
+            },
+            headers=headers,
+            follow_redirects=False,
+        )
+        assert edited.status_code == 302
+        assert _db_row(
+            "SELECT id FROM roles WHERE id = %s AND role_name = %s",
+            (role_id, updated_name),
+        )
+
+        permission = _db_row("SELECT id FROM permissions WHERE perm_key = 'employees.view'")
+        assert permission, "RBAC employee view permission must be seeded"
+        assigned = client.post(
+            f"/admin/roles/{role_id}/permissions",
+            data={"permission_ids": [str(permission["id"])]},
+            headers=headers,
+            follow_redirects=False,
+        )
+        assert assigned.status_code == 302
+        assert _db_row(
+            "SELECT role_id FROM role_permissions WHERE role_id = %s AND permission_id = %s",
+            (role_id, permission["id"]),
+        )
+
+        # Deleting a role assigned to an account must fail closed.
+        connection = _connect()
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
+                "UPDATE users SET role = %s WHERE id = %s",
+                (updated_name, mysql_case["users"]["pm_a"]["id"]),
+            )
+            connection.commit()
+        finally:
+            cursor.close()
+            connection.close()
+
+        blocked = client.post(
+            "/admin/roles",
+            data={"form_type": "delete_role", "role_id": str(role_id)},
+            headers=headers,
+            follow_redirects=False,
+        )
+        assert blocked.status_code == 302
+        assert _db_row("SELECT id FROM roles WHERE id = %s", (role_id,))
+
+        connection = _connect()
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
+                "UPDATE users SET role = %s WHERE id = %s",
+                (original_role, mysql_case["users"]["pm_a"]["id"]),
+            )
+            connection.commit()
+        finally:
+            cursor.close()
+            connection.close()
+
+        deleted = client.post(
+            "/admin/roles",
+            data={"form_type": "delete_role", "role_id": str(role_id)},
+            headers=headers,
+            follow_redirects=False,
+        )
+        assert deleted.status_code == 302
+        assert _db_row("SELECT id FROM roles WHERE id = %s", (role_id,)) is None
+        assert _db_row("SELECT id FROM role_permissions WHERE role_id = %s", (role_id,)) is None
+
+        protected = _db_row("SELECT id FROM roles WHERE role_name = 'System Administrator'")
+        assert protected
+        built_in_delete = client.post(
+            "/admin/roles",
+            data={"form_type": "delete_role", "role_id": str(protected["id"])},
+            headers=headers,
+            follow_redirects=False,
+        )
+        assert built_in_delete.status_code == 302
+        assert _db_row("SELECT id FROM roles WHERE id = %s", (protected["id"],))
+    finally:
+        connection = _connect()
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
+                "UPDATE users SET role = %s WHERE id = %s",
+                (original_role, mysql_case["users"]["pm_a"]["id"]),
+            )
+            cursor.execute("DELETE FROM role_permissions WHERE role_id = %s", (role_id,))
+            cursor.execute("DELETE FROM roles WHERE id = %s AND is_system_role = 0", (role_id,))
+            connection.commit()
+        finally:
+            cursor.close()
+            connection.close()
+
