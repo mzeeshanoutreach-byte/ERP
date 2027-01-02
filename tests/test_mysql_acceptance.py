@@ -1227,7 +1227,7 @@ def test_role_management_custom_role_create_edit_assign_and_safe_delete(mysql_ca
         )
         assert deleted.status_code == 302
         assert _db_row("SELECT id FROM roles WHERE id = %s", (role_id,)) is None
-        assert _db_row("SELECT id FROM role_permissions WHERE role_id = %s", (role_id,)) is None
+        assert _db_row("SELECT role_id FROM role_permissions WHERE role_id = %s", (role_id,)) is None
 
         protected = _db_row("SELECT id FROM roles WHERE role_name = 'System Administrator'")
         assert protected
@@ -1294,7 +1294,7 @@ def test_role_view_permission_does_not_allow_role_mutations(mysql_case):
         update_denied = client.post(
             f"/admin/roles/{role_id}/permissions",
             data={"permission_ids": []},
-            headers=headers,
+            headers={**headers, "Accept": "application/json"},
             follow_redirects=False,
         )
         assert update_denied.status_code == 403
@@ -1302,7 +1302,7 @@ def test_role_view_permission_does_not_allow_role_mutations(mysql_case):
         create_denied = client.post(
             "/admin/roles/create",
             data={"role_name": f"Forbidden Role {mysql_case['suffix']}"},
-            headers=headers,
+            headers={**headers, "Accept": "application/json"},
             follow_redirects=False,
         )
         assert create_denied.status_code == 403
