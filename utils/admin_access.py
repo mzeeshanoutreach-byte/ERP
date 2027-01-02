@@ -89,12 +89,13 @@ def resolve_admin_permission(endpoint: str | None, method: str, form=None, json_
             }.get(action)
 
         if endpoint == "admin.roles_permissions":
-            action = (form.get("form_type") or "").strip()
+            action = (form.get("form_type") or "create_role").strip() or "create_role"
             return {
+                "create_role": "roles.create",
                 "seed_default_roles": None,
                 "delete_role": "roles.delete",
                 "edit_role": "roles.edit",
-            }.get(action, "roles.create")
+            }.get(action)
 
         if endpoint == "admin.create_role":
             return "roles.create"
@@ -104,9 +105,12 @@ def resolve_admin_permission(endpoint: str | None, method: str, form=None, json_
 
         if endpoint == "admin.departments_management":
             action = (form.get("form_type") or "").strip()
-            if action == "delete_department":
-                return "departments.delete"
+            if action != "save_department":
+                return None
             return "departments.edit" if form.get("dept_id") else "departments.create"
+
+        if endpoint == "admin.delete_department_api" and method == "DELETE":
+            return "departments.delete"
 
         if endpoint == "admin.save_client_consultant_api":
             return "clients.edit" if data.get("id") else "clients.create"
