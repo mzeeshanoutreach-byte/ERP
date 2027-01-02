@@ -318,7 +318,7 @@ def test_admin_master_data_create_update_read_delete_round_trip(mysql_case):
 
     issued = client.post(
         f"/admin/api/invoices-billing/{invoice_id}/transition",
-        json={"status": "Pending"},
+        json={"status": "Draft"},
         headers=headers,
     )
     assert issued.status_code == 200, issued.get_data(as_text=True)
