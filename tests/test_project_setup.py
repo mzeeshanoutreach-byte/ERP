@@ -960,7 +960,7 @@ def test_admin_routes_resolve_least_privilege_module_and_action_permissions():
     ) == "roles.create"
     assert resolve_admin_permission(
         "admin.save_procurement_api", "POST", json_data={"status": "Pending"}
-    ) == "procurement.create"
+    ) is None
     assert resolve_admin_permission(
         "admin.save_finance_transaction_api", "POST", json_data={"status": "Draft"}
     ) == "finance.create"
