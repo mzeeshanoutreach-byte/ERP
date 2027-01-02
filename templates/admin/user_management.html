@@ -173,9 +173,17 @@
       <section class="header-bar">
         <div>
           <h1>User Management</h1>
-          <p style="font-size:12.5px; opacity:.92;">Create, manage, and control ERP user accounts (admin-provisioned only; no public registration).</p>
+          <p style="font-size:12.5px; opacity:.92;">
+            {% if '*' in g.admin_permissions %}
+              Create and administer employee accounts, roles and project assignments. Public registration is disabled.
+            {% else %}
+              Read-only directory of user accounts, roles and project assignments.
+            {% endif %}
+          </p>
         </div>
-        <button type="button" class="btn btn-primary" onclick="resetFormForCreate()">+ Add New User</button>
+        {% if '*' in g.admin_permissions %}
+          <button type="button" class="btn btn-primary" onclick="resetFormForCreate()">+ Add New User</button>
+        {% endif %}
       </section>
 
       <!-- === [MODULE: KPI CARDS] === -->
@@ -247,6 +255,8 @@
                 <td><span class="badge b-{{ st|lower }}">{{ st }}</span></td>
                 <td>{{ u.last_login_at or 'Never' }}</td>
                 <td style="display:flex; gap:5px; flex-wrap:wrap;">
+                  {% if '*' in g.admin_permissions %}
+
                   <button type="button" class="btn btn-ghost btn-sm" data-user='{{ u|tojson|forceescape }}' onclick="fillEditFormFromBtn(this)">Edit</button>
                   <form method="POST" style="display:inline;">
           {{ csrf_field() }}
@@ -261,6 +271,10 @@
                     {% endif %}
                     <button class="btn btn-ghost btn-sm" name="action_type" value="reset_password">Reset PW</button>
                   </form>
+                
+                  {% else %}
+                    <span class="muted">View only</span>
+                  {% endif %}
                 </td>
               </tr>
               {% else %}
@@ -285,6 +299,7 @@
 
       <!-- === [MODULE: ADD/EDIT FORM & ACCESS POLICY] === -->
       <section class="grid-split">
+        {% if '*' in g.admin_permissions %}
         <div class="panel" id="userFormPanel">
           <div class="panel-head"><span id="formTitle">Add New User</span><span>Admin Provisioning</span></div>
           <div class="panel-body">
@@ -339,6 +354,7 @@
             </form>
           </div>
         </div>
+        {% endif %}
 
         <div class="panel">
           <div class="panel-head"><span>Access &amp; Security</span><span>Policy</span></div>
