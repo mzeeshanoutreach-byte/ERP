@@ -2636,6 +2636,11 @@ def save_procurement_api():
 
     if status not in {"Pending", "Approved", "Ordered", "Rejected"}:
         return jsonify({"ok": False, "error": "Select a valid procurement status."}), 400
+    if not rec_id and status != "Pending":
+        return jsonify({
+            "ok": False,
+            "error": "New procurement requests must start in Pending status. Approval is a separate action.",
+        }), 400
     try:
         quantity = Decimal(str(data.get("quantity") or "0"))
         estimated_cost = Decimal(str(data.get("estimated_cost") or "0"))
@@ -2659,9 +2664,29 @@ def save_procurement_api():
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
         if rec_id:
-            cursor.execute("SELECT id FROM procurement_requests WHERE id=%s FOR UPDATE", (int(rec_id),))
-            if not cursor.fetchone():
+            cursor.execute(
+                "SELECT id, status FROM procurement_requests WHERE id=%s FOR UPDATE",
+                (int(rec_id),),
+            )
+            existing = cursor.fetchone()
+            if not existing:
                 return jsonify({"ok": False, "error": "Procurement request not found."}), 404
+
+            current_status = (existing.get("status") or "Pending").strip()
+            allowed_transitions = {
+                "Pending": {"Approved", "Rejected"},
+                "Approved": {"Ordered"},
+                "Rejected": set(),
+                "Ordered": set(),
+            }
+            if status != current_status and status not in allowed_transitions.get(current_status, set()):
+                return jsonify({
+                    "ok": False,
+                    "error": "This procurement status transition is not allowed.",
+                    "current_status": current_status,
+                    "requested_status": status,
+                }), 409
+
             cursor.execute(
                 """
                 UPDATE procurement_requests
