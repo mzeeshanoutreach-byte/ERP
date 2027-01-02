@@ -185,7 +185,7 @@
                   <button type="button" class="btn btn-sm btn-light" onclick='openWbsEditModal({{ node.id }}, {{ node.node_name|tojson }}, {{ node.weight_percent|float }}, {{ node.sort_order }}, {{ node.description|default("", true)|tojson }})'>Edit</button>
                 {% endif %}
                 {% if '*' in g.admin_permissions or 'wbs.delete' in g.admin_permissions %}
-                  <button type="button" class="btn btn-sm btn-light" onclick="deleteWbsNode({{ node.id }}, {{ node.wbs_code|tojson }})">Delete</button>
+                  <button type="button" class="btn btn-sm btn-light" onclick='deleteWbsNode({{ node.id }}, {{ node.wbs_code|tojson }})'>Delete</button>
                 {% endif %}
               </td>
             </tr>
@@ -400,6 +400,8 @@
       document.getElementById("tWbsLeafWrap").hidden = leafCount === 0;
       document.getElementById("tLegacyWbsWrap").hidden = leafCount > 0;
       if (leafCount === 0) wbs.value = "";
+      if (wbs.selectedOptions[0]?.disabled) wbs.value = "";
+      if (predecessor.selectedOptions[0]?.disabled) predecessor.value = "";
     }
 
     function refreshWbsParents() {
