@@ -230,7 +230,9 @@
           </div>
           <div class="banner-actions">
             <span class="pill-db">{{ 'DB Connected' if db_connected else 'DB Unavailable' }}</span>
-            <button type="button" class="btn-primary-erp" onclick="openStoreModal()">+ Add Item</button>
+            {% if '*' in g.admin_permissions or 'admin.system' in g.admin_permissions %}
+<button type="button" class="btn-primary-erp" onclick="openStoreModal()">+ Add Item</button>
+{% endif %}
           </div>
         </div>
 
@@ -338,8 +340,12 @@
                             data-warehouse="{{ (row.warehouse_location or '')|e }}"
                             data-status="{{ row.status }}"
                             data-notes="{{ (row.notes or '')|e }}"
-                            onclick="openStoreModal(this)">Edit</button>
-                          <button type="button" class="btn-sm danger" onclick="deleteStoreItem({{ row.id }})">Delete</button>
+                            {% if '*' in g.admin_permissions or 'admin.system' in g.admin_permissions %}
+onclick="openStoreModal(this)">Edit</button>
+{% endif %}
+                          {% if '*' in g.admin_permissions or 'admin.system' in g.admin_permissions %}
+<button type="button" class="btn-sm danger" onclick="deleteStoreItem({{ row.id }})">Delete</button>
+{% endif %}
                         </div>
                       </td>
                     </tr>
