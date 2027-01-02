@@ -337,26 +337,26 @@
                       <td>
                         <div class="action-btns">
                           {% if row.status == 'Draft' and ('*' in g.admin_permissions or 'accounts.edit' in g.admin_permissions) %}
-<button type="button" class="btn-sm"
-                            data-id="{{ row.id }}"
-                            data-invoice="{{ row.invoice_no|e }}"
-                            data-client="{{ row.client_name|e }}"
-                            data-project="{{ (row.project_code or '')|e }}"
-                            data-issue="{{ row.issue_date }}"
-                            data-due="{{ row.due_date or '' }}"
-                            data-amount="{{ row.amount or 0 }}"
-                            data-status="{{ row.status }}"
-                            data-notes="{{ (row.notes or '')|e }}"
-                            onclick="openInvoiceModal(this)">Edit</button>
-{% endif %}
+                            <button type="button" class="btn-sm"
+                              data-id="{{ row.id }}"
+                              data-invoice="{{ row.invoice_no|e }}"
+                              data-client="{{ row.client_name|e }}"
+                              data-project="{{ (row.project_code or '')|e }}"
+                              data-issue="{{ row.issue_date }}"
+                              data-due="{{ row.due_date or '' }}"
+                              data-amount="{{ row.amount or 0 }}"
+                              data-status="{{ row.status }}"
+                              data-notes="{{ (row.notes or '')|e }}"
+                              onclick="openInvoiceModal(this)">Edit</button>
+                          {% endif %}
+                          {% if row.status == 'Draft' and ('*' in g.admin_permissions or 'accounts.approve' in g.admin_permissions) %}
+                            <button type="button" class="btn-sm" onclick="transitionInvoice({{ row.id }}, 'Pending')">Issue</button>
+                          {% elif row.status in ['Pending', 'Overdue'] and ('*' in g.admin_permissions or 'accounts.approve' in g.admin_permissions) %}
+                            <button type="button" class="btn-sm" onclick="transitionInvoice({{ row.id }}, 'Paid')">Mark paid</button>
+                          {% endif %}
                           {% if row.status == 'Draft' and ('*' in g.admin_permissions or 'accounts.delete' in g.admin_permissions) %}
-<button type="button" class="btn-sm danger" {% if row.status == 'Draft' and ('*' in g.admin_permissions or 'accounts.approve' in g.admin_permissions) %}
-                        <button type="button" class="btn-sm" onclick="transitionInvoice({{ row.id }}, 'Pending')">Issue</button>
-                      {% elif row.status in ['Pending', 'Overdue'] and ('*' in g.admin_permissions or 'accounts.approve' in g.admin_permissions) %}
-                        <button type="button" class="btn-sm" onclick="transitionInvoice({{ row.id }}, 'Paid')">Mark paid</button>
-                      {% endif %}
-                      onclick="deleteInvoice({{ row.id }})">Delete</button>
-{% endif %}
+                            <button type="button" class="btn-sm danger" onclick="deleteInvoice({{ row.id }})">Delete</button>
+                          {% endif %}
                         </div>
                       </td>
                     </tr>
