@@ -60,6 +60,8 @@ DEFAULT_ROLES = [
     ("Finance Officer", "Financial oversight, approvals, and exports."),
     ("Accounts Officer", "Billing, invoices, and accounting records."),
     ("HR/Admin", "Employees, departments, users, and notifications."),
+    ("Accountant", "Accounting records, billing and financial reporting."),
+    ("Executive", "Read-only business oversight and reporting."),
     ("Client/Consultant", "Restricted read-only project and document visibility."),
 ]
 
@@ -143,6 +145,21 @@ ROLE_TEMPLATES = {
         ("Department Management", ["view", "create", "edit"]),
         ("Notifications", ["view", "manage"]),
         ("Reports & Analytics", ["view", "export"]),
+    ],
+    "Accountant": [
+        ("Accounts & Billing", ["view", "create", "edit", "export"]),
+        ("Financial Management", ["view", "view_reports"]),
+        ("Client & Consultant Management", ["view"]),
+        ("Contractor & Supplier Management", ["view"]),
+        ("Notifications", ["view"]),
+    ],
+    "Executive": [
+        ("Project Management", ["view"]),
+        ("Progress Management", ["view"]),
+        ("Financial Management", ["view_reports"]),
+        ("Accounts & Billing", ["view"]),
+        ("Reports & Analytics", ["view", "export"]),
+        ("Notifications", ["view"]),
     ],
     "Client/Consultant": [
         ("Project Management", ["view"]),
