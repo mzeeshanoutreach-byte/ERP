@@ -441,8 +441,10 @@ def user_management():
                     insert_vals = [full_name, email, pw_hash, role, is_active]
 
                     if "employee_id" in u_cols:
+                        # Identity linking is performed by the reciprocal
+                        # helper after the user row exists.
                         insert_cols.append("employee_id")
-                        insert_vals.append(employee_id)
+                        insert_vals.append(None)
                     if "department" in u_cols:
                         insert_cols.append("department")
                         insert_vals.append(department)
@@ -463,11 +465,13 @@ def user_management():
                     )
                     new_id = cursor.lastrowid
 
-                    if employee_id and has_emp_table:
-                        cursor.execute(
-                            "UPDATE employees SET user_id = %s WHERE id = %s AND (user_id IS NULL OR user_id = %s)",
-                            (new_id, employee_id, new_id),
-                        )
+                    if employee_id and has_emp_table and "employee_id" in u_cols:
+                        try:
+                            _sync_employee_user_link(cursor, employee_id, new_id)
+                        except ValueError as exc:
+                            conn.rollback()
+                            flash(str(exc), "danger")
+                            return redirect(url_for("admin.user_management"))
 
                     _sync_project_assignments(cursor, new_id, project_ids)
 
@@ -493,7 +497,7 @@ def user_management():
                     flash("Invalid user selected for update.", "danger")
                     return redirect(url_for("admin.user_management"))
 
-                cursor.execute("SELECT id, email, role FROM users WHERE id = %s", (user_id,))
+                cursor.execute("SELECT id, email, role FROM users WHERE id = %s FOR UPDATE", (user_id,))
                 if not cursor.fetchone():
                     flash("User not found.", "danger")
                     return redirect(url_for("admin.user_management"))
@@ -517,9 +521,6 @@ def user_management():
 
                 sets = ["full_name = %s", "email = %s", "role = %s", "is_active = %s"]
                 params = [full_name, email, role, 1 if account_status == "Active" else 0]
-                if "employee_id" in u_cols:
-                    sets.append("employee_id = %s")
-                    params.append(employee_id)
                 if "department" in u_cols:
                     sets.append("department = %s")
                     params.append(department)
@@ -539,10 +540,13 @@ def user_management():
                 params.append(user_id)
                 cursor.execute(f"UPDATE users SET {', '.join(sets)} WHERE id = %s", tuple(params))
 
-                if has_emp_table:
-                    cursor.execute("UPDATE employees SET user_id = NULL WHERE user_id = %s", (user_id,))
-                    if employee_id:
-                        cursor.execute("UPDATE employees SET user_id = %s WHERE id = %s", (user_id, employee_id))
+                if has_emp_table and "employee_id" in u_cols:
+                    try:
+                        _sync_employee_user_link(cursor, employee_id, user_id)
+                    except ValueError as exc:
+                        conn.rollback()
+                        flash(str(exc), "danger")
+                        return redirect(url_for("admin.user_management"))
 
                 _sync_project_assignments(cursor, user_id, project_ids)
                 _write_audit(
