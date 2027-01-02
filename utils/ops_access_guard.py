@@ -35,6 +35,7 @@ OPS_ACTION_PERMISSIONS = {
     "ops_overview.ops_vo_status_api": "contracts.approve",
     "ops_overview.ops_schedule_task_create_api": "schedules.create",
     "ops_overview.ops_schedule_task_progress_api": "progress.edit",
+    "ops_overview.ops_schedule_task_assign_wbs_api": "schedules.edit",
     "ops_overview.ops_mr_create_api": "procurement.create",
     "ops_overview.ops_mr_status_api": "procurement.approve",
     "ops_overview.ops_rfq_create_api": "procurement.create",
