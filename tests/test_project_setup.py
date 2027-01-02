@@ -874,11 +874,17 @@ def test_admin_routes_resolve_least_privilege_module_and_action_permissions():
         "admin.delete_invoice_billing_api", "DELETE"
     ) == "accounts.delete"
     assert resolve_admin_permission(
-        "admin.save_procurement_api", "POST", json_data={"status": "Approved"}
+        "admin.save_procurement_api", "POST", json_data={"id": 11, "status": "Approved"}
     ) == "procurement.approve"
     assert resolve_admin_permission(
         "admin.save_procurement_api", "POST", json_data={"status": "Pending"}
     ) == "procurement.create"
+    assert resolve_admin_permission(
+        "admin.save_finance_transaction_api", "POST", json_data={"status": "Draft"}
+    ) == "finance.create"
+    assert resolve_admin_permission(
+        "admin.save_finance_transaction_api", "POST", json_data={"status": "Cleared"}
+    ) == "finance.approve"
     assert resolve_admin_permission("admin.user_management", "GET") is None
     assert resolve_admin_permission("admin.save_store_item_api", "POST", json_data={}) is None
     assert resolve_admin_permission("admin.unknown_endpoint", "GET") is None
