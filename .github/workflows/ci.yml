@@ -139,6 +139,20 @@ jobs:
 
               # Simulate a pre-procurement-lifecycle installation before 0008.
               cursor.execute("DROP TABLE IF EXISTS ops_supplier_invoices")
+              # Return schedule tables to the pre-WBS baseline before migration 0010.
+              cursor.execute(
+                  """
+                  ALTER TABLE ops_schedule_tasks
+                    DROP FOREIGN KEY fk_ops_schedule_wbs_node,
+                    DROP FOREIGN KEY fk_ops_schedule_predecessor,
+                    DROP INDEX idx_ops_schedule_wbs_node,
+                    DROP INDEX idx_ops_schedule_predecessor,
+                    DROP COLUMN wbs_node_id,
+                    DROP COLUMN weight_percent,
+                    DROP COLUMN predecessor_task_id
+                  """
+              )
+              cursor.execute("DROP TABLE ops_wbs_nodes")
               for table in (
                   "ops_goods_receipt_items",
                   "ops_goods_receipts",
@@ -189,6 +203,7 @@ jobs:
                   Path("database/migrations/0007_operations_rbac.sql"),
                   Path("database/migrations/0008_procurement_lifecycle.sql"),
                   Path("database/migrations/0009_supplier_invoice_finance_match.sql"),
+                  Path("database/migrations/0010_wbs_hierarchy_weighted_progress.sql"),
               )
               for migration in migrations:
                   sql = "\n".join(
@@ -254,6 +269,7 @@ jobs:
                   "ops_goods_receipts",
                   "ops_goods_receipt_items",
                   "ops_supplier_invoices",
+                  "ops_wbs_nodes",
               ):
                   cursor.execute(
                       """
@@ -265,6 +281,10 @@ jobs:
                   )
                   assert cursor.fetchone()["table_count"] == 1, table
 
+              cursor.execute(
+                  "SELECT wbs_node_id, weight_percent, predecessor_task_id FROM ops_schedule_tasks LIMIT 0"
+              )
+              cursor.fetchall()
               cursor.execute("SELECT session_version FROM users LIMIT 0")
               cursor.fetchall()
               cursor.execute(
