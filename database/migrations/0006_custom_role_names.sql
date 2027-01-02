@@ -8,7 +8,8 @@ ALTER TABLE users
     MODIFY COLUMN role VARCHAR(100) NOT NULL DEFAULT 'Site Engineer';
 
 UPDATE users
-SET role = 'System Administrator'
+SET role = 'System Administrator',
+    session_version = session_version + 1
 WHERE LOWER(TRIM(role)) = 'admin';
 
 INSERT IGNORE INTO roles (role_name, description, is_system_role)
