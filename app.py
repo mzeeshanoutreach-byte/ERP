@@ -103,6 +103,10 @@ def readyz():
         cursor.fetchall()
         cursor.execute("SELECT id FROM ops_inventory_movements LIMIT 0")
         cursor.fetchall()
+        cursor.execute("SELECT id FROM ops_purchase_orders LIMIT 0")
+        cursor.fetchall()
+        cursor.execute("SELECT id FROM ops_supplier_invoices LIMIT 0")
+        cursor.fetchall()
         response = jsonify({"status": "ready", "database": "available", "schema": "compatible"})
         response.headers["Cache-Control"] = "no-store"
         return response, 200
