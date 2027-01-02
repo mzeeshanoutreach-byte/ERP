@@ -1219,11 +1219,20 @@ def test_weighted_wbs_hierarchy_and_predecessor_controls(mysql_case):
     assert task_b.status_code == 200, task_b.get_data(as_text=True)
     task_b_id = task_b.get_json()["id"]
 
-    # A WBS baseline cannot be edited across project boundaries.
-    blocked_foreign_update = client_a.post(
-        f"/operations/api/wbs-nodes/{child_b_id}/update",
-        json={"node_name": "Tampered", "weight_percent": "100", "sort_order": 0},
+    # A WBS node in project B cannot be edited through project A's session.
+    foreign_root = client_b.post(
+        "/operations/api/wbs-nodes",
+        json={
+            "project_code": code_b, "wbs_code": "9",
+            "node_name": "Project B WBS", "weight_percent": "100",
+        },
         headers=headers_b,
+    )
+    assert foreign_root.status_code == 200, foreign_root.get_data(as_text=True)
+    blocked_foreign_update = client_a.post(
+        f"/operations/api/wbs-nodes/{foreign_root.get_json()['id']}/update",
+        json={"node_name": "Tampered", "weight_percent": "100", "sort_order": 0},
+        headers=headers_a,
     )
     assert blocked_foreign_update.status_code == 403
 
