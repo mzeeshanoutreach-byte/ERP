@@ -85,7 +85,12 @@ def resolve_admin_permission(endpoint: str | None, method: str, form=None, json_
             }.get(action)
 
         if endpoint == "admin.roles_permissions":
-            return "roles.create"
+            action = (form.get("form_type") or "").strip()
+            return {
+                "seed_default_roles": None,
+                "delete_role": "roles.delete",
+                "edit_role": "roles.edit",
+            }.get(action, "roles.create")
 
         if endpoint == "admin.create_role":
             return "roles.create"
