@@ -1421,6 +1421,118 @@ def test_legacy_schedule_tasks_are_preserved_until_mapped_to_wbs(mysql_case):
     assert "still need WBS assignment" not in after_body
 
 
+
+
+def test_department_crud_protects_employee_references_and_writes_audit(mysql_case):
+    client, headers = _client(mysql_case, "admin")
+    suffix = mysql_case["suffix"]
+    original_name = f"Acceptance Department {suffix}"
+    renamed_name = f"Acceptance Dept Renamed {suffix}"
+    employee_code = f"DEPT-{suffix}"
+
+    created = client.post(
+        "/admin/departments",
+        data={
+            "form_type": "save_department",
+            "department_name": original_name,
+            "department_head": "Acceptance Department Lead",
+            "description": "Created by department lifecycle acceptance test.",
+            "is_active": "on",
+        },
+        headers=headers,
+    )
+    assert created.status_code == 302
+    department = _db_row(
+        "SELECT id, department_name, status FROM departments WHERE department_name=%s",
+        (original_name,),
+    )
+    assert department and department["status"] == "Active"
+    department_id = department["id"]
+
+    connection = _connect()
+    cursor = connection.cursor()
+    try:
+        cursor.execute(
+            """
+            INSERT INTO employees
+                (employee_code, full_name, department, designation, status)
+            VALUES (%s, %s, %s, %s, 'Active')
+            """,
+            (employee_code, f"Acceptance Department Employee {suffix}", original_name, "Coordinator"),
+        )
+        connection.commit()
+    finally:
+        cursor.close()
+        connection.close()
+
+    blocked_delete = client.delete(
+        f"/admin/api/departments/{department_id}",
+        headers={**headers, "Accept": "application/json"},
+    )
+    assert blocked_delete.status_code == 409
+    assert blocked_delete.get_json()["ok"] is False
+    assert _db_row("SELECT id FROM departments WHERE id=%s", (department_id,)) is not None
+
+    updated = client.post(
+        "/admin/departments",
+        data={
+            "form_type": "save_department",
+            "dept_id": str(department_id),
+            "department_name": renamed_name,
+            "department_head": "Acceptance Department Lead",
+            "description": "Renamed with employee reference migration.",
+            "is_active": "on",
+        },
+        headers=headers,
+    )
+    assert updated.status_code == 302
+    assert _db_row(
+        "SELECT department FROM employees WHERE employee_code=%s",
+        (employee_code,),
+    )["department"] == renamed_name
+    assert _db_row(
+        "SELECT department_name FROM departments WHERE id=%s",
+        (department_id,),
+    )["department_name"] == renamed_name
+
+    audit = _db_row(
+        """
+        SELECT COUNT(*) AS total
+        FROM audit_logs
+        WHERE target_record = %s
+          AND action IN ('CREATE_DEPARTMENT', 'UPDATE_DEPARTMENT')
+        """,
+        (str(department_id),),
+    )
+    assert int(audit["total"]) >= 2
+
+    connection = _connect()
+    cursor = connection.cursor()
+    try:
+        cursor.execute(
+            "UPDATE employees SET department = 'General' WHERE employee_code = %s",
+            (employee_code,),
+        )
+        connection.commit()
+    finally:
+        cursor.close()
+        connection.close()
+
+    deleted = client.delete(
+        f"/admin/api/departments/{department_id}",
+        headers={**headers, "Accept": "application/json"},
+    )
+    assert deleted.status_code == 200, deleted.get_data(as_text=True)
+    assert deleted.get_json()["ok"] is True
+    assert _db_row("SELECT id FROM departments WHERE id=%s", (department_id,)) is None
+
+    delete_audit = _db_row(
+        "SELECT COUNT(*) AS total FROM audit_logs WHERE target_record=%s AND action='DELETE_DEPARTMENT'",
+        (str(department_id),),
+    )
+    assert int(delete_audit["total"]) == 1
+
+
 def test_concurrent_inventory_issues_are_serialized_and_never_go_negative(mysql_case):
     project_code = mysql_case["projects"]["pm_a"]["code"]
     sku_code = f"SKU-{mysql_case['suffix']}"
