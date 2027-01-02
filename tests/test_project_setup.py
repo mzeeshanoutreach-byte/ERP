@@ -6,6 +6,8 @@ from pathlib import Path
 
 from jinja2 import Environment
 
+from utils.admin_access import resolve_admin_permission
+
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -851,3 +853,52 @@ def test_operational_templates_do_not_prefill_stale_demo_dates_or_kpi_counts():
     assert "value=\"2026-12-27\"" not in quality_safety
     assert "100% operational" not in departments
     assert "dept_stats.total_depts if dept_stats else 6" not in departments
+
+
+def test_admin_routes_resolve_least_privilege_module_and_action_permissions():
+    assert resolve_admin_permission("admin.employees_management", "GET") == "employees.view"
+    assert resolve_admin_permission(
+        "admin.employees_management", "POST", form={"form_type": "create_employee"}
+    ) == "employees.create"
+    assert resolve_admin_permission(
+        "admin.employees_management", "POST", form={"form_type": "update_employee"}
+    ) == "employees.edit"
+    assert resolve_admin_permission(
+        "admin.employees_management", "POST", form={"form_type": "link_user"}
+    ) is None
+    assert resolve_admin_permission("admin.invoices_billing", "GET") == "accounts.view"
+    assert resolve_admin_permission(
+        "admin.save_invoice_billing_api", "POST", json_data={"id": 23}
+    ) == "accounts.edit"
+    assert resolve_admin_permission(
+        "admin.delete_invoice_billing_api", "DELETE"
+    ) == "accounts.delete"
+    assert resolve_admin_permission(
+        "admin.save_procurement_api", "POST", json_data={"status": "Approved"}
+    ) == "procurement.approve"
+    assert resolve_admin_permission(
+        "admin.save_procurement_api", "POST", json_data={"status": "Pending"}
+    ) == "procurement.create"
+    assert resolve_admin_permission("admin.user_management", "GET") is None
+    assert resolve_admin_permission("admin.save_store_item_api", "POST", json_data={}) is None
+    assert resolve_admin_permission("admin.unknown_endpoint", "GET") is None
+
+
+def test_admin_routes_use_action_level_guard_and_not_legacy_users_manage_gate():
+    admin = (ROOT / "routes" / "admin_routes.py").read_text(encoding="utf-8")
+    assert "def admin_action_required(" in admin
+    assert "resolve_admin_permission(" in admin
+    assert "permission_required" not in admin
+    assert "users.manage" not in admin
+    assert "@admin_required" not in admin
+
+
+def test_finance_create_permission_is_seeded_for_finance_officer():
+    rbac = (ROOT / "utils" / "rbac_setup.py").read_text(encoding="utf-8")
+    migration = (ROOT / "database" / "migrations" / "0005_finance_create_permission.sql").read_text(encoding="utf-8")
+    assert '"Financial Management": ["view", "create", "view_reports", "approve", "export"]' in rbac
+    assert "finance.create" in rbac
+    assert "Finance Officer" in rbac
+    assert "finance.create" in migration
+    assert "INSERT IGNORE INTO role_permissions" in migration
+
