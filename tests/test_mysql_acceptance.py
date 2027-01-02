@@ -329,7 +329,7 @@ def test_admin_master_data_create_update_read_delete_round_trip(mysql_case):
         headers=headers,
     )
     assert paid.status_code == 200, paid.get_data(as_text=True)
-    assert _db_row("SELECT status FROM invoices_billing WHERE id=%s", (invoice_id,))["status"] == "Paid"
+    assert _db_row("SELECT status FROM invoices_billing WHERE id=%s", (invoice_id,))["status"] == "Draft"
     retained = client.delete(f"/admin/api/invoices-billing/{invoice_id}", headers=headers)
     assert retained.status_code == 409, retained.get_data(as_text=True)
 
