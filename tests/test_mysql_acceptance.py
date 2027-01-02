@@ -10,7 +10,7 @@ import os
 import secrets
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 from werkzeug.security import generate_password_hash
@@ -118,6 +118,36 @@ def mysql_case(monkeypatch):
                 """,
                 codes,
             )
+            clean.execute(
+                """
+                DELETE FROM ops_goods_receipt_items
+                WHERE receipt_id IN (
+                    SELECT id FROM ops_goods_receipts WHERE project_code IN (%s, %s)
+                )
+                """,
+                codes,
+            )
+            clean.execute("DELETE FROM ops_goods_receipts WHERE project_code IN (%s, %s)", codes)
+            clean.execute(
+                """
+                DELETE FROM ops_purchase_order_items
+                WHERE po_id IN (
+                    SELECT id FROM ops_purchase_orders WHERE project_code IN (%s, %s)
+                )
+                """,
+                codes,
+            )
+            clean.execute("DELETE FROM ops_purchase_orders WHERE project_code IN (%s, %s)", codes)
+            clean.execute(
+                """
+                DELETE FROM ops_supplier_quotations
+                WHERE rfq_id IN (
+                    SELECT id FROM ops_procurement_rfqs WHERE project_code IN (%s, %s)
+                )
+                """,
+                codes,
+            )
+            clean.execute("DELETE FROM ops_procurement_rfqs WHERE project_code IN (%s, %s)", codes)
             clean.execute("DELETE FROM ops_contracts WHERE project_code IN (%s, %s)", codes)
             clean.execute(
                 "DELETE FROM ops_inventory_movements WHERE project_code IN (%s, %s)",
@@ -673,12 +703,12 @@ def test_material_request_quality_log_and_variation_workflows(mysql_case):
     )
     assert material.status_code == 200, material.get_data(as_text=True)
     mr = _db_row("SELECT id FROM ops_material_requests WHERE mr_no=%s", (f"MR-{suffix}",))
-    bypass_approval = client.post(
+    bypass_po_issue = client.post(
         f"/operations/api/material-requests/{mr['id']}/status",
         json={"status": "PO Issued", "po_ref": f"PO-{suffix}"},
         headers=headers,
     )
-    assert bypass_approval.status_code == 409
+    assert bypass_po_issue.status_code == 400
 
     mr_status = client.post(
         f"/operations/api/material-requests/{mr['id']}/status",
@@ -687,20 +717,6 @@ def test_material_request_quality_log_and_variation_workflows(mysql_case):
     )
     assert mr_status.status_code == 200
     assert _db_row("SELECT status FROM ops_material_requests WHERE id=%s", (mr["id"],))["status"] == "Approved"
-
-    missing_po = client.post(
-        f"/operations/api/material-requests/{mr['id']}/status",
-        json={"status": "PO Issued"},
-        headers=headers,
-    )
-    assert missing_po.status_code == 400
-    issued_po = client.post(
-        f"/operations/api/material-requests/{mr['id']}/status",
-        json={"status": "PO Issued", "po_ref": f"PO-{suffix}"},
-        headers=headers,
-    )
-    assert issued_po.status_code == 200
-    assert _db_row("SELECT status, po_ref FROM ops_material_requests WHERE id=%s", (mr["id"],))["status"] == "PO Issued"
     reopen = client.post(
         f"/operations/api/material-requests/{mr['id']}/status",
         json={"status": "Pending"},
@@ -770,6 +786,212 @@ def test_material_request_quality_log_and_variation_workflows(mysql_case):
         headers=headers,
     )
     assert reverse_decision.status_code == 409
+
+
+
+
+def test_procurement_rfq_competitive_quotes_po_and_partial_goods_receipt(mysql_case):
+    client, headers = _client(mysql_case, "pm_a")
+    project_code = mysql_case["projects"]["pm_a"]["code"]
+    suffix = mysql_case["suffix"]
+    due_date = date.today() + timedelta(days=14)
+    valid_until = date.today() + timedelta(days=30)
+
+    connection = _connect()
+    cursor = connection.cursor()
+    suppliers = []
+    try:
+        for label in ("A", "B"):
+            cursor.execute(
+                """
+                INSERT INTO contractors_suppliers
+                    (name, type, contact, email, status, notes)
+                VALUES (%s, 'Supplier', %s, %s, 'Active', %s)
+                """,
+                (
+                    f"Acceptance Supplier {label} {suffix}",
+                    f"0300000{len(suppliers):04d}",
+                    f"supplier-{label}-{suffix}@example.invalid",
+                    "Created by the procurement workflow acceptance test.",
+                ),
+            )
+            suppliers.append(cursor.lastrowid)
+        connection.commit()
+    finally:
+        cursor.close()
+        connection.close()
+
+    material = client.post(
+        "/operations/api/material-requests",
+        json={
+            "mr_no": f"MR-SUP-{suffix}",
+            "project_code": project_code,
+            "item_name": "Acceptance reinforcement bar",
+            "unit": "tonnes",
+            "qty": "10.00",
+            "estimated_cost": "125000.00",
+            "priority": "Urgent",
+        },
+        headers=headers,
+    )
+    assert material.status_code == 200, material.get_data(as_text=True)
+    mr_id = _db_row(
+        "SELECT id FROM ops_material_requests WHERE mr_no = %s",
+        (f"MR-SUP-{suffix}",),
+    )["id"]
+
+    approval = client.post(
+        f"/operations/api/material-requests/{mr_id}/status",
+        json={"status": "Approved"},
+        headers=headers,
+    )
+    assert approval.status_code == 200, approval.get_data(as_text=True)
+
+    # A rejected/unapproved request cannot enter competitive sourcing.
+    other_mr = client.post(
+        "/operations/api/material-requests",
+        json={
+            "mr_no": f"MR-NOAPPROVE-{suffix}", "project_code": project_code,
+            "item_name": "Unapproved item", "unit": "Nos", "qty": 1,
+            "estimated_cost": 100, "priority": "Normal",
+        },
+        headers=headers,
+    )
+    assert other_mr.status_code == 200
+    other_id = _db_row("SELECT id FROM ops_material_requests WHERE mr_no=%s", (f"MR-NOAPPROVE-{suffix}",))["id"]
+    premature_rfq = client.post(
+        f"/operations/api/material-requests/{other_id}/rfq",
+        json={"rfq_no": f"RFQ-BLOCK-{suffix}", "quote_due_date": due_date.isoformat()},
+        headers=headers,
+    )
+    assert premature_rfq.status_code == 409
+
+    rfq = client.post(
+        f"/operations/api/material-requests/{mr_id}/rfq",
+        json={"rfq_no": f"RFQ-{suffix}", "quote_due_date": due_date.isoformat()},
+        headers=headers,
+    )
+    assert rfq.status_code == 200, rfq.get_data(as_text=True)
+    rfq_id = rfq.get_json()["id"]
+    assert _db_row("SELECT status FROM ops_material_requests WHERE id=%s", (mr_id,))["status"] == "RFQ Issued"
+
+    quote_a = client.post(
+        f"/operations/api/rfqs/{rfq_id}/quotations",
+        json={
+            "quote_no": f"Q-A-{suffix}", "supplier_id": suppliers[0],
+            "quoted_qty": "10.00", "unit_price": "12000.00", "tax_percent": "17.00",
+            "delivery_days": 6, "valid_until": valid_until.isoformat(),
+            "payment_terms": "30 days", "notes": "Higher evaluated price.",
+        },
+        headers=headers,
+    )
+    assert quote_a.status_code == 200, quote_a.get_data(as_text=True)
+    quote_b = client.post(
+        f"/operations/api/rfqs/{rfq_id}/quotations",
+        json={
+            "quote_no": f"Q-B-{suffix}", "supplier_id": suppliers[1],
+            "quoted_qty": "10.00", "unit_price": "10000.00", "tax_percent": "17.00",
+            "delivery_days": 8, "valid_until": valid_until.isoformat(),
+            "payment_terms": "15 days", "notes": "Best evaluated price.",
+        },
+        headers=headers,
+    )
+    assert quote_b.status_code == 200, quote_b.get_data(as_text=True)
+    quote_b_id = quote_b.get_json()["id"]
+
+    too_small = client.post(
+        f"/operations/api/rfqs/{rfq_id}/quotations",
+        json={
+            "quote_no": f"Q-SHORT-{suffix}", "supplier_id": suppliers[0],
+            "quoted_qty": "9.00", "unit_price": "9000.00", "tax_percent": "0",
+            "delivery_days": 2, "valid_until": valid_until.isoformat(),
+        },
+        headers=headers,
+    )
+    assert too_small.status_code == 400
+
+    awarded = client.post(
+        f"/operations/api/rfqs/{rfq_id}/award",
+        json={"quotation_id": quote_b_id, "po_no": f"PO-{suffix}"},
+        headers=headers,
+    )
+    assert awarded.status_code == 200, awarded.get_data(as_text=True)
+    po_id = awarded.get_json()["id"]
+    assert awarded.get_json()["total_amount"] == "117000.00"
+    assert _db_row("SELECT status FROM ops_procurement_rfqs WHERE id=%s", (rfq_id,))["status"] == "Awarded"
+    assert _db_row("SELECT status FROM ops_supplier_quotations WHERE id=%s", (quote_b_id,))["status"] == "Selected"
+    quote_a_id = quote_a.get_json()["id"]
+    assert _db_row("SELECT status FROM ops_supplier_quotations WHERE id=%s", (quote_a_id,))["status"] == "Not Selected"
+    assert _db_row("SELECT status, po_ref FROM ops_material_requests WHERE id=%s", (mr_id,))["status"] == "PO Issued"
+
+    late_quote = client.post(
+        f"/operations/api/rfqs/{rfq_id}/quotations",
+        json={
+            "quote_no": f"Q-LATE-{suffix}", "supplier_id": suppliers[0],
+            "quoted_qty": "10", "unit_price": "9000", "tax_percent": "0",
+            "delivery_days": 3, "valid_until": valid_until.isoformat(),
+        },
+        headers=headers,
+    )
+    assert late_quote.status_code == 409
+
+    first_receipt = client.post(
+        f"/operations/api/purchase-orders/{po_id}/goods-receipts",
+        json={
+            "grn_no": f"GRN-1-{suffix}", "delivery_note": f"DN-1-{suffix}",
+            "quantity_received": "6.00", "quantity_accepted": "5.00",
+            "quantity_rejected": "1.00", "notes": "One tonne rejected during inspection.",
+        },
+        headers=headers,
+    )
+    assert first_receipt.status_code == 200, first_receipt.get_data(as_text=True)
+    assert first_receipt.get_json()["purchase_order_status"] == "Partially Received"
+
+    po_item = _db_row(
+        "SELECT id, inventory_item_id, received_qty FROM ops_purchase_order_items WHERE po_id=%s",
+        (po_id,),
+    )
+    assert float(po_item["received_qty"]) == 5.0
+    stock = _db_row(
+        "SELECT stock_qty, project_code FROM ops_inventory_items WHERE id=%s",
+        (po_item["inventory_item_id"],),
+    )
+    assert float(stock["stock_qty"]) == 5.0
+    assert stock["project_code"] == project_code
+    assert _db_row(
+        "SELECT COUNT(*) AS movements FROM ops_inventory_movements WHERE item_id=%s AND movement_type='Receipt'",
+        (po_item["inventory_item_id"],),
+    )["movements"] == 1
+
+    second_receipt = client.post(
+        f"/operations/api/purchase-orders/{po_id}/goods-receipts",
+        json={
+            "grn_no": f"GRN-2-{suffix}", "delivery_note": f"DN-2-{suffix}",
+            "quantity_received": "5.00", "quantity_accepted": "5.00",
+            "quantity_rejected": "0.00", "notes": "Replacement delivery accepted.",
+        },
+        headers=headers,
+    )
+    assert second_receipt.status_code == 200, second_receipt.get_data(as_text=True)
+    assert second_receipt.get_json()["purchase_order_status"] == "Received"
+    assert float(_db_row("SELECT stock_qty FROM ops_inventory_items WHERE id=%s", (po_item["inventory_item_id"],))["stock_qty"]) == 10.0
+    assert float(_db_row("SELECT received_qty FROM ops_purchase_order_items WHERE id=%s", (po_item["id"],))["received_qty"]) == 10.0
+    assert _db_row("SELECT status FROM ops_material_requests WHERE id=%s", (mr_id,))["status"] == "Received"
+    assert _db_row("SELECT status FROM ops_purchase_orders WHERE id=%s", (po_id,))["status"] == "Received"
+    assert _db_row(
+        "SELECT COUNT(*) AS movements FROM ops_inventory_movements WHERE item_id=%s AND movement_type='Receipt'",
+        (po_item["inventory_item_id"],),
+    )["movements"] == 2
+
+    excess = client.post(
+        f"/operations/api/purchase-orders/{po_id}/goods-receipts",
+        json={
+            "grn_no": f"GRN-EXCESS-{suffix}", "quantity_received": "0.01",
+            "quantity_accepted": "0.01", "quantity_rejected": "0",
+        },
+        headers=headers,
+    )
+    assert excess.status_code == 409
 
 
 def test_concurrent_inventory_issues_are_serialized_and_never_go_negative(mysql_case):
