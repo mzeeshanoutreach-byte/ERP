@@ -17,7 +17,6 @@ ADMIN_VIEW_PERMISSIONS = {
     "admin.invoices_billing": "accounts.view",
     "admin.accounts_management": "accounts.view",
     "admin.procurement_management": "procurement.view",
-    "admin.store_management": "inventory.view",
     "admin.reports_analytics": "reports.view",
     "admin.audit_logs": "audit.view",
 }
