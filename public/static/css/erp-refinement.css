@@ -551,7 +551,13 @@ body.erp-auth-page {
 .erp-auth-page .btn-pri { background: var(--erp-brand); }
 @media (max-width: 900px) {
   .erp-auth-page .page-shell { grid-template-columns: minmax(0, 1fr); }
-  .erp-auth-page .left-pane { min-height: 250px; padding: 27px 26px; gap: 28px; }
+  .erp-auth-page .left-pane {
+    display: flex;
+    flex-direction: column;
+    min-height: 250px;
+    padding: 27px 26px;
+    gap: 28px;
+  }
   .erp-auth-page .left-main h1 { font-size: clamp(28px, 7vw, 38px); }
   .erp-auth-page .left-foot { display: none; }
   .erp-auth-page .right-pane { padding: 26px 18px 36px; }
