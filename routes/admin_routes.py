@@ -79,6 +79,7 @@ def admin_action_required(fn):
             request.method,
             form=request.form,
             json_data=request.get_json(silent=True) or {},
+            role=None,
         )
         try:
             conn = get_db_connection()
@@ -92,6 +93,13 @@ def admin_action_required(fn):
                 return redirect(url_for("auth.login"))
 
             role = " ".join(str(account.get("role") or "").lower().replace("_", " ").replace("-", " ").split())
+            permission_key = resolve_admin_permission(
+                request.endpoint,
+                request.method,
+                form=request.form,
+                json_data=request.get_json(silent=True) or {},
+                role=account.get("role"),
+            )
             if role in ADMIN_ROLES:
                 g.admin_permissions = {"*"}
                 allowed = True
