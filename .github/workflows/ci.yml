@@ -104,7 +104,7 @@ jobs:
           cursor = connection.cursor(dictionary=True)
           try:
               # Simulate an existing installation immediately before migrations
-              # 0003 and 0004, while retaining all other production baseline tables.
+              # 0003–0005, while retaining all other production baseline tables.
               cursor.execute("ALTER TABLE users DROP COLUMN session_version")
               cursor.execute("DROP TABLE ops_inventory_movements")
               cursor.execute(
@@ -118,9 +118,25 @@ jobs:
               item_id = cursor.lastrowid
               connection.commit()
 
+              # Seed an existing-style RBAC catalogue, then remove the new
+              # finance-create grant to prove migration 0005 restores it.
+              from utils.rbac_setup import seed_rbac
+              seed_rbac(apply_default_role_templates=True)
+              cursor.execute(
+                  """
+                  DELETE rp FROM role_permissions rp
+                  JOIN roles r ON r.id = rp.role_id
+                  JOIN permissions p ON p.id = rp.permission_id
+                  WHERE r.role_name = 'Finance Officer'
+                    AND p.perm_key = 'finance.create'
+                  """
+              )
+              connection.commit()
+
               migrations = (
                   Path("database/migrations/0003_inventory_movement_ledger.sql"),
                   Path("database/migrations/0004_session_version_revocation.sql"),
+                  Path("database/migrations/0005_finance_create_permission.sql"),
               )
               for migration in migrations:
                   sql = "\n".join(
@@ -169,6 +185,17 @@ jobs:
               assert cursor.fetchone()["movement_count"] == 1
               cursor.execute("SELECT session_version FROM users LIMIT 0")
               cursor.fetchall()
+              cursor.execute(
+                  """
+                  SELECT COUNT(*) AS granted
+                  FROM roles r
+                  JOIN role_permissions rp ON rp.role_id = r.id
+                  JOIN permissions p ON p.id = rp.permission_id
+                  WHERE r.role_name = 'Finance Officer'
+                    AND p.perm_key = 'finance.create'
+                  """
+              )
+              assert cursor.fetchone()["granted"] == 1
 
               cursor.execute("DELETE FROM ops_inventory_movements WHERE item_id = %s", (item_id,))
               cursor.execute("DELETE FROM ops_inventory_items WHERE id = %s", (item_id,))
