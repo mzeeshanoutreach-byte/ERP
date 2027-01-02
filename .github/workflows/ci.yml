@@ -147,6 +147,8 @@ jobs:
                     DROP FOREIGN KEY fk_ops_schedule_predecessor,
                     DROP INDEX idx_ops_schedule_wbs_node,
                     DROP INDEX idx_ops_schedule_predecessor,
+                    DROP INDEX idx_ops_schedule_wbs_project,
+                    DROP INDEX idx_ops_schedule_predecessor_project,
                     DROP INDEX uq_ops_schedule_id_project,
                     DROP COLUMN wbs_node_id,
                     DROP COLUMN weight_percent,
