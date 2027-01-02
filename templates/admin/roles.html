@@ -673,7 +673,7 @@
 {% set changes_list = recent_changes if recent_changes is defined else [] %}
 {% set counts_map = role_user_counts if role_user_counts is defined else {} %}
 {% set q_val = search_q if search_q is defined else '' %}
-{% set full_name = session.get('full_name') or 'System Administrator' %}
+{% set full_name = session.get('full_name') or session.get('email') or 'Team member' %}
 {% set dash_url = url_for('auth.dashboard') %}
 
 <div class="roles-page" id="rolesPageRoot">
@@ -694,12 +694,9 @@
         </form>
       </div>
       <div class="topbar-right">
-        <span class="status-dot">System Online</span>
+        <span class="status-dot">Role access</span>
         <span class="date-chip" id="rolesDatePill"></span>
-        <button type="button" class="bell-btn" aria-label="Notifications">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
-          <span class="bell-badge">1</span>
-        </button>
+
         <span class="profile-trigger">
           <span class="avatar-circle">{{ full_name[:2]|upper }}</span>
           <span>{{ full_name }}</span>
@@ -727,7 +724,7 @@
           <h4>Roles &amp; Permissions</h4>
           <div class="small">Manage role-based access across the ERP system</div>
         </div>
-        <div class="hero-tag">RBAC Active</div>
+        <div class="hero-tag">Access management</div>
       </section>
 
       <!-- === [MODULE: KPI STAT CARDS] === -->
@@ -748,14 +745,14 @@
         </div>
         <div class="kpi-card">
           <div>
-            <div class="small">Active Roles</div>
+            <div class="small">Configured Roles</div>
             <div class="fs-4">{{ active_roles if active_roles is defined else role_list|length }}</div>
           </div>
           <div class="kpi-badge">AC</div>
         </div>
         <div class="kpi-card">
           <div>
-            <div class="small">Customized Permissions</div>
+            <div class="small">Permissions in Use</div>
             <div class="fs-4">{{ customized_permissions_count if customized_permissions_count is defined else 0 }}</div>
           </div>
           <div class="kpi-badge">PM</div>
