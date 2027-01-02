@@ -58,7 +58,7 @@ def _normalize_role():
         or session.get("user_role")
         or ""
     )
-    return " ".join(str(role_raw).lower().replace("_", " ").split())
+    return " ".join(str(role_raw).lower().replace("_", " ").replace("-", " ").split())
 
 
 def is_ops_only_user():
@@ -66,15 +66,18 @@ def is_ops_only_user():
 
 
 def ops_access_required(fn):
+    """Authentication gate; module/action authorization lives in module_required.
+
+    Do not maintain a second hard-coded role allow-list here: custom roles must
+    be able to reach only the modules/actions granted to them in MySQL.
+    """
     @wraps(fn)
     def wrapper(*args, **kwargs):
-        if _normalize_role() in ALLOWED_OPS_ROLES:
-            return fn(*args, **kwargs)
-
-        if request.path.startswith("/operations/api/"):
-            return jsonify({"ok": False, "error": "Access denied for this role."}), 403
-        flash("You do not have access to the Operational Overview dashboard.", "danger")
-        return redirect(url_for("auth.login"))
+        if not session.get("user_id"):
+            if request.path.startswith("/operations/api/") or request.is_json:
+                return jsonify({"ok": False, "error": "Authentication required."}), 401
+            return redirect(url_for("auth.login"))
+        return fn(*args, **kwargs)
 
     return wrapper
 
