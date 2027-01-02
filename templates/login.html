@@ -371,7 +371,7 @@
                 {% endwith %}
 
                 <form id="loginForm" method="POST" action="/login">
-                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    {{ csrf_field() }}
                     <div class="group">
                         <label for="email">Work email</label>
                         <input type="email" id="email" name="email" placeholder="you@company.com" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
@@ -401,7 +401,7 @@
 
     <div id="forgotModal" class="modal-overlay" onclick="closeOnBackdrop(event)">
         <section class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="forgot-title">
-            <h3 id="forgot-title">Request a password reset</h3>
+            <h3 id="forgot-title">Request an account access link</h3>
             <p>Submit a request for administrator review. An administrator can issue a one-time password setup link after reviewing your request.</p>
 
             <div class="group" style="margin-bottom: 12px;">
