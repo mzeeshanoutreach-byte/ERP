@@ -107,6 +107,16 @@ def mysql_case(monkeypatch):
         clean = cleanup.cursor()
         try:
             codes = tuple(project_codes)
+            # Isolated department lifecycle fixture data is not tied to the
+            # project rows created below; remove employee references first.
+            clean.execute(
+                "DELETE FROM employees WHERE employee_code = %s",
+                (f"DEPT-{case['suffix']}",),
+            )
+            clean.execute(
+                "DELETE FROM departments WHERE department_name LIKE %s",
+                (f"%{case['suffix']}",),
+            )
             # Delete children before their parent records so the fixture is safe
             # even when a test stops halfway through a workflow.
             clean.execute(
