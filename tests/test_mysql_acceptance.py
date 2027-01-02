@@ -958,8 +958,18 @@ def test_administrator_role_change_revokes_existing_user_session(mysql_case):
     target_id = mysql_case["users"]["pm_a"]["id"]
 
     changed = admin_client.post(
-        f"/admin/users/{target_id}/role",
-        data={"role": "Planning Engineer"},
+        "/admin/user-management",
+        data={
+            "action_type": "update",
+            "user_id": str(target_id),
+            "full_name": "Acceptance pm_a",
+            "email": mysql_case["users"]["pm_a"]["email"],
+            "role": "Planning Engineer",
+            "account_status": "Active",
+            "department": "",
+            "designation": "",
+            "assigned_projects": [str(mysql_case["projects"]["pm_a"]["id"])],
+        },
         headers=admin_headers,
     )
     assert changed.status_code == 302
