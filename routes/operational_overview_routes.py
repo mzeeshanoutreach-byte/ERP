@@ -1380,7 +1380,7 @@ def ops_schedule_task_create_api():
     project_code = (data.get("project_code") or "").strip()
     wbs_code = " ".join(str(data.get("wbs_code") or "1.0").strip().split())
     task_title = " ".join(str(data.get("task_title") or "").strip().split())
-    owner_role = " ".join(str(data.get("owner_role") or "").strip().split()) or None
+    owner_role = " ".join(str(data.get("owner_role") or "Planning Engineer").strip().split()) or "Planning Engineer"
     try:
         start_date = date.fromisoformat(str(data.get("start_date") or ""))
         due_date = date.fromisoformat(str(data.get("due_date") or ""))
