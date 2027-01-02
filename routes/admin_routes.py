@@ -260,10 +260,17 @@ def user_management():
     conn = None
     cursor = None
     actor_id = session.get("user_id")
+    available_roles = []
 
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT role_name FROM roles ORDER BY role_name ASC")
+        available_roles = [
+            (row.get("role_name") or "").strip()
+            for row in cursor.fetchall() or []
+            if (row.get("role_name") or "").strip()
+        ]
         u_cols = _columns(cursor, "users")
         has_emp_table = _table_exists(cursor, "employees")
         has_upa_table = _table_exists(cursor, "user_project_assignments")
@@ -286,9 +293,15 @@ def user_management():
                 send_invite = request.form.get("send_invite") in {"1", "on", "true"}
                 password = request.form.get("password") or ""
 
-                if not full_name or not email or role not in ALLOWED_ROLES:
-                    flash("Full Name, valid Email, and Role are required.", "danger")
+                cursor.execute(
+                    "SELECT role_name FROM roles WHERE LOWER(TRIM(role_name)) = LOWER(TRIM(%s)) LIMIT 1",
+                    (role,),
+                )
+                selected_role = cursor.fetchone()
+                if not full_name or not email or not selected_role:
+                    flash("Full Name, valid Email, and a role configured in Role Management are required.", "danger")
                     return redirect(url_for("admin.user_management"))
+                role = selected_role["role_name"]
 
                 if account_status not in ALLOWED_STATUSES:
                     account_status = "Active"
@@ -643,7 +656,7 @@ def user_management():
             users=users,
             employees=employees,
             projects=projects,
-            roles=ALLOWED_ROLES,
+            roles=available_roles,
             departments=departments,
             security_events=security_events,
             filters={
