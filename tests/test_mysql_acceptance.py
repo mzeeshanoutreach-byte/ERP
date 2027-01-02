@@ -318,10 +318,11 @@ def test_admin_master_data_create_update_read_delete_round_trip(mysql_case):
 
     issued = client.post(
         f"/admin/api/invoices-billing/{invoice_id}/transition",
-        json={"status": "Draft"},
+        json={"status": "Pending"},
         headers=headers,
     )
     assert issued.status_code == 200, issued.get_data(as_text=True)
+    assert _db_row("SELECT status FROM invoices_billing WHERE id=%s", (invoice_id,))["status"] == "Pending"
 
     blocked_issued_edit = client.post(
         "/admin/api/invoices-billing",
@@ -336,7 +337,7 @@ def test_admin_master_data_create_update_read_delete_round_trip(mysql_case):
         headers=headers,
     )
     assert paid.status_code == 200, paid.get_data(as_text=True)
-    assert _db_row("SELECT status FROM invoices_billing WHERE id=%s", (invoice_id,))["status"] == "Draft"
+    assert _db_row("SELECT status FROM invoices_billing WHERE id=%s", (invoice_id,))["status"] == "Paid"
     retained = client.delete(f"/admin/api/invoices-billing/{invoice_id}", headers=headers)
     assert retained.status_code == 409, retained.get_data(as_text=True)
 
