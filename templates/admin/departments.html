@@ -269,15 +269,11 @@
               <div class="field"><label for="deptName">Department Name *</label><input type="text" id="deptName" name="department_name" maxlength="80" required placeholder="Enter department name" /></div>
               <div class="field">
                 <label for="deptHead">Department Head *</label>
-                <select id="deptHead" name="department_head" required>
-                  <option value="">Select Department Head</option>
-                  <option>Ayesha Khan</option>
-                  <option>Muhammad Ali</option>
-                  <option>Sara Ahmed</option>
-                  <option>Fatima Noor</option>
-                  <option>Hassan Raza</option>
-                  <option>Bilal Ahmad</option>
-                </select>
+                <input type="text" id="deptHead" name="department_head" list="departmentHeadOptions" maxlength="120" required placeholder="Enter or select an employee name" />
+                <datalist id="departmentHeadOptions">
+                  {% for employee_name in employee_heads or [] %}<option value="{{ employee_name }}"></option>{% endfor %}
+                </datalist>
+                <small>Choose an active employee or enter the initial department lead.</small>
               </div>
               <div class="field"><label for="deptDesc">Description</label><textarea id="deptDesc" name="description" maxlength="2000" placeholder="Enter department description..."></textarea></div>
               <div class="switch-row">
