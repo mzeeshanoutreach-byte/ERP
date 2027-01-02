@@ -181,16 +181,37 @@ The audit branch now contains an additional implementation pass covering the fol
 - Finance entries are created as Draft/Pending and cleared through a separate audited approval action. Procurement requests are editable only while Pending and progress through explicit, audited approval/rejection/order transitions.
 - Invoices are drafted and edited only while Draft, issued and marked Paid through separate permission-controlled transitions, and retained after issue. Overdue presentation is calculated from the due date rather than stored as a manually editable status.
 - The legacy account-management mutation URLs now redirect to the governed User Directory. User role choices are read from the roles table rather than a hard-coded allow-list.
-- The shared interface design system is mirrored under both `static/` and `public/static/` for local and Vercel asset delivery. The administrator and operations navigation now follows role/module access.
+- The shared interface design system is mirrored under both `static/` and `public/static/` for local and Vercel asset delivery. The administrator and operations navigation now follows database-backed role/module grants.
+- Operations module page reads and write actions now resolve against database permission keys; writes require explicit action grants and unmapped mutation routes fail closed. Project ownership checks remain a separate required check on project records.
 
 These changes are implemented on the audit branch; they are not a declaration of production readiness. Before release, rerun and pass the full CI suite on the final branch head, deploy a private Vercel Preview with the intended MySQL service, exercise real browser workflows using production-like roles and records, and complete the remaining security and recovery checks below.
 
 ## Remaining release gates
 
-1. Unify the operational module's static role map with the database-backed permission catalogue while preserving project-level authorization on every operation and project record.
+1. Consolidate administrator and operations permission resolution into a shared action-policy service; preserve project-level authorization on every operation, record, export and indirect identifier.
 2. Complete a route-by-route negative-path authorization audit, including cross-project reads, writes, exports, attachments and indirect identifiers.
 3. Complete login/password-reset throttling, lockout and abuse monitoring; review CSP, cookie, session, secret rotation and dependency policies.
 4. Consolidate duplicate legacy and operational project, inventory and procurement data models. The unscoped legacy company-wide registers remain deliberately restricted.
-5. Complete the full project lifecycle still missing from Project 1 requirements: weighted hierarchical WBS and progress, formal procurement RFQ-to-PO-to-GRN workflow, certified billing/retention/variations, project cost and margin reporting, schedule interchange, and validated document import/export.
+5. Complete the remaining Project 1 lifecycle: canonical project/contracts and cost codes, weighted hierarchical WBS/progress, Primavera P6 interchange, multi-line and multi-stage procurement controls, certified billing/retention/variations, project cost/margin reporting, and validated document import/export.
 6. Integrate a real backup provider and complete an independently verified restore drill. A visible backup screen is not proof that recoverability exists.
 7. Complete external integration, data migration, performance/load, accessibility, browser/device and deployment verification against the actual target environment.
+## Procurement-to-finance implementation update
+
+The audit branch now implements a connected, project-scoped procurement baseline rather than treating a PO reference as a completed purchase:
+
+- Approved material requests can issue an RFQ; RFQs record a quotation deadline and cannot be issued from an unapproved request.
+- Active suppliers can submit quotations with quantity, unit price, tax, lead time, validity and evaluation notes. A quotation must cover the requested quantity and remain valid through the RFQ deadline.
+- An authorized award action selects one quotation, marks the other submitted quotations not selected, creates the approved purchase order and one linked PO line, records calculated subtotal/tax/total, and advances the material request to PO Issued.
+- Goods receipts support partial delivery and separate accepted/rejected quantities. Only accepted quantities fulfil the PO line and add stock. Receipt headers, receipt details, PO/request status, inventory balance, movement ledger and operational audit are committed together.
+- Supplier invoice matching is permitted only after the PO is fully received and accepted. The invoice total must reconcile to the approved PO total. Matching creates a Pending Expense in the existing finance ledger and links the invoice to that transaction. It does not pay the invoice.
+- Finance clearance is a separate action. It clears the finance ledger row and marks the linked supplier invoice Paid in the same transaction.
+- The operations procurement interface now displays RFQs, supplier quotations, purchase orders, goods receipts and matched supplier invoices with actions gated by the actor's assigned database permissions.
+
+Migrations 0008 and 0009 add the new tables and status values. Clean installs include the current tables in database/schema.sql; existing installs must use the numbered migration runner after a verified backup. The current model intentionally remains one material-request line per RFQ/PO/invoice. Multi-line orders, evaluation scoring/approval matrices, invoice variances/credit notes, partial invoice payments, retention/withholding, supplier statements, warehouse/bin and lot/serial valuation are still outstanding.
+
+## Migration operations
+
+scripts/migrate.py provides an explicit, controlled deployment command: python -m scripts.migrate. It acquires a MySQL advisory lock, seeds the RBAC catalogue, applies pending migrations in order, stores each migration checksum and applied version in schema_migrations, and rejects changes to migration files already recorded as applied. It is designed to run once per controlled schema rollout or first-admin bootstrap, not automatically inside every Vercel request. The first administrator bootstrap invokes the same migrator.
+
+The /readyz probe now also checks the purchase-order and supplier-invoice schema. It returns unavailable rather than treating a database missing those migrations as ready.
+
