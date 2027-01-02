@@ -1074,6 +1074,7 @@ CREATE TABLE `ops_wbs_nodes` (
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_ops_wbs_project_code` (`project_code`,`wbs_code`),
   KEY `idx_ops_wbs_parent` (`project_code`,`parent_id`,`sort_order`),
+  KEY `idx_ops_wbs_parent_project` (`parent_id`,`project_code`),
   UNIQUE KEY `uq_ops_wbs_id_project` (`id`,`project_code`),
   CONSTRAINT `fk_ops_wbs_parent` FOREIGN KEY (`parent_id`,`project_code`) REFERENCES `ops_wbs_nodes` (`id`,`project_code`) ON DELETE RESTRICT,
   CONSTRAINT `chk_ops_wbs_weight` CHECK ((`weight_percent` > 0) and (`weight_percent` <= 100))
@@ -1083,8 +1084,10 @@ ALTER TABLE `ops_schedule_tasks`
   ADD COLUMN `wbs_node_id` int unsigned DEFAULT NULL,
   ADD COLUMN `weight_percent` decimal(5,2) NOT NULL DEFAULT '100.00',
   ADD COLUMN `predecessor_task_id` int unsigned DEFAULT NULL,
-  ADD KEY `idx_ops_schedule_wbs_node` (`wbs_node_id`,`project_code`),
-  ADD KEY `idx_ops_schedule_predecessor` (`predecessor_task_id`,`project_code`),
+  ADD KEY `idx_ops_schedule_wbs_node` (`wbs_node_id`),
+  ADD KEY `idx_ops_schedule_predecessor` (`predecessor_task_id`),
+  ADD KEY `idx_ops_schedule_wbs_project` (`wbs_node_id`,`project_code`),
+  ADD KEY `idx_ops_schedule_predecessor_project` (`predecessor_task_id`,`project_code`),
   ADD UNIQUE KEY `uq_ops_schedule_id_project` (`id`,`project_code`),
   ADD CONSTRAINT `fk_ops_schedule_wbs_node` FOREIGN KEY (`wbs_node_id`,`project_code`) REFERENCES `ops_wbs_nodes` (`id`,`project_code`) ON DELETE RESTRICT,
   ADD CONSTRAINT `fk_ops_schedule_predecessor` FOREIGN KEY (`predecessor_task_id`,`project_code`) REFERENCES `ops_schedule_tasks` (`id`,`project_code`) ON DELETE RESTRICT;
