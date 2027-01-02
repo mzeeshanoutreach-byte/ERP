@@ -26,7 +26,7 @@
     <div class="brand">
       <div class="brand-badge">{{ company_code }}</div>
       <div>
-        <strong>Integrated ERP</strong>
+        <strong>{{ company.company_name if company and company.company_name else 'Integrated ERP' }}</strong>
         <small>Project delivery &amp; business operations</small>
       </div>
     </div>
