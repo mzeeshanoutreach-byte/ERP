@@ -920,6 +920,18 @@ def test_admin_routes_resolve_least_privilege_module_and_action_permissions():
         "admin.transition_procurement_api", "POST", json_data={"status": "Approved"}
     ) == "procurement.approve"
     assert resolve_admin_permission(
+        "admin.roles_permissions", "POST", form={"form_type": "edit_role"}
+    ) == "roles.edit"
+    assert resolve_admin_permission(
+        "admin.roles_permissions", "POST", form={"form_type": "delete_role"}
+    ) == "roles.delete"
+    assert resolve_admin_permission(
+        "admin.roles_permissions", "POST", form={"form_type": "seed_default_roles"}
+    ) is None
+    assert resolve_admin_permission(
+        "admin.roles_permissions", "POST", form={"form_type": "create_role"}
+    ) == "roles.create"
+    assert resolve_admin_permission(
         "admin.save_procurement_api", "POST", json_data={"status": "Pending"}
     ) == "procurement.create"
     assert resolve_admin_permission(
