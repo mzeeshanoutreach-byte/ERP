@@ -1040,6 +1040,7 @@ def test_migration_runner_tracks_checksums_and_uses_a_mysql_lock():
     assert "seed_rbac(apply_default_role_templates=True)" in runner
     assert (ROOT / "database" / "migrations" / "0009_supplier_invoice_finance_match.sql").is_file()
     assert (ROOT / "database" / "migrations" / "0010_wbs_hierarchy_weighted_progress.sql").is_file()
+    assert (ROOT / "database" / "migrations" / "0011_project_scoped_wbs_foreign_keys.sql").is_file()
 
 
 def test_clean_schema_contains_procurement_finance_reconciliation_tables():
@@ -1059,6 +1060,9 @@ def test_clean_schema_contains_procurement_finance_reconciliation_tables():
     assert "finance_transaction_id" in schema
     assert "wbs_node_id" in schema
     assert "predecessor_task_id" in schema
+    assert "FOREIGN KEY (`parent_id`,`project_code`)" in schema
+    assert "FOREIGN KEY (`wbs_node_id`,`project_code`)" in schema
+    assert "FOREIGN KEY (`predecessor_task_id`,`project_code`)" in schema
 
 
 def test_weighted_wbs_rollup_and_action_permissions_are_integrated():
