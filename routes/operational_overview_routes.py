@@ -1133,14 +1133,17 @@ def ops_wbs_node_update_api(node_id):
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
-        _require_record_project(cursor, "wbs_node", node_id)
-        cursor.execute("SELECT * FROM ops_wbs_nodes WHERE id = %s FOR UPDATE", (node_id,))
+        project_code = _require_record_project(cursor, "wbs_node", node_id)
+        cursor.execute("SELECT id FROM ops_overview_projects WHERE project_code = %s FOR UPDATE", (project_code,))
+        if not cursor.fetchone():
+            return jsonify({"ok": False, "error": "Project not found."}), 404
+        cursor.execute(
+            "SELECT * FROM ops_wbs_nodes WHERE id = %s AND project_code = %s FOR UPDATE",
+            (node_id, project_code),
+        )
         node = cursor.fetchone()
         if not node:
             return jsonify({"ok": False, "error": "WBS node not found."}), 404
-        cursor.execute("SELECT id FROM ops_overview_projects WHERE project_code = %s FOR UPDATE", (node["project_code"],))
-        if not cursor.fetchone():
-            return jsonify({"ok": False, "error": "Project not found."}), 404
         if node["parent_id"] is None:
             cursor.execute(
                 """
@@ -1197,24 +1200,30 @@ def ops_wbs_node_delete_api(node_id):
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
-        _require_record_project(cursor, "wbs_node", node_id)
-        cursor.execute("SELECT * FROM ops_wbs_nodes WHERE id = %s FOR UPDATE", (node_id,))
+        project_code = _require_record_project(cursor, "wbs_node", node_id)
+        cursor.execute("SELECT id FROM ops_overview_projects WHERE project_code = %s FOR UPDATE", (project_code,))
+        if not cursor.fetchone():
+            return jsonify({"ok": False, "error": "Project not found."}), 404
+        cursor.execute(
+            "SELECT * FROM ops_wbs_nodes WHERE id = %s AND project_code = %s FOR UPDATE",
+            (node_id, project_code),
+        )
         node = cursor.fetchone()
         if not node:
             return jsonify({"ok": False, "error": "WBS node not found."}), 404
         cursor.execute(
-            "SELECT COUNT(*) AS cnt FROM ops_wbs_nodes WHERE parent_id = %s",
-            (node_id,),
+            "SELECT COUNT(*) AS cnt FROM ops_wbs_nodes WHERE parent_id = %s AND project_code = %s",
+            (node_id, project_code),
         )
         children = int((cursor.fetchone() or {}).get("cnt") or 0)
         cursor.execute(
-            "SELECT COUNT(*) AS cnt FROM ops_schedule_tasks WHERE wbs_node_id = %s",
-            (node_id,),
+            "SELECT COUNT(*) AS cnt FROM ops_schedule_tasks WHERE wbs_node_id = %s AND project_code = %s",
+            (node_id, project_code),
         )
         tasks = int((cursor.fetchone() or {}).get("cnt") or 0)
         if children or tasks:
             return jsonify({"ok": False, "error": "Only an empty WBS node with no child nodes or assigned tasks can be deleted."}), 409
-        cursor.execute("DELETE FROM ops_wbs_nodes WHERE id = %s", (node_id,))
+        cursor.execute("DELETE FROM ops_wbs_nodes WHERE id = %s AND project_code = %s", (node_id, project_code))
         _write_ops_audit(cursor, "OPS_WBS_DELETE", "WBS Management", node["wbs_code"], f"Deleted empty WBS node {node['node_name']}")
         conn.commit()
         return jsonify({"ok": True})
@@ -1446,7 +1455,10 @@ def ops_schedule_task_create_api():
             node = cursor.fetchone()
             if not node:
                 return jsonify({"ok": False, "error": "Selected WBS node does not belong to this project."}), 403
-            cursor.execute("SELECT COUNT(*) AS cnt FROM ops_wbs_nodes WHERE parent_id = %s", (wbs_node_id,))
+            cursor.execute(
+                "SELECT COUNT(*) AS cnt FROM ops_wbs_nodes WHERE parent_id = %s AND project_code = %s",
+                (wbs_node_id, project_code),
+            )
             if int((cursor.fetchone() or {}).get("cnt") or 0) > 0:
                 return jsonify({"ok": False, "error": "Schedule tasks must be assigned to a leaf WBS node, not a parent package."}), 409
             wbs_code = node["wbs_code"]
@@ -1454,9 +1466,9 @@ def ops_schedule_task_create_api():
                 """
                 SELECT COALESCE(SUM(weight_percent), 0) AS total_weight
                 FROM ops_schedule_tasks
-                WHERE wbs_node_id = %s
+                WHERE wbs_node_id = %s AND project_code = %s
                 """,
-                (wbs_node_id,),
+                (wbs_node_id, project_code),
             )
             used_weight = Decimal(str((cursor.fetchone() or {}).get("total_weight") or 0))
             if used_weight + weight_percent > Decimal("100.00"):
@@ -1540,15 +1552,18 @@ def ops_schedule_task_assign_wbs_api(task_id):
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
-        _require_record_project(cursor, "schedule_task", task_id)
+        project_code = _require_record_project(cursor, "schedule_task", task_id)
+        cursor.execute("SELECT id FROM ops_overview_projects WHERE project_code = %s FOR UPDATE", (project_code,))
+        if not cursor.fetchone():
+            return jsonify({"ok": False, "error": "Project not found."}), 404
         cursor.execute(
             """
             SELECT id, task_code, project_code, wbs_node_id, weight_percent
             FROM ops_schedule_tasks
-            WHERE id = %s
+            WHERE id = %s AND project_code = %s
             FOR UPDATE
             """,
-            (task_id,),
+            (task_id, project_code),
         )
         task = cursor.fetchone()
         if not task:
@@ -1562,21 +1577,20 @@ def ops_schedule_task_assign_wbs_api(task_id):
         if not node:
             return jsonify({"ok": False, "error": "Selected WBS node does not belong to this project."}), 403
 
-        cursor.execute("SELECT COUNT(*) AS cnt FROM ops_wbs_nodes WHERE parent_id = %s", (wbs_node_id,))
+        cursor.execute(
+            "SELECT COUNT(*) AS cnt FROM ops_wbs_nodes WHERE parent_id = %s AND project_code = %s",
+            (wbs_node_id, project_code),
+        )
         if int((cursor.fetchone() or {}).get("cnt") or 0):
             return jsonify({"ok": False, "error": "Tasks can only be assigned to leaf WBS packages."}), 409
-
-        cursor.execute("SELECT id FROM ops_overview_projects WHERE project_code = %s FOR UPDATE", (task["project_code"],))
-        if not cursor.fetchone():
-            return jsonify({"ok": False, "error": "Project not found."}), 404
 
         cursor.execute(
             """
             SELECT COALESCE(SUM(weight_percent), 0) AS used_weight
             FROM ops_schedule_tasks
-            WHERE wbs_node_id = %s AND id <> %s
+            WHERE wbs_node_id = %s AND project_code = %s AND id <> %s
             """,
-            (wbs_node_id, task_id),
+            (wbs_node_id, project_code, task_id),
         )
         used_weight = Decimal(str((cursor.fetchone() or {}).get("used_weight") or 0))
         if used_weight + weight_percent > Decimal("100.00"):
@@ -1628,15 +1642,18 @@ def ops_schedule_task_progress_api(task_id):
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
-        _require_record_project(cursor, "schedule_task", task_id)
+        project_code = _require_record_project(cursor, "schedule_task", task_id)
+        cursor.execute("SELECT id FROM ops_overview_projects WHERE project_code = %s FOR UPDATE", (project_code,))
+        if not cursor.fetchone():
+            return jsonify({"ok": False, "error": "Project not found."}), 404
         cursor.execute(
             """
             SELECT task_code, project_code, due_date, actual_pct, predecessor_task_id
             FROM ops_schedule_tasks
-            WHERE id = %s
+            WHERE id = %s AND project_code = %s
             FOR UPDATE
             """,
-            (task_id,),
+            (task_id, project_code),
         )
         task = cursor.fetchone()
         if not task:
@@ -1656,9 +1673,9 @@ def ops_schedule_task_progress_api(task_id):
                 """
                 SELECT COUNT(*) AS cnt
                 FROM ops_schedule_tasks
-                WHERE predecessor_task_id = %s AND actual_pct > 0
+                WHERE predecessor_task_id = %s AND project_code = %s AND actual_pct > 0
                 """,
-                (task_id,),
+                (task_id, project_code),
             )
             started_successors = int((cursor.fetchone() or {}).get("cnt") or 0)
             if started_successors:
