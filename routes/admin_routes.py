@@ -879,21 +879,31 @@ def employees_management():
                         designation, role_name, employment_type, status,
                         hire_date, reporting_manager, user_id
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NULL)
                     """,
                     (
                         emp_code, full_name, email, phone, department,
                         designation, role_name, employment_type, status,
-                        hire_date, reporting_manager, user_id,
+                        hire_date, reporting_manager,
                     ),
                 )
-                conn.commit()
-                log_audit_event(
-                    action="CREATE_EMPLOYEE",
+                new_employee_id = cursor.lastrowid
+                if user_id:
+                    try:
+                        _sync_employee_user_link(cursor, new_employee_id, user_id)
+                    except ValueError as exc:
+                        conn.rollback()
+                        flash(str(exc), "danger")
+                        return redirect(url_for("admin.employees_management"))
+                _write_audit(
+                    cursor,
+                    session.get("user_id"),
+                    "CREATE_EMPLOYEE",
+                    emp_code,
+                    f"Added employee '{full_name}' ({department}); user_id={user_id or 'unlinked'}",
                     module_name="Employees",
-                    target_record=emp_code,
-                    details=f"Added employee '{full_name}' ({department})",
                 )
+                conn.commit()
                 flash(f"Employee '{full_name}' ({emp_code}) created.", "success")
                 return redirect(url_for("admin.employees_management"))
 
@@ -917,12 +927,17 @@ def employees_management():
                 if len(department) > 80:
                     flash("Department must be 80 characters or fewer.", "danger")
                     return redirect(url_for("admin.employees_management"))
-                cursor.execute("SELECT department FROM employees WHERE id = %s", (emp_id,))
+                cursor.execute(
+                    "SELECT id, department, user_id FROM employees WHERE id = %s FOR UPDATE",
+                    (emp_id,),
+                )
                 existing_employee = cursor.fetchone()
                 if not existing_employee:
                     flash("The selected employee no longer exists.", "warning")
                     return redirect(url_for("admin.employees_management"))
                 existing_department = str(existing_employee.get("department") or "").strip()
+                if "user_id" not in request.form:
+                    user_id = existing_employee.get("user_id")
                 if existing_department.casefold() != department.casefold():
                     if not _lock_active_department(cursor, department):
                         flash("Select an active registered department before changing the employee's department.", "danger")
@@ -945,67 +960,94 @@ def employees_management():
                     UPDATE employees
                     SET full_name = %s, email = %s, phone = %s, department = %s,
                         designation = %s, role_name = %s, employment_type = %s,
-                        status = %s, hire_date = %s, reporting_manager = %s, user_id = %s
+                        status = %s, hire_date = %s, reporting_manager = %s
                     WHERE id = %s
                     """,
                     (
                         full_name, email, phone, department, designation,
                         role_name, employment_type, status, hire_date,
-                        reporting_manager, user_id, emp_id,
+                        reporting_manager, emp_id,
                     ),
                 )
-                conn.commit()
-                log_audit_event(
-                    action="UPDATE_EMPLOYEE",
+                try:
+                    _sync_employee_user_link(cursor, emp_id, user_id)
+                except ValueError as exc:
+                    conn.rollback()
+                    flash(str(exc), "danger")
+                    return redirect(url_for("admin.employees_management"))
+                _write_audit(
+                    cursor,
+                    session.get("user_id"),
+                    "UPDATE_EMPLOYEE",
+                    str(emp_id),
+                    f"Updated employee '{full_name}' ({status}); user_id={user_id or 'unlinked'}",
                     module_name="Employees",
-                    target_record=str(emp_id),
-                    details=f"Updated employee '{full_name}' ({status})",
                 )
+                conn.commit()
                 flash(f"Employee '{full_name}' updated.", "success")
                 return redirect(url_for("admin.employees_management"))
 
             if form_type == "toggle_status":
                 emp_id = request.form.get("emp_id", type=int)
                 new_status = (request.form.get("status") or "Inactive").strip()
-                if emp_id and new_status in {"Active", "On Leave", "Inactive", "Terminated"}:
-                    cursor.execute("UPDATE employees SET status = %s WHERE id = %s", (new_status, emp_id))
-                    conn.commit()
-                    log_audit_event(
-                        action="EMPLOYEE_STATUS",
-                        module_name="Employees",
-                        target_record=str(emp_id),
-                        details=f"Changed status to '{new_status}'",
-                    )
-                    flash(f"Employee status updated to {new_status}.", "success")
+                if not emp_id or new_status not in {"Active", "On Leave", "Inactive", "Terminated"}:
+                    conn.rollback()
+                    flash("Select a valid employee and status.", "warning")
+                    return redirect(url_for("admin.employees_management"))
+                cursor.execute(
+                    "UPDATE employees SET status = %s WHERE id = %s",
+                    (new_status, emp_id),
+                )
+                if cursor.rowcount != 1:
+                    conn.rollback()
+                    flash("The employee no longer exists.", "warning")
+                    return redirect(url_for("admin.employees_management"))
+                _write_audit(
+                    cursor, session.get("user_id"), "EMPLOYEE_STATUS", str(emp_id),
+                    f"Changed status to '{new_status}'", module_name="Employees",
+                )
+                conn.commit()
+                flash(f"Employee status updated to {new_status}.", "success")
                 return redirect(url_for("admin.employees_management"))
 
             if form_type == "link_user":
                 emp_id = request.form.get("emp_id", type=int)
                 user_id = request.form.get("user_id", type=int) or None
-                if emp_id:
-                    cursor.execute("UPDATE employees SET user_id = %s WHERE id = %s", (user_id, emp_id))
-                    conn.commit()
-                    log_audit_event(
-                        action="LINK_EMPLOYEE_USER",
-                        module_name="Employees",
-                        target_record=str(emp_id),
-                        details=f"Linked user_id={user_id}",
-                    )
-                    flash("Login account link updated.", "success")
+                try:
+                    _sync_employee_user_link(cursor, emp_id, user_id)
+                except ValueError as exc:
+                    conn.rollback()
+                    flash(str(exc), "danger")
+                    return redirect(url_for("admin.employees_management"))
+                _write_audit(
+                    cursor, session.get("user_id"), "LINK_EMPLOYEE_USER",
+                    str(emp_id), f"Linked user_id={user_id or 'unlinked'}",
+                    module_name="Employees",
+                )
+                conn.commit()
+                flash("Login account link updated.", "success")
                 return redirect(url_for("admin.employees_management"))
 
             if form_type == "unlink_user":
                 emp_id = request.form.get("emp_id", type=int)
-                if emp_id:
-                    cursor.execute("UPDATE employees SET user_id = NULL WHERE id = %s", (emp_id,))
-                    conn.commit()
-                    log_audit_event(
-                        action="UNLINK_EMPLOYEE_USER",
-                        module_name="Employees",
-                        target_record=str(emp_id),
-                        details="Unlinked login account",
-                    )
-                    flash("Login account unlinked.", "success")
+                try:
+                    _sync_employee_user_link(cursor, emp_id, None)
+                except ValueError as exc:
+                    conn.rollback()
+                    flash(str(exc), "danger")
+                    return redirect(url_for("admin.employees_management"))
+                _write_audit(
+                    cursor, session.get("user_id"), "UNLINK_EMPLOYEE_USER",
+                    str(emp_id), "Unlinked login account",
+                    module_name="Employees",
+                )
+                conn.commit()
+                flash("Login account unlinked.", "success")
+                return redirect(url_for("admin.employees_management"))
+
+            if form_type not in {"create_employee", "update_employee", "toggle_status", "link_user", "unlink_user"}:
+                conn.rollback()
+                flash("Unsupported employee action.", "danger")
                 return redirect(url_for("admin.employees_management"))
 
         emp_code_q = (request.args.get("emp_code") or "").strip()
