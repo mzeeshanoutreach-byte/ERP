@@ -78,10 +78,14 @@ jobs:
               line for line in schema.splitlines()
               if not line.lstrip().startswith("--")
           )
-          for statement in schema.split(";"):
+          for statement_number, statement in enumerate(schema.split(";"), start=1):
               statement = statement.strip()
               if statement:
-                  cursor.execute(statement)
+                  try:
+                      cursor.execute(statement)
+                  except Exception:
+                      print(f"Clean-schema statement {statement_number} failed:\n{statement}")
+                      raise
           connection.commit()
           cursor.close()
           connection.close()
