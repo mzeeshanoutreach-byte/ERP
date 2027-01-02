@@ -6,5 +6,12 @@
       "includeFiles": "templates/**",
       "excludeFiles": "{tests/**,docs/**,database/**,scripts/**,backups/**,static/**}"
     }
+  },
+  "git": {
+    "deploymentEnabled": {
+      "*": false,
+      "main": true,
+      "vercel-preview": true
+    }
   }
 }
