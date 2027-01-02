@@ -111,7 +111,7 @@ def resolve_admin_permission(endpoint: str | None, method: str, form=None, json_
             return "projects.delete"
 
         if endpoint == "admin.save_finance_transaction_api":
-            return "finance.create"
+            return "finance.approve" if (data.get("status") or "Draft").strip() == "Cleared" else "finance.create"
 
         if endpoint == "admin.save_invoice_billing_api":
             return "accounts.edit" if data.get("id") else "accounts.create"
@@ -124,10 +124,12 @@ def resolve_admin_permission(endpoint: str | None, method: str, form=None, json_
             return "accounts.delete"
 
         if endpoint == "admin.save_procurement_api":
+            if not data.get("id"):
+                return "procurement.create"
             status = (data.get("status") or "Pending").strip()
             if status in {"Approved", "Rejected", "Ordered"}:
                 return "procurement.approve"
-            return "procurement.edit" if data.get("id") else "procurement.create"
+            return "procurement.edit"
         if endpoint == "admin.delete_procurement_api":
             return "procurement.delete"
 
