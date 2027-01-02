@@ -14,13 +14,13 @@ Vercel does not run the MySQL service from `compose.yaml`. Provision a managed M
 
 ```bash
 python -m pip install -r requirements-dev.txt
-python -m utils.rbac_setup
+python -m scripts.migrate
 python -m scripts.bootstrap_admin
 ```
 
 The bootstrap script prompts for the administrator's name, email and password and does not create a shared default password. Run it with the database connection variables intended for the deployment.
 
-Use separate database identities for schema administration/migrations and normal runtime access. For an existing database, back up first and apply the SQL migrations in order: `0003_inventory_movement_ledger.sql`, `0004_session_version_revocation.sql`, `0005_finance_create_permission.sql`, then `0006_custom_role_names.sql`. Run `python -m utils.rbac_setup` before migrations 0005 and 0006 so the role and permission catalogue exists. The migrations are idempotent. Migration 0005 grants `finance.create` without replacing custom role assignments; migration 0006 converts the legacy `users.role` ENUM to `VARCHAR(100)` while preserving existing role names so custom roles can be assigned. Review application query requirements before tightening privileges.
+Use separate database identities for schema administration/migrations and normal runtime access. For an existing database, take and verify a backup, configure the target `DB_*` variables in a trusted workstation or deployment environment, then run `python -m scripts.migrate`. The runner applies migrations 0002–0009 in order, seeds the RBAC catalogue before permission backfills, serializes migration execution with a MySQL advisory lock, and records each applied file's SHA-256 checksum in `schema_migrations`. It refuses edits to already-applied migration files; add a new numbered migration instead. The runner is intended for a controlled release/bootstrap operation, not a Vercel request or build hook. `python -m scripts.bootstrap_admin` also runs outstanding migrations before creating the first administrator. Migration 0006 converts the legacy `users.role` ENUM to `VARCHAR(100)`; migrations 0008 and 0009 add the project-scoped sourcing/receiving and supplier-invoice finance link.
 
 ### Persistent files and backups
 
@@ -91,7 +91,7 @@ docker compose exec web python -m scripts.bootstrap_admin
 ## Post-deployment smoke checks
 
 - `GET /healthz` returns `200 {"status":"ok"}` without opening a database connection.
-- `GET /readyz` returns `200 {"status":"ready","database":"available"}` only when MySQL accepts a connection and `SELECT 1` succeeds; otherwise it returns a generic `503`.
+- `GET /readyz` returns `200` only when MySQL accepts a connection and the session, inventory, purchase-order and supplier-invoice schema checks pass; otherwise it returns a generic `503`.
 - `GET /login` renders and the stylesheet loads from `/static/css/erp-refinement.css`.
 - Test login/logout, password reset, one-time setup links and key workflows with non-production accounts and data.
 - Inspect Vercel runtime logs for TLS, connection limits, template/static-file and runtime errors. Never log environment variables or credentials.
@@ -100,10 +100,10 @@ docker compose exec web python -m scripts.bootstrap_admin
 
 A successful Vercel deployment does not make this ERP safe for business use. Open blockers remain in `SECURITY_REVIEW.md`:
 
-1. Project-level authorization is not yet consistently enforced across every operational page/API and every legacy administrator data action. The current operational guard still uses a separate static role map; it has not yet been unified with database-backed RBAC.
+1. Project-level authorization is not yet consistently enforced across every operational page/API and every legacy administrator data action. The operations guard now resolves module and action permissions from the database catalogue and denies unmapped writes by default. Administrator and operations route policies are still separate resolver modules; consolidate them into a shared policy service and finish the route-by-route negative-path review.
 2. Login and password-reset request rate limiting, lockout policy consistency, and abuse monitoring still require a complete security pass. CSRF synchronizer tokens are present on server-rendered POST forms, and the shared browser fetch helper adds the token to same-origin mutation requests; this does not replace endpoint-specific authorization.
 3. Administrator routes now use a database-backed, deny-by-default module/action permission resolver. Some sensitive legacy operations remain System Administrator-only, and several modules still need end-to-end authorization and negative-path acceptance tests.
 4. Backup/restore is disabled pending a real external provider integration and a verified restore drill.
-5. Core Project 1 workflows (weighted hierarchical WBS/progress, full P6 exchange, RFQ-to-PO-to-GRN procurement lifecycle, certified billing/profitability, Power BI and actual document import/export) remain partial or missing. A private Preview deployment and disaster-recovery verification have not yet been completed.
+5. Core Project 1 workflows remain incomplete in several areas: canonical projects/contracts, weighted hierarchical WBS/progress, full P6 exchange, multi-line/multi-stage procurement controls, certified billing/retention/profitability, Power BI and complete document import/export. A private Preview deployment and disaster-recovery verification have not yet been completed.
 
 Deploy a private Preview for technical verification first. Verify the selected MySQL instance, environment isolation, migrations, backups and restoration, access-control negative cases, and real browser workflows before a Production release. Do not put operational users or real business records on a public Production deployment until the remaining blockers have been fixed and tested.
