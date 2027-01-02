@@ -144,11 +144,17 @@ jobs:
               # Simulate a pre-procurement-lifecycle installation before 0008.
               cursor.execute("DROP TABLE IF EXISTS ops_supplier_invoices")
               # Return schedule tables to the pre-WBS baseline before migration 0010.
+              # Remove foreign keys before the indexes they require.
               cursor.execute(
                   """
                   ALTER TABLE ops_schedule_tasks
                     DROP FOREIGN KEY fk_ops_schedule_wbs_node,
-                    DROP FOREIGN KEY fk_ops_schedule_predecessor,
+                    DROP FOREIGN KEY fk_ops_schedule_predecessor
+                  """
+              )
+              cursor.execute(
+                  """
+                  ALTER TABLE ops_schedule_tasks
                     DROP INDEX idx_ops_schedule_wbs_node,
                     DROP INDEX idx_ops_schedule_predecessor,
                     DROP INDEX idx_ops_schedule_wbs_project,
