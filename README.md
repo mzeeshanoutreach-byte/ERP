@@ -37,7 +37,7 @@ A Flask + MySQL foundation for Project 1: an ERP for a contractor executing civi
    docker compose up --build -d
    ```
 
-   The MySQL container imports `database/schema.sql` automatically when its data volume is first created. It does not re-import the schema into an existing volume. For an existing database, take and verify a backup, then apply numbered migrations in order as documented in [Database setup](docs/DATABASE.md); run `python -m scripts.migrate` against the target database before routing traffic. The migrator applies migrations 0002–0009 and records checksums; the bootstrap command also applies outstanding migrations.
+   The MySQL container imports `database/schema.sql` automatically when its data volume is first created. It does not re-import the schema into an existing volume. For an existing database, take and verify a backup, then apply numbered migrations in order as documented in [Database setup](docs/DATABASE.md); run `python -m scripts.migrate` against the target database before routing traffic. The migrator applies migrations 0002–0011 in order, seeds the permission catalogue, serializes runs with a MySQL advisory lock and records SHA-256 checksums; the bootstrap command also applies outstanding migrations.
 
 4. Seed RBAC and create the first System Administrator interactively:
 
