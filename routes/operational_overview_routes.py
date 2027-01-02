@@ -1072,6 +1072,7 @@ def ops_procurement_page():
     quotations_list = []
     purchase_orders = []
     goods_receipts = []
+    supplier_invoices = []
     suppliers = []
     projects = []
     unread_alerts_count = 0
@@ -1128,10 +1129,12 @@ def ops_procurement_page():
             SELECT po.id, po.po_no, po.project_code, po.supplier_name, po.status,
                    po.subtotal, po.tax_amount, po.total_amount, po.ordered_at,
                    mr.mr_no, mr.item_name, mr.unit,
-                   poi.ordered_qty, poi.received_qty
+                   poi.ordered_qty, poi.received_qty,
+                   si.id AS supplier_invoice_id, si.supplier_invoice_no, si.status AS supplier_invoice_status
             FROM ops_purchase_orders po
             JOIN ops_material_requests mr ON mr.id = po.material_request_id
             JOIN ops_purchase_order_items poi ON poi.po_id = po.id
+            LEFT JOIN ops_supplier_invoices si ON si.purchase_order_id = po.id
             WHERE {_project_filter_sql(allowed_codes, "po.project_code")[0]}
             ORDER BY po.id DESC
             """,
@@ -1153,6 +1156,22 @@ def ops_procurement_page():
             _project_filter_sql(allowed_codes, "gr.project_code")[1],
         )
         goods_receipts = cursor.fetchall() or []
+
+        cursor.execute(
+            f"""
+            SELECT si.id, si.supplier_invoice_no, si.project_code, si.supplier_name,
+                   si.invoice_date, si.due_date, si.invoice_amount, si.status,
+                   si.finance_transaction_id, si.matched_at, si.paid_at,
+                   po.po_no, ft.status AS finance_status
+            FROM ops_supplier_invoices si
+            JOIN ops_purchase_orders po ON po.id = si.purchase_order_id
+            JOIN finance_transactions ft ON ft.id = si.finance_transaction_id
+            WHERE {_project_filter_sql(allowed_codes, "si.project_code")[0]}
+            ORDER BY si.id DESC
+            """,
+            _project_filter_sql(allowed_codes, "si.project_code")[1],
+        )
+        supplier_invoices = cursor.fetchall() or []
 
         cursor.execute(
             """
@@ -1192,6 +1211,7 @@ def ops_procurement_page():
         quotations_list=quotations_list,
         purchase_orders=purchase_orders,
         goods_receipts=goods_receipts,
+        supplier_invoices=supplier_invoices,
         unread_alerts_count=unread_alerts_count,
         procurement_summary={
             "total": len(requests_list),
