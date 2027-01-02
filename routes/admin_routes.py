@@ -2318,6 +2318,27 @@ def clear_finance_transaction_api(rec_id):
         if cursor.rowcount != 1:
             conn.rollback()
             return jsonify({"ok": False, "error": "The finance entry changed before approval. Refresh and try again."}), 409
+
+        # Clearing the linked expense is the payment approval event for a
+        # matched supplier invoice. Keep both records in this transaction.
+        cursor.execute(
+            """
+            UPDATE ops_supplier_invoices
+            SET status = 'Paid', paid_at = NOW()
+            WHERE finance_transaction_id = %s AND status = 'Matched'
+            """,
+            (rec_id,),
+        )
+        supplier_invoice_paid = cursor.rowcount > 0
+        if supplier_invoice_paid:
+            _write_audit(
+                cursor,
+                session.get("user_id"),
+                "PAY_SUPPLIER_INVOICE",
+                rec_id,
+                f"Supplier invoice linked to finance entry {rec_id} was marked Paid after finance clearance.",
+                module_name="Procurement & Finance",
+            )
         _write_audit(
             cursor,
             session.get("user_id"),
@@ -2327,7 +2348,7 @@ def clear_finance_transaction_api(rec_id):
             module_name="Finance Management",
         )
         conn.commit()
-        return jsonify({"ok": True, "id": rec_id, "status": "Cleared"})
+        return jsonify({"ok": True, "id": rec_id, "status": "Cleared", "supplier_invoice_paid": supplier_invoice_paid})
     except Exception:
         current_app.logger.exception("Finance entry approval failed.")
         if conn:
