@@ -275,10 +275,7 @@
     <section class="hero">
       <div>
         <h1>Contracts &amp; Variation Orders</h1>
-        <p>
-          DB: <strong>{{ 'Connected' if db_connected else 'Unavailable' }}</strong> ·
-          Unread Alerts: <strong>{{ unread_alerts_count }}</strong>
-        </p>
+        <p>Keep contract commitments and variation decisions visible across your projects. <span class="hero-meta">Open alerts: <strong>{{ unread_alerts_count }}</strong></span></p>
       </div>
       <div class="hero-actions">
         <button type="button" class="btn btn-light" onclick="openModal('contractModal')">+ New Contract</button>
