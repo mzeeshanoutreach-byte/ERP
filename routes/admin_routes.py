@@ -2062,8 +2062,11 @@ def save_finance_transaction_api():
 
     if entry_type not in {"Revenue", "Expense"}:
         return jsonify({"ok": False, "error": "Select Revenue or Expense."}), 400
-    if status not in {"Cleared", "Pending", "Draft"}:
-        return jsonify({"ok": False, "error": "Select a valid transaction status."}), 400
+    if status not in {"Pending", "Draft"}:
+        return jsonify({
+            "ok": False,
+            "error": "New finance entries must start as Pending or Draft. Clearing is a separate approval action.",
+        }), 400
     try:
         entry_date = datetime.strptime(entry_date_raw, "%Y-%m-%d").date()
     except ValueError:
@@ -2641,6 +2644,11 @@ def save_procurement_api():
             "ok": False,
             "error": "New procurement requests must start in Pending status. Approval is a separate action.",
         }), 400
+    if rec_id and status != "Pending":
+        return jsonify({
+            "ok": False,
+            "error": "Procurement status changes must use the dedicated approval action.",
+        }), 400
     try:
         quantity = Decimal(str(data.get("quantity") or "0"))
         estimated_cost = Decimal(str(data.get("estimated_cost") or "0"))
@@ -2673,28 +2681,21 @@ def save_procurement_api():
                 return jsonify({"ok": False, "error": "Procurement request not found."}), 404
 
             current_status = (existing.get("status") or "Pending").strip()
-            allowed_transitions = {
-                "Pending": {"Approved", "Rejected"},
-                "Approved": {"Ordered"},
-                "Rejected": set(),
-                "Ordered": set(),
-            }
-            if status != current_status and status not in allowed_transitions.get(current_status, set()):
+            if current_status != "Pending":
                 return jsonify({
                     "ok": False,
-                    "error": "This procurement status transition is not allowed.",
+                    "error": "Only pending procurement requests can be edited. Use the approval workflow for later stages.",
                     "current_status": current_status,
-                    "requested_status": status,
                 }), 409
 
             cursor.execute(
                 """
                 UPDATE procurement_requests
                 SET request_no=%s, item_name=%s, quantity=%s, unit=%s,
-                    supplier_name=%s, estimated_cost=%s, status=%s, notes=%s
-                WHERE id=%s
+                    supplier_name=%s, estimated_cost=%s, notes=%s
+                WHERE id=%s AND status='Pending'
                 """,
-                (request_no, item_name, quantity, unit, supplier_name, estimated_cost, status, notes, int(rec_id)),
+                (request_no, item_name, quantity, unit, supplier_name, estimated_cost, notes, int(rec_id)),
             )
             action = "UPDATE_PROCUREMENT"
         else:
