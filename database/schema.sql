@@ -824,7 +824,7 @@ CREATE TABLE `users` (
   `full_name` varchar(100) NOT NULL,
   `email` varchar(120) NOT NULL,
   `password_hash` varchar(255) NOT NULL,
-  `role` enum('Admin','System Administrator','Managing Director','Project Manager','Planning Engineer','Site Engineer','Procurement Officer','Store Officer','Finance Officer','Accounts Officer','HR/Admin','Accountant','Executive','Client/Consultant') NOT NULL DEFAULT 'Site Engineer',
+  `role` varchar(100) NOT NULL DEFAULT 'Site Engineer',
   `is_active` tinyint(1) NOT NULL DEFAULT '1',
   `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
   `must_change_password` tinyint(1) NOT NULL DEFAULT '1',
