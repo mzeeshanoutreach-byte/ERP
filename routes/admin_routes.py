@@ -1329,7 +1329,7 @@ def update_role_permissions(role_id):
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
         cursor.execute(
-            "SELECT id, role_name FROM roles WHERE id = %s FOR UPDATE",
+            "SELECT id, role_name, is_system_role FROM roles WHERE id = %s FOR UPDATE",
             (role_id,),
         )
         role_row = cursor.fetchone()
@@ -1340,13 +1340,27 @@ def update_role_permissions(role_id):
         if selected_ids:
             placeholders = ",".join(["%s"] * len(selected_ids))
             cursor.execute(
-                f"SELECT id FROM permissions WHERE id IN ({placeholders})",
+                f"SELECT id, perm_key FROM permissions WHERE id IN ({placeholders})",
                 selected_ids,
             )
-            valid_ids = {int(row["id"]) for row in cursor.fetchall() or []}
+            permission_rows = cursor.fetchall() or []
+            valid_ids = {int(row["id"]) for row in permission_rows}
             if valid_ids != set(selected_ids):
                 flash("One or more selected permissions are invalid. No changes were saved.", "danger")
                 return redirect(url_for("admin.roles_permissions", role_id=role_id))
+            if "*" not in getattr(g, "admin_permissions", set()):
+                if bool(role_row.get("is_system_role")):
+                    return jsonify({
+                        "ok": False,
+                        "message": "Built-in role permissions can only be maintained by a System Administrator.",
+                    }), 403
+                actor_permissions = set(getattr(g, "admin_permissions", set()))
+                requested_permissions = {row.get("perm_key") for row in permission_rows}
+                if not requested_permissions.issubset(actor_permissions):
+                    return jsonify({
+                        "ok": False,
+                        "message": "You cannot grant permissions that are not assigned to your own role.",
+                    }), 403
 
         role_label = (role_row.get("role_name") or "").strip()
         cursor.execute("DELETE FROM role_permissions WHERE role_id = %s", (role_id,))
