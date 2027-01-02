@@ -14,7 +14,7 @@ PROCUREMENT_ROLES = {"procurement", "procurement officer"}
 STORE_ROLES = {"store", "store officer", "storekeeper", "inventory officer"}
 PLANNING_ROLES = {"planning", "planning engineer", "planner"}
 QA_HSE_ROLES = {"qa", "hse", "qa/hse", "qa hse", "quality", "safety", "quality engineer", "safety officer"}
-SITE_ROLES = {"site engineer", "civil", "electrical", "mechanical", "operations", "ops"}
+SITE_ROLES = {"site engineer", "civil", "electrical", "mechanical", "operations", "operations manager", "ops"}
 
 OPS_READ_ROLES = GLOBAL_OPS_ROLES | PM_ROLES | SITE_ROLES | PLANNING_ROLES | STORE_ROLES | PROCUREMENT_ROLES | QA_HSE_ROLES
 
