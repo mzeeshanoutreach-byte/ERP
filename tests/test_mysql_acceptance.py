@@ -1073,6 +1073,208 @@ def test_procurement_rfq_competitive_quotes_po_and_partial_goods_receipt(mysql_c
     assert _db_row("SELECT status FROM ops_supplier_invoices WHERE id=%s", (invoice_id,))["status"] == "Paid"
 
 
+
+
+def test_weighted_wbs_hierarchy_and_predecessor_controls(mysql_case):
+    client_a, headers_a = _client(mysql_case, "pm_a")
+    client_b, headers_b = _client(mysql_case, "pm_b")
+    code_a = mysql_case["projects"]["pm_a"]["code"]
+    code_b = mysql_case["projects"]["pm_b"]["code"]
+    suffix = mysql_case["suffix"]
+    today = date.today()
+    tomorrow = today + timedelta(days=1)
+
+    root_a = client_a.post(
+        "/operations/api/wbs-nodes",
+        json={
+            "project_code": code_a, "wbs_code": "1",
+            "node_name": "Substructure", "weight_percent": "60",
+        },
+        headers=headers_a,
+    )
+    assert root_a.status_code == 200, root_a.get_data(as_text=True)
+    root_a_id = root_a.get_json()["id"]
+
+    root_b = client_a.post(
+        "/operations/api/wbs-nodes",
+        json={
+            "project_code": code_a, "wbs_code": "2",
+            "node_name": "Superstructure", "weight_percent": "40",
+        },
+        headers=headers_a,
+    )
+    assert root_b.status_code == 200, root_b.get_data(as_text=True)
+    root_b_id = root_b.get_json()["id"]
+
+    over_allocated_root = client_a.post(
+        "/operations/api/wbs-nodes",
+        json={
+            "project_code": code_a, "wbs_code": "3",
+            "node_name": "External Works", "weight_percent": "0.01",
+        },
+        headers=headers_a,
+    )
+    assert over_allocated_root.status_code == 409
+
+    foreign_node = client_a.post(
+        "/operations/api/wbs-nodes",
+        json={
+            "project_code": code_b, "wbs_code": "1",
+            "node_name": "Foreign WBS", "weight_percent": "100",
+        },
+        headers=headers_a,
+    )
+    assert foreign_node.status_code == 403
+
+    child_a = client_a.post(
+        "/operations/api/wbs-nodes",
+        json={
+            "project_code": code_a, "parent_id": root_a_id, "wbs_code": "1.1",
+            "node_name": "Foundations", "weight_percent": "100",
+        },
+        headers=headers_a,
+    )
+    assert child_a.status_code == 200, child_a.get_data(as_text=True)
+    child_a_id = child_a.get_json()["id"]
+
+    child_b = client_a.post(
+        "/operations/api/wbs-nodes",
+        json={
+            "project_code": code_a, "parent_id": root_b_id, "wbs_code": "2.1",
+            "node_name": "Frame", "weight_percent": "100",
+        },
+        headers=headers_a,
+    )
+    assert child_b.status_code == 200, child_b.get_data(as_text=True)
+    child_b_id = child_b.get_json()["id"]
+
+    over_allocated_child = client_a.post(
+        "/operations/api/wbs-nodes",
+        json={
+            "project_code": code_a, "parent_id": root_a_id, "wbs_code": "1.2",
+            "node_name": "Ground Beams", "weight_percent": "0.01",
+        },
+        headers=headers_a,
+    )
+    assert over_allocated_child.status_code == 409
+
+    invalid_parent_update = client_a.post(
+        f"/operations/api/wbs-nodes/{root_a_id}/update",
+        json={"node_name": "Substructure", "weight_percent": "61", "sort_order": 0},
+        headers=headers_a,
+    )
+    assert invalid_parent_update.status_code == 409
+
+    parent_task = client_a.post(
+        "/operations/api/schedule-tasks",
+        json={
+            "task_code": f"WBS-PARENT-{suffix}", "project_code": code_a,
+            "wbs_node_id": root_a_id, "weight_percent": "100",
+            "task_title": "Invalid parent-level assignment",
+            "start_date": today.isoformat(), "due_date": tomorrow.isoformat(),
+        },
+        headers=headers_a,
+    )
+    assert parent_task.status_code == 409
+
+    task_a = client_a.post(
+        "/operations/api/schedule-tasks",
+        json={
+            "task_code": f"WBS-TASK-A-{suffix}", "project_code": code_a,
+            "wbs_node_id": child_a_id, "weight_percent": "100",
+            "task_title": "Foundation works", "owner_role": "Site Engineer",
+            "start_date": today.isoformat(), "due_date": tomorrow.isoformat(),
+            "planned_pct": "80", "actual_pct": "50",
+        },
+        headers=headers_a,
+    )
+    assert task_a.status_code == 200, task_a.get_data(as_text=True)
+    task_a_id = task_a.get_json()["id"]
+
+    over_weighted_task = client_a.post(
+        "/operations/api/schedule-tasks",
+        json={
+            "task_code": f"WBS-TASK-A2-{suffix}", "project_code": code_a,
+            "wbs_node_id": child_a_id, "weight_percent": "0.01",
+            "task_title": "Over-weighted second activity",
+            "start_date": today.isoformat(), "due_date": tomorrow.isoformat(),
+            "planned_pct": "0", "actual_pct": "0",
+        },
+        headers=headers_a,
+    )
+    assert over_weighted_task.status_code == 409
+
+    task_b = client_a.post(
+        "/operations/api/schedule-tasks",
+        json={
+            "task_code": f"WBS-TASK-B-{suffix}", "project_code": code_a,
+            "wbs_node_id": child_b_id, "weight_percent": "100",
+            "predecessor_task_id": task_a_id,
+            "task_title": "Superstructure frame", "owner_role": "Site Engineer",
+            "start_date": tomorrow.isoformat(), "due_date": (tomorrow + timedelta(days=2)).isoformat(),
+            "planned_pct": "60", "actual_pct": "0",
+        },
+        headers=headers_a,
+    )
+    assert task_b.status_code == 200, task_b.get_data(as_text=True)
+    task_b_id = task_b.get_json()["id"]
+
+    # A WBS baseline cannot be edited across project boundaries.
+    blocked_foreign_update = client_a.post(
+        f"/operations/api/wbs-nodes/{child_b_id}/update",
+        json={"node_name": "Tampered", "weight_percent": "100", "sort_order": 0},
+        headers=headers_b,
+    )
+    assert blocked_foreign_update.status_code == 403
+
+    blocked_successor_progress = client_a.post(
+        f"/operations/api/schedule-tasks/{task_b_id}/progress",
+        json={"actual_pct": "25"},
+        headers=headers_a,
+    )
+    assert blocked_successor_progress.status_code == 409
+
+    predecessor_complete = client_a.post(
+        f"/operations/api/schedule-tasks/{task_a_id}/progress",
+        json={"actual_pct": "100"},
+        headers=headers_a,
+    )
+    assert predecessor_complete.status_code == 200, predecessor_complete.get_data(as_text=True)
+
+    successor_progress = client_a.post(
+        f"/operations/api/schedule-tasks/{task_b_id}/progress",
+        json={"actual_pct": "25"},
+        headers=headers_a,
+    )
+    assert successor_progress.status_code == 200, successor_progress.get_data(as_text=True)
+
+    # A completed predecessor cannot be reopened while a dependent successor
+    # has started; this prevents an internally inconsistent schedule.
+    reopen_predecessor = client_a.post(
+        f"/operations/api/schedule-tasks/{task_a_id}/progress",
+        json={"actual_pct": "90"},
+        headers=headers_a,
+    )
+    assert reopen_predecessor.status_code == 409
+
+    blocked_parent_delete = client_a.delete(
+        f"/operations/api/wbs-nodes/{root_a_id}",
+        headers=headers_a,
+    )
+    assert blocked_parent_delete.status_code == 409
+
+    # 60% * 100% + 40% * 25% = 70% actual.
+    # 60% * 80% + 40% * 60% = 72% planned.
+    page = client_a.get(f"/operations/scheduling?project={code_a}")
+    assert page.status_code == 200
+    body = page.get_data(as_text=True)
+    assert "Foundations" in body and "Superstructure" in body
+    assert "72.0%" in body and "70.0%" in body
+
+    dashboard = client_a.get(f"/operations/dashboard?project={code_a}")
+    assert dashboard.status_code == 200
+
+
 def test_concurrent_inventory_issues_are_serialized_and_never_go_negative(mysql_case):
     project_code = mysql_case["projects"]["pm_a"]["code"]
     sku_code = f"SKU-{mysql_case['suffix']}"
