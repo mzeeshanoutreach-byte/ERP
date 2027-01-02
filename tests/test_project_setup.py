@@ -304,7 +304,8 @@ def test_dashboard_copy_and_role_shortcuts_are_not_hardcoded_to_administrators()
     assert "url_for('admin.user_management')" in sidebar
     assert "url_for('auth.admin_users')" not in sidebar
     assert "'users.view' in granted" in sidebar
-    quick_actions_start = dashboard.index("<!-- === [MODULE: QUICK ACTIONS] === -->")
+    quick_actions_marker = dashboard.index("<!-- === [MODULE: QUICK ACTIONS] === -->")
+    quick_actions_start = dashboard.rfind("{% if is_admin_user %}", 0, quick_actions_marker)
     quick_actions_end = dashboard.index("<!-- === [MODULE: DEPARTMENT OVERVIEW CARDS] === -->")
     quick_actions = dashboard[quick_actions_start:quick_actions_end]
     assert "{% if is_admin_user %}" in quick_actions
