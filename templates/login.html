@@ -348,8 +348,8 @@
 
             <div class="left-main">
                 <span class="pill-tag">Project workspace</span>
-                <h1>Bring every project into focus.</h1>
-                <p>One connected workspace for contracts, schedules, procurement, site delivery and finance.</p>
+                <h1>Keep project work moving, from site to office.</h1>
+                <p>Keep contract commitments, site progress, material requests and financial decisions connected across your projects.</p>
             </div>
 
             <div class="left-foot">
@@ -359,8 +359,8 @@
 
         <div class="right-pane">
             <main class="auth-card" aria-labelledby="signin-title" aria-describedby="signin-description">
-                <h2 id="signin-title">Sign in to your workspace</h2>
-                <p class="sub" id="signin-description">Use your company account to access the projects and work assigned to you.</p>
+                <h2 id="signin-title">Sign in</h2>
+                <p class="sub" id="signin-description">Use your work email and password. Your access follows your role and project assignments.</p>
 
                 {% with messages = get_flashed_messages() %}
                     {% if messages %}
@@ -401,21 +401,21 @@
 
     <div id="forgotModal" class="modal-overlay" onclick="closeOnBackdrop(event)">
         <section class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="forgot-title">
-            <h3 id="forgot-title">Request an account access link</h3>
-            <p>Submit a request for administrator review. An administrator can issue a one-time password setup link after reviewing your request.</p>
+            <h3 id="forgot-title">Need help signing in?</h3>
+            <p>Send a request to your administrator. Once approved, you will receive a one-time link to set a new password.</p>
 
             <div class="group" style="margin-bottom: 12px;">
                 <label for="resetEmail">Work email</label>
                 <input type="email" id="resetEmail" placeholder="name@company.com" required>
             </div>
             <div class="group" style="margin-bottom: 12px;">
-                <label for="resetReason">Reason (Optional)</label>
+                <label for="resetReason">Reason (optional)</label>
                 <input type="text" id="resetReason" maxlength="255" placeholder="Forgot password">
             </div>
             <div id="resetConfirmation" class="modal-msg" role="status" aria-live="polite"></div>
             <div class="modal-btns">
                 <button type="button" class="btn-sec" onclick="closeForgotModal()">Close</button>
-                <button type="button" id="requestAdminBtn" class="btn-pri" onclick="requestAdminReset()">Submit Request</button>
+                <button type="button" id="requestAdminBtn" class="btn-pri" onclick="requestAdminReset()">Send request</button>
             </div>
         </section>
     </div>
