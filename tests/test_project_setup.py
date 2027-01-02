@@ -874,7 +874,10 @@ def test_admin_routes_resolve_least_privilege_module_and_action_permissions():
         "admin.delete_invoice_billing_api", "DELETE"
     ) == "accounts.delete"
     assert resolve_admin_permission(
-        "admin.save_procurement_api", "POST", json_data={"id": 11, "status": "Approved"}
+        "admin.save_procurement_api", "POST", json_data={"id": 11, "status": "Pending"}
+    ) == "procurement.edit"
+    assert resolve_admin_permission(
+        "admin.transition_procurement_api", "POST", json_data={"status": "Approved"}
     ) == "procurement.approve"
     assert resolve_admin_permission(
         "admin.save_procurement_api", "POST", json_data={"status": "Pending"}
@@ -884,6 +887,9 @@ def test_admin_routes_resolve_least_privilege_module_and_action_permissions():
     ) == "finance.create"
     assert resolve_admin_permission(
         "admin.save_finance_transaction_api", "POST", json_data={"status": "Cleared"}
+    ) == "finance.create"
+    assert resolve_admin_permission(
+        "admin.clear_finance_transaction_api", "POST", json_data={}
     ) == "finance.approve"
     assert resolve_admin_permission("admin.user_management", "GET") is None
     assert resolve_admin_permission("admin.save_store_item_api", "POST", json_data={}) is None
@@ -903,7 +909,8 @@ def test_finance_create_permission_is_seeded_for_finance_officer():
     rbac = (ROOT / "utils" / "rbac_setup.py").read_text(encoding="utf-8")
     migration = (ROOT / "database" / "migrations" / "0005_finance_create_permission.sql").read_text(encoding="utf-8")
     assert '"Financial Management": ["view", "create", "view_reports", "approve", "export"]' in rbac
-    assert "finance.create" in rbac
+    assert '"Financial Management": "finance"' in rbac
+    assert '"Financial Management": ["view", "create", "view_reports", "approve", "export"]' in rbac
     assert "Finance Officer" in rbac
     assert "finance.create" in migration
     assert "INSERT IGNORE INTO role_permissions" in migration
