@@ -186,7 +186,9 @@
             <h1>Finance Management</h1>
             <p>Track financial records and reports</p>
           </div>
-          <button type="button" class="btn-primary-erp" onclick="openFinanceModal()">+ Add Entry</button>
+          {% if '*' in g.admin_permissions or 'finance.create' in g.admin_permissions %}
+<button type="button" class="btn-primary-erp" onclick="openFinanceModal()">+ Add Entry</button>
+{% endif %}
         </div>
 
         {% with messages = get_flashed_messages(with_categories=true) %}
@@ -220,7 +222,9 @@
         <div class="panel-card">
           <div class="panel-head">
             <h2 style="margin:0; font-size:15.5px;">Financial Overview &amp; Ledger</h2>
-            <button type="button" class="btn-primary-erp" onclick="openFinanceModal()">+ Add Entry</button>
+            {% if '*' in g.admin_permissions or 'finance.create' in g.admin_permissions %}
+<button type="button" class="btn-primary-erp" onclick="openFinanceModal()">+ Add Entry</button>
+{% endif %}
           </div>
           <div class="panel-body">
             <div class="tabs-bar">
