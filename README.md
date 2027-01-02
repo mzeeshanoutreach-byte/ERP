@@ -37,7 +37,7 @@ A Flask + MySQL foundation for Project 1: an ERP for a contractor executing civi
    docker compose up --build -d
    ```
 
-   The MySQL container imports `database/schema.sql` automatically when its data volume is first created. It does not re-import the schema into an existing volume. For an existing database, take and verify a backup, then apply numbered migrations in order as documented in [Database setup](docs/DATABASE.md); this branch requires migrations 0002, 0003 and 0004 before it can report ready.
+   The MySQL container imports `database/schema.sql` automatically when its data volume is first created. It does not re-import the schema into an existing volume. For an existing database, take and verify a backup, then apply numbered migrations in order as documented in [Database setup](docs/DATABASE.md); run `python -m scripts.migrate` against the target database before routing traffic. The migrator applies migrations 0002–0009 and records checksums; the bootstrap command also applies outstanding migrations.
 
 4. Seed RBAC and create the first System Administrator interactively:
 
@@ -85,7 +85,7 @@ python -m compileall -q app.py db.py routes utils scripts tests
 pytest -q
 ```
 
-GitHub Actions runs compilation and the full automated suite against an ephemeral MySQL 8 service, including selected database-backed CRUD/workflow/concurrency tests and a simulated upgrade-path migration check. The latest verified complete-code run passed 87 tests in 6.11 seconds. Do not use production data for development or test fixtures. CI does not replace managed Preview, browser, security or representative load testing.
+GitHub Actions runs compilation, Jinja/template checks, Chromium browser acceptance, and MySQL 8-backed CRUD, project-isolation, RBAC, workflow, transaction and concurrency tests. CI also simulates an upgrade from an earlier schema, replays migrations, and executes the checksum-aware migration runner twice to verify repeat-run safety. Check the latest branch-head Actions result before merging; a green run does not replace managed Preview, security, load or business-user acceptance. Do not use production data for development or test fixtures. CI does not replace managed Preview, browser, security or representative load testing.
 
 ## Deployment
 
@@ -99,4 +99,4 @@ Static assets are copied to `public/static/` and served at `/static/`; Flask tem
 
 **Do not deploy real operational data yet.** The review branch adds project-level filters and record ownership checks across operational pages/mutations, CSRF protection, module role gates, safer transaction/input handling, transactional operational audit writes, inventory movement history and database-backed session revocation. A MySQL 8 CI acceptance suite covers selected CRUD/workflow/concurrency paths. The latest CI result must be green and a separate managed-MySQL/Vercel Preview verification is still required. Centralized permissions, shared rate limiting and several core ERP workflows remain incomplete. See [Security review](docs/SECURITY_REVIEW.md) and [Production audit](docs/PRODUCTION_AUDIT.md).
 
-The initial code already contains administration and operational screens, but the core differentiators in the reference - hierarchical weighted WBS/progress, Primavera P6 exchange, Power BI integration, end-to-end procurement, certified billing/profitability and real Excel/CSV/PDF data transfer - still need implementation. The [traceability matrix](docs/REQUIREMENTS_TRACEABILITY.md) is the handoff point for development.
+The initial code already contains administration and operational screens. Project-scoped RFQ/quotation/PO/goods-receipt and supplier-invoice-to-finance matching are now implemented as a baseline, but hierarchical weighted WBS/progress, Primavera P6 exchange, Power BI integration, multi-line/advanced procurement, certified billing/retention/profitability and broader validated Excel/CSV/PDF data transfer still need implementation. The [traceability matrix](docs/REQUIREMENTS_TRACEABILITY.md) is the handoff point for development.
