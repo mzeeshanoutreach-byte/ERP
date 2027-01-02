@@ -961,6 +961,25 @@ def test_admin_routes_resolve_least_privilege_module_and_action_permissions():
         "admin.roles_permissions", "POST", form={"form_type": "create_role"}
     ) == "roles.create"
     assert resolve_admin_permission(
+        "admin.roles_permissions", "POST", form={"form_type": "unknown_role_action"}
+    ) is None
+    assert resolve_admin_permission(
+        "admin.roles_permissions", "POST", form={}
+    ) == "roles.create"
+    assert resolve_admin_permission(
+        "admin.departments_management", "POST",
+        form={"form_type": "save_department"}
+    ) == "departments.create"
+    assert resolve_admin_permission(
+        "admin.departments_management", "POST",
+        form={"form_type": "save_department", "dept_id": "17"}
+    ) == "departments.edit"
+    assert resolve_admin_permission(
+        "admin.departments_management", "POST",
+        form={"form_type": "unknown"}
+    ) is None
+    assert resolve_admin_permission("admin.delete_department_api", "DELETE") == "departments.delete"
+    assert resolve_admin_permission(
         "admin.save_procurement_api", "POST", json_data={"status": "Pending"}
     ) is None
     assert resolve_admin_permission(
