@@ -395,7 +395,6 @@ onclick="downloadReport({{ row.id }})"
                             data-notes="{{ (row.summary_notes or '')|e }}"
                             onclick="openReportModal(this)">Edit</button>
 {% endif %}
-{% endif %}
                           {% if '*' in g.admin_permissions or 'admin.system' in g.admin_permissions %}
 <button type="button" class="btn-sm danger" onclick="deleteReport({{ row.id }})">Delete</button>
 {% endif %}
