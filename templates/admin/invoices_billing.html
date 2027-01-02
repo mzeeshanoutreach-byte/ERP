@@ -336,7 +336,8 @@
                       <td>{{ row.issue_date }}</td>
                       <td>
                         <div class="action-btns">
-                          <button type="button" class="btn-sm"
+                          {% if '*' in g.admin_permissions or 'accounts.edit' in g.admin_permissions %}
+<button type="button" class="btn-sm"
                             data-id="{{ row.id }}"
                             data-invoice="{{ row.invoice_no|e }}"
                             data-client="{{ row.client_name|e }}"
@@ -346,8 +347,8 @@
                             data-amount="{{ row.amount or 0 }}"
                             data-status="{{ row.status }}"
                             data-notes="{{ (row.notes or '')|e }}"
-                            {% if '*' in g.admin_permissions or 'accounts.edit' in g.admin_permissions %}
-onclick="openInvoiceModal(this)">Edit</button>
+                            onclick="openInvoiceModal(this)">Edit</button>
+{% endif %}
 {% endif %}
                           {% if '*' in g.admin_permissions or 'accounts.delete' in g.admin_permissions %}
 <button type="button" class="btn-sm danger" onclick="deleteInvoice({{ row.id }})">Delete</button>
