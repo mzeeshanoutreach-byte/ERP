@@ -979,7 +979,7 @@ def test_real_chromium_login_csrf_dashboard_logout_and_mobile_layout(mysql_case)
 
                 # Invalid credentials must keep the user on the login page and
                 # return the same generic message used for unknown accounts.
-                page.get_by_label("Email Address").fill(mysql_case["users"]["admin"]["email"])
+                page.locator("#email").fill(mysql_case["users"]["admin"]["email"])
                 page.get_by_label("Password").fill("Incorrect-browser-test-password")
                 page.get_by_role("button", name="Sign In").click()
                 generic_error = "Unable to sign in with those credentials or the account is temporarily unavailable."
