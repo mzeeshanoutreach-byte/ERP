@@ -715,6 +715,7 @@ def dashboard():
         "finance officer": "admin.finance_management",
         "accounts officer": "admin.invoices_billing",
         "accountant": "admin.invoices_billing",
+        "executive": "admin.reports_analytics",
         "hr/admin": "admin.user_management",
     }
     home_endpoint = role_home.get(role_name)
