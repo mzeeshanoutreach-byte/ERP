@@ -1049,8 +1049,8 @@ def test_real_chromium_login_csrf_dashboard_logout_and_mobile_layout(mysql_case)
                 page.wait_for_url("**/dashboard")
                 dashboard_response = page.goto(f"{base_url}/dashboard", wait_until="domcontentloaded")
                 assert dashboard_response is not None and dashboard_response.status == 200
-                assert page.title() == "System Administrator Dashboard | Integrated ERP"
-                assert page.get_by_text("System Administrator Dashboard").first.is_visible()
+                assert page.title() == "Dashboard | Integrated ERP"
+                assert page.get_by_text("Welcome back, Acceptance admin").first.is_visible()
                 assert dashboard_response.headers.get("cache-control") == "no-store"
                 assert dashboard_response.headers.get("x-frame-options") == "DENY"
                 assert dashboard_response.headers.get("x-content-type-options") == "nosniff"
