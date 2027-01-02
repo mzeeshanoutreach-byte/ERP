@@ -1192,12 +1192,8 @@ def ops_mr_create_api():
 def ops_mr_status_api(mr_id):
     data = request.get_json(silent=True) or {}
     new_status = (data.get("status") or "").strip()
-    po_ref = (data.get("po_ref") or "").strip() or None
-
-    if new_status not in {"Approved", "PO Issued", "Rejected"}:
-        return jsonify({"ok": False, "error": "Invalid material request decision."}), 400
-    if po_ref and len(po_ref) > 60:
-        return jsonify({"ok": False, "error": "Purchase order reference must be 60 characters or fewer."}), 400
+    if new_status not in {"Approved", "Rejected"}:
+        return jsonify({"ok": False, "error": "Material requests can only be approved or rejected at this stage."}), 400
 
     conn = None
     cursor = None
@@ -1205,57 +1201,483 @@ def ops_mr_status_api(mr_id):
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
         _require_record_project(cursor, "material_request", mr_id)
-        cursor.execute(
-            "SELECT mr_no, status, po_ref FROM ops_material_requests WHERE id = %s FOR UPDATE",
-            (mr_id,),
-        )
+        cursor.execute("SELECT mr_no, status FROM ops_material_requests WHERE id = %s FOR UPDATE", (mr_id,))
         record = cursor.fetchone()
         if not record:
             return jsonify({"ok": False, "error": "Material request not found."}), 404
-        previous = record["status"]
-        allowed = {
-            "Pending": {"Approved", "Rejected"},
-            "Approved": {"PO Issued", "Rejected"},
-            "PO Issued": set(),
-            "Rejected": set(),
-        }
-        if new_status not in allowed.get(previous, set()):
-            return jsonify({"ok": False, "error": f"Cannot change a {previous} request to {new_status}."}), 409
-        effective_po_ref = po_ref or record.get("po_ref")
-        if new_status == "PO Issued" and not effective_po_ref:
-            return jsonify({"ok": False, "error": "Enter the purchase order reference before issuing the order."}), 400
-
+        if record["status"] != "Pending":
+            return jsonify({"ok": False, "error": f"A {record['status']} request cannot be decided again."}), 409
         cursor.execute(
-            """
-            UPDATE ops_material_requests SET status = %s, po_ref = %s
-            WHERE id = %s AND status = %s
-            """,
-            (new_status, effective_po_ref, mr_id, previous),
+            "UPDATE ops_material_requests SET status = %s WHERE id = %s AND status = 'Pending'",
+            (new_status, mr_id),
         )
         if cursor.rowcount != 1:
             conn.rollback()
             return jsonify({"ok": False, "error": "The material request changed concurrently. Refresh and try again."}), 409
-        _write_ops_audit(
-            cursor, "OPS_MR_STATUS", "Procurement", record["mr_no"],
-            f"{previous} -> {new_status}; PO: {effective_po_ref or '-'}",
-        )
+        _write_ops_audit(cursor, "OPS_MR_STATUS", "Procurement", record["mr_no"], f"Pending -> {new_status}")
         conn.commit()
-        return jsonify({"ok": True, "status": new_status, "po_ref": effective_po_ref})
+        return jsonify({"ok": True, "status": new_status})
     except HTTPException:
         raise
     except Exception:
-        current_app.logger.exception("Operational database operation failed.")
+        current_app.logger.exception("Material request decision failed.")
         if conn:
-            try:
-                conn.rollback()
-            except Exception:
-                pass
-        return jsonify({"ok": False, "error": "The operation could not be completed. Please try again."}), 500
+            conn.rollback()
+        return jsonify({"ok": False, "error": "The request could not be updated. Please try again."}), 500
     finally:
         if cursor:
             cursor.close()
         if conn and conn.is_connected():
             conn.close()
+
+
+@ops_overview_bp.route("/api/material-requests/<int:mr_id>/rfq", methods=["POST"])
+@login_required
+@ops_access_required
+@module_required("procurement")
+def ops_rfq_create_api(mr_id):
+    data = request.get_json(silent=True) or {}
+    rfq_no = " ".join(str(data.get("rfq_no") or "").strip().upper().split())
+    due_raw = (data.get("quote_due_date") or "").strip()
+    if not rfq_no or len(rfq_no) > 40:
+        return jsonify({"ok": False, "error": "Enter a valid RFQ reference (40 characters or fewer)."}), 400
+    try:
+        quote_due_date = date.fromisoformat(due_raw) if due_raw else None
+    except ValueError:
+        return jsonify({"ok": False, "error": "Quotation deadline must use YYYY-MM-DD."}), 400
+    if quote_due_date and quote_due_date < date.today():
+        return jsonify({"ok": False, "error": "Quotation deadline cannot be in the past."}), 400
+
+    actor = str(session.get("username") or session.get("full_name") or "user").strip()[:120]
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        _require_record_project(cursor, "material_request", mr_id)
+        cursor.execute(
+            "SELECT id, mr_no, project_code, status FROM ops_material_requests WHERE id = %s FOR UPDATE",
+            (mr_id,),
+        )
+        mr = cursor.fetchone()
+        if not mr:
+            return jsonify({"ok": False, "error": "Material request not found."}), 404
+        if mr["status"] != "Approved":
+            return jsonify({"ok": False, "error": "Only approved material requests can be sent for quotation."}), 409
+
+        cursor.execute(
+            """
+            INSERT INTO ops_procurement_rfqs
+                (rfq_no, material_request_id, project_code, status, quote_due_date, issued_at, created_by)
+            VALUES (%s, %s, %s, 'Issued', %s, NOW(), %s)
+            """,
+            (rfq_no, mr_id, mr["project_code"], quote_due_date, actor),
+        )
+        rfq_id = cursor.lastrowid
+        cursor.execute(
+            "UPDATE ops_material_requests SET status = 'RFQ Issued' WHERE id = %s AND status = 'Approved'",
+            (mr_id,),
+        )
+        if cursor.rowcount != 1:
+            conn.rollback()
+            return jsonify({"ok": False, "error": "The material request changed before the RFQ was issued."}), 409
+        _write_ops_audit(cursor, "OPS_RFQ_ISSUED", "Procurement", rfq_no, f"RFQ issued for {mr['mr_no']} / {mr['project_code']}")
+        conn.commit()
+        return jsonify({"ok": True, "id": rfq_id, "rfq_no": rfq_no, "status": "Issued"})
+    except HTTPException:
+        raise
+    except Exception as exc:
+        current_app.logger.exception("RFQ creation failed.")
+        if conn:
+            conn.rollback()
+        if getattr(exc, "errno", None) == 1062:
+            return jsonify({"ok": False, "error": "RFQ reference or material request already exists."}), 409
+        return jsonify({"ok": False, "error": "The RFQ could not be issued. Please try again."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
+@ops_overview_bp.route("/api/rfqs/<int:rfq_id>/quotations", methods=["POST"])
+@login_required
+@ops_access_required
+@module_required("procurement")
+def ops_supplier_quote_create_api(rfq_id):
+    data = request.get_json(silent=True) or {}
+    quote_no = " ".join(str(data.get("quote_no") or "").strip().upper().split())
+    payment_terms = " ".join(str(data.get("payment_terms") or "").strip().split()) or None
+    notes = str(data.get("notes") or "").strip() or None
+    try:
+        supplier_id = int(data.get("supplier_id") or 0)
+        quoted_qty = Decimal(str(data.get("quoted_qty")))
+        unit_price = Decimal(str(data.get("unit_price")))
+        tax_percent = Decimal(str(data.get("tax_percent") or "0"))
+        delivery_days = int(data.get("delivery_days") or 0)
+        valid_until = date.fromisoformat(str(data.get("valid_until") or ""))
+    except (InvalidOperation, TypeError, ValueError):
+        return jsonify({"ok": False, "error": "Enter valid supplier, quantity, price, tax, lead time and validity details."}), 400
+
+    if (
+        not quote_no or len(quote_no) > 60 or supplier_id <= 0
+        or not quoted_qty.is_finite() or quoted_qty <= 0
+        or not unit_price.is_finite() or unit_price < 0
+        or not tax_percent.is_finite() or tax_percent < 0 or tax_percent > 100
+        or delivery_days < 0 or delivery_days > 65535
+        or (payment_terms and len(payment_terms) > 120)
+        or (notes and len(notes) > 65535)
+    ):
+        return jsonify({"ok": False, "error": "Quotation details are outside the permitted limits."}), 400
+
+    actor = str(session.get("username") or session.get("full_name") or "user").strip()[:120]
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute(
+            "SELECT id, project_code, status, quote_due_date, material_request_id FROM ops_procurement_rfqs WHERE id = %s FOR UPDATE",
+            (rfq_id,),
+        )
+        rfq = cursor.fetchone()
+        if not rfq:
+            return jsonify({"ok": False, "error": "RFQ not found."}), 404
+        _require_project_code(cursor, rfq["project_code"])
+        if rfq["status"] != "Issued":
+            return jsonify({"ok": False, "error": "Quotations can only be recorded against an open RFQ."}), 409
+        if valid_until < date.today() or (rfq.get("quote_due_date") and valid_until < rfq["quote_due_date"]):
+            return jsonify({"ok": False, "error": "The quotation must remain valid through the RFQ deadline."}), 400
+
+        cursor.execute(
+            "SELECT id, qty FROM ops_material_requests WHERE id = %s AND project_code = %s",
+            (rfq["material_request_id"], rfq["project_code"]),
+        )
+        mr = cursor.fetchone()
+        if not mr or quoted_qty < Decimal(str(mr["qty"])):
+            return jsonify({"ok": False, "error": "The supplier must quote at least the requested quantity."}), 400
+
+        cursor.execute(
+            "SELECT id, name FROM contractors_suppliers WHERE id = %s AND type = 'Supplier' AND status = 'Active' LIMIT 1",
+            (supplier_id,),
+        )
+        supplier = cursor.fetchone()
+        if not supplier:
+            return jsonify({"ok": False, "error": "Select an active supplier from the supplier register."}), 400
+
+        cursor.execute(
+            """
+            INSERT INTO ops_supplier_quotations
+                (rfq_id, supplier_id, supplier_name, quote_no, quoted_qty, unit_price,
+                 tax_percent, delivery_days, valid_until, payment_terms, notes, status, submitted_by)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'Submitted', %s)
+            """,
+            (rfq_id, supplier_id, supplier["name"], quote_no, quoted_qty, unit_price,
+             tax_percent, delivery_days, valid_until, payment_terms, notes, actor),
+        )
+        quote_id = cursor.lastrowid
+        _write_ops_audit(cursor, "OPS_QUOTE_RECEIVED", "Procurement", quote_no, f"Supplier {supplier['name']} quoted for RFQ #{rfq_id}")
+        conn.commit()
+        return jsonify({"ok": True, "id": quote_id, "status": "Submitted"})
+    except HTTPException:
+        raise
+    except Exception as exc:
+        current_app.logger.exception("Supplier quotation creation failed.")
+        if conn:
+            conn.rollback()
+        if getattr(exc, "errno", None) == 1062:
+            return jsonify({"ok": False, "error": "Quotation reference already exists."}), 409
+        return jsonify({"ok": False, "error": "The supplier quotation could not be saved. Please try again."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
+@ops_overview_bp.route("/api/rfqs/<int:rfq_id>/award", methods=["POST"])
+@login_required
+@ops_access_required
+@module_required("procurement")
+def ops_rfq_award_api(rfq_id):
+    data = request.get_json(silent=True) or {}
+    po_no = " ".join(str(data.get("po_no") or "").strip().upper().split())
+    try:
+        quotation_id = int(data.get("quotation_id") or 0)
+    except (TypeError, ValueError):
+        quotation_id = 0
+    if not po_no or len(po_no) > 40 or quotation_id <= 0:
+        return jsonify({"ok": False, "error": "Select a quotation and enter a valid purchase order number."}), 400
+
+    actor = str(session.get("username") or session.get("full_name") or "user").strip()[:120]
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute(
+            """
+            SELECT r.id, r.rfq_no, r.project_code, r.status, r.material_request_id,
+                   m.mr_no, m.item_name, m.unit, m.qty, m.status AS request_status
+            FROM ops_procurement_rfqs r
+            JOIN ops_material_requests m ON m.id = r.material_request_id
+            WHERE r.id = %s
+            FOR UPDATE
+            """,
+            (rfq_id,),
+        )
+        rfq = cursor.fetchone()
+        if not rfq:
+            return jsonify({"ok": False, "error": "RFQ not found."}), 404
+        _require_project_code(cursor, rfq["project_code"])
+        if rfq["status"] != "Issued" or rfq["request_status"] != "RFQ Issued":
+            return jsonify({"ok": False, "error": "This RFQ is no longer open for award."}), 409
+
+        cursor.execute(
+            """
+            SELECT id, supplier_id, supplier_name, quote_no, quoted_qty,
+                   unit_price, tax_percent, valid_until, status
+            FROM ops_supplier_quotations
+            WHERE id = %s AND rfq_id = %s
+            FOR UPDATE
+            """,
+            (quotation_id, rfq_id),
+        )
+        quote = cursor.fetchone()
+        if not quote or quote["status"] != "Submitted":
+            return jsonify({"ok": False, "error": "Select an active quotation belonging to this RFQ."}), 400
+        if quote["valid_until"] < date.today() or Decimal(str(quote["quoted_qty"])) < Decimal(str(rfq["qty"])):
+            return jsonify({"ok": False, "error": "The selected quotation is expired or does not cover the requested quantity."}), 409
+
+        requested_qty = Decimal(str(rfq["qty"]))
+        unit_price = Decimal(str(quote["unit_price"]))
+        tax_percent = Decimal(str(quote["tax_percent"]))
+        subtotal = (requested_qty * unit_price).quantize(Decimal("0.01"))
+        tax_amount = (subtotal * tax_percent / Decimal("100")).quantize(Decimal("0.01"))
+        total_amount = subtotal + tax_amount
+
+        cursor.execute(
+            """
+            INSERT INTO ops_purchase_orders
+                (po_no, rfq_id, material_request_id, project_code, supplier_id,
+                 supplier_name, status, subtotal, tax_amount, total_amount,
+                 ordered_at, approved_by, created_by)
+            VALUES (%s, %s, %s, %s, %s, %s, 'Approved', %s, %s, %s, NOW(), %s, %s)
+            """,
+            (po_no, rfq_id, rfq["material_request_id"], rfq["project_code"],
+             quote["supplier_id"], quote["supplier_name"], subtotal, tax_amount,
+             total_amount, actor, actor),
+        )
+        po_id = cursor.lastrowid
+        cursor.execute(
+            """
+            INSERT INTO ops_purchase_order_items
+                (po_id, material_request_id, item_name, unit, ordered_qty,
+                 received_qty, unit_price, tax_percent, line_subtotal, line_tax, line_total)
+            VALUES (%s, %s, %s, %s, %s, 0, %s, %s, %s, %s, %s)
+            """,
+            (po_id, rfq["material_request_id"], rfq["item_name"], rfq["unit"],
+             requested_qty, unit_price, tax_percent, subtotal, tax_amount, total_amount),
+        )
+        cursor.execute(
+            "UPDATE ops_supplier_quotations SET status = 'Selected' WHERE id = %s AND status = 'Submitted'",
+            (quotation_id,),
+        )
+        cursor.execute(
+            "UPDATE ops_supplier_quotations SET status = 'Not Selected' WHERE rfq_id = %s AND id <> %s AND status = 'Submitted'",
+            (rfq_id, quotation_id),
+        )
+        cursor.execute("UPDATE ops_procurement_rfqs SET status = 'Awarded', awarded_at = NOW() WHERE id = %s AND status = 'Issued'", (rfq_id,))
+        cursor.execute(
+            "UPDATE ops_material_requests SET status = 'PO Issued', po_ref = %s WHERE id = %s AND status = 'RFQ Issued'",
+            (po_no, rfq["material_request_id"]),
+        )
+        _write_ops_audit(
+            cursor, "OPS_PO_AWARDED", "Procurement", po_no,
+            f"RFQ {rfq['rfq_no']} awarded to {quote['supplier_name']} / {quote['quote_no']} for {total_amount}",
+        )
+        conn.commit()
+        return jsonify({"ok": True, "id": po_id, "po_no": po_no, "status": "Approved",
+                        "subtotal": str(subtotal), "tax_amount": str(tax_amount), "total_amount": str(total_amount)})
+    except HTTPException:
+        raise
+    except Exception as exc:
+        current_app.logger.exception("RFQ award and purchase order creation failed.")
+        if conn:
+            conn.rollback()
+        if getattr(exc, "errno", None) == 1062:
+            return jsonify({"ok": False, "error": "Purchase order number already exists or the RFQ has already been awarded."}), 409
+        return jsonify({"ok": False, "error": "The purchase order could not be issued. Please try again."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
+@ops_overview_bp.route("/api/purchase-orders/<int:po_id>/goods-receipts", methods=["POST"])
+@login_required
+@ops_access_required
+@module_required("store")
+def ops_goods_receipt_create_api(po_id):
+    data = request.get_json(silent=True) or {}
+    grn_no = " ".join(str(data.get("grn_no") or "").strip().upper().split())
+    delivery_note = " ".join(str(data.get("delivery_note") or "").strip().split()) or None
+    notes = " ".join(str(data.get("notes") or "").strip().split()) or None
+    try:
+        quantity_received = Decimal(str(data.get("quantity_received")))
+        quantity_accepted = Decimal(str(data.get("quantity_accepted")))
+        quantity_rejected = Decimal(str(data.get("quantity_rejected") or "0"))
+    except (InvalidOperation, TypeError, ValueError):
+        return jsonify({"ok": False, "error": "Enter valid received, accepted and rejected quantities."}), 400
+    if (
+        not grn_no or len(grn_no) > 40 or (delivery_note and len(delivery_note) > 80)
+        or (notes and len(notes) > 65535)
+        or not quantity_received.is_finite() or not quantity_accepted.is_finite() or not quantity_rejected.is_finite()
+        or quantity_received <= 0 or quantity_accepted < 0 or quantity_rejected < 0
+        or quantity_accepted + quantity_rejected != quantity_received
+    ):
+        return jsonify({"ok": False, "error": "Received must be positive and accepted plus rejected must equal received."}), 400
+
+    actor = str(session.get("username") or session.get("full_name") or "user").strip()[:120]
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        _require_record_project(cursor, "purchase_order", po_id)
+        cursor.execute(
+            """
+            SELECT po.id, po.po_no, po.status, po.project_code,
+                   poi.id AS po_item_id, poi.item_name, poi.unit, poi.ordered_qty,
+                   poi.received_qty, poi.inventory_item_id, mr.id AS mr_id
+            FROM ops_purchase_orders po
+            JOIN ops_purchase_order_items poi ON poi.po_id = po.id
+            JOIN ops_material_requests mr ON mr.id = poi.material_request_id
+            WHERE po.id = %s
+            FOR UPDATE
+            """,
+            (po_id,),
+        )
+        record = cursor.fetchone()
+        if not record:
+            return jsonify({"ok": False, "error": "Purchase order not found."}), 404
+        if record["status"] not in {"Approved", "Partially Received"}:
+            return jsonify({"ok": False, "error": "Only open purchase orders can receive goods."}), 409
+
+        ordered_qty = Decimal(str(record["ordered_qty"]))
+        previous_accepted = Decimal(str(record["received_qty"]))
+        remaining = ordered_qty - previous_accepted
+        if quantity_received > remaining:
+            return jsonify({"ok": False, "error": f"Received quantity exceeds the outstanding quantity ({remaining})."}), 409
+        new_accepted = previous_accepted + quantity_accepted
+        if new_accepted > ordered_qty:
+            return jsonify({"ok": False, "error": "Accepted quantity exceeds the outstanding order quantity."}), 409
+
+        receipt_status = "Rejected" if quantity_accepted == 0 else ("Partially Accepted" if quantity_rejected > 0 else "Accepted")
+        cursor.execute(
+            """
+            INSERT INTO ops_goods_receipts
+                (grn_no, po_id, project_code, delivery_note, status, received_at, received_by, notes)
+            VALUES (%s, %s, %s, %s, %s, NOW(), %s, %s)
+            """,
+            (grn_no, po_id, record["project_code"], delivery_note, receipt_status, actor, notes),
+        )
+        receipt_id = cursor.lastrowid
+        cursor.execute(
+            """
+            INSERT INTO ops_goods_receipt_items
+                (receipt_id, po_item_id, quantity_received, quantity_accepted, quantity_rejected, notes)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            """,
+            (receipt_id, record["po_item_id"], quantity_received, quantity_accepted, quantity_rejected, notes),
+        )
+
+        if quantity_accepted > 0:
+            item_id = record.get("inventory_item_id")
+            if item_id:
+                cursor.execute(
+                    "SELECT id, sku_code, project_code, stock_qty FROM ops_inventory_items WHERE id = %s FOR UPDATE",
+                    (item_id,),
+                )
+                stock = cursor.fetchone()
+                if not stock or stock["project_code"] != record["project_code"]:
+                    conn.rollback()
+                    return jsonify({"ok": False, "error": "The linked stock item is not available in this project."}), 409
+            else:
+                sku_code = f"PO-{record['po_item_id']}"
+                cursor.execute(
+                    """
+                    INSERT INTO ops_inventory_items
+                        (sku_code, project_code, item_name, category, unit, stock_qty,
+                         reorder_level, warehouse_loc, updated_by)
+                    VALUES (%s, %s, %s, 'Materials', %s, 0, 0, 'Main Yard', %s)
+                    """,
+                    (sku_code, record["project_code"], record["item_name"], record["unit"], actor),
+                )
+                item_id = cursor.lastrowid
+                cursor.execute("UPDATE ops_purchase_order_items SET inventory_item_id = %s WHERE id = %s", (item_id, record["po_item_id"]))
+                cursor.execute(
+                    "SELECT id, sku_code, project_code, stock_qty FROM ops_inventory_items WHERE id = %s FOR UPDATE",
+                    (item_id,),
+                )
+                stock = cursor.fetchone()
+
+            before = Decimal(str(stock["stock_qty"]))
+            after = before + quantity_accepted
+            if after > Decimal("9999999999.99"):
+                conn.rollback()
+                return jsonify({"ok": False, "error": "The resulting stock exceeds the supported quantity range."}), 400
+            cursor.execute(
+                "UPDATE ops_inventory_items SET stock_qty = %s, last_checked_at = NOW(), updated_by = %s WHERE id = %s",
+                (after, actor, item_id),
+            )
+            cursor.execute(
+                """
+                INSERT INTO ops_inventory_movements
+                    (item_id, project_code, movement_type, quantity, quantity_before,
+                     quantity_after, reference_no, reason, actor_user_id, created_by)
+                VALUES (%s, %s, 'Receipt', %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (item_id, record["project_code"], quantity_accepted, before, after,
+                 grn_no, f"Accepted goods against purchase order {record['po_no']}"[:255],
+                 session.get("user_id"), actor),
+            )
+
+        cursor.execute(
+            "UPDATE ops_purchase_order_items SET received_qty = %s WHERE id = %s AND received_qty = %s",
+            (new_accepted, record["po_item_id"], record["received_qty"]),
+        )
+        if cursor.rowcount != 1:
+            conn.rollback()
+            return jsonify({"ok": False, "error": "The purchase order quantity changed concurrently. Refresh and try again."}), 409
+
+        po_status = "Received" if new_accepted == ordered_qty else ("Partially Received" if new_accepted > 0 else "Approved")
+        mr_status = "Received" if po_status == "Received" else ("Partially Received" if po_status == "Partially Received" else "PO Issued")
+        cursor.execute("UPDATE ops_purchase_orders SET status = %s WHERE id = %s", (po_status, po_id))
+        cursor.execute("UPDATE ops_material_requests SET status = %s WHERE id = (SELECT material_request_id FROM ops_purchase_orders WHERE id = %s)", (mr_status, po_id))
+        _write_ops_audit(
+            cursor, "OPS_GOODS_RECEIPT", "Procurement & Inventory", grn_no,
+            f"PO {record['po_no']}: received {quantity_received}, accepted {quantity_accepted}, rejected {quantity_rejected}",
+        )
+        conn.commit()
+        return jsonify({"ok": True, "id": receipt_id, "status": receipt_status,
+                        "purchase_order_status": po_status, "material_request_status": mr_status})
+    except HTTPException:
+        raise
+    except Exception as exc:
+        current_app.logger.exception("Goods receipt and inventory posting failed.")
+        if conn:
+            conn.rollback()
+        if getattr(exc, "errno", None) == 1062:
+            return jsonify({"ok": False, "error": "Goods receipt number already exists."}), 409
+        return jsonify({"ok": False, "error": "Goods could not be received. Please try again."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
 
 
 @ops_overview_bp.route("/inventory", methods=["GET"])
