@@ -690,9 +690,6 @@ def user_management():
             conn.close()
 
 
-@admin_bp.route("/employees", methods=["GET", "POST"])
-@login_required
-@admin_action_required
 def _lock_active_department(cursor, department_name):
     """Lock an active canonical department before assigning an employee to it."""
     normalized_name = " ".join(str(department_name or "").strip().split())
@@ -714,6 +711,9 @@ def _lock_active_department(cursor, department_name):
     return row
 
 
+@admin_bp.route("/employees", methods=["GET", "POST"])
+@login_required
+@admin_action_required
 def employees_management():
     conn = None
     cursor = None
