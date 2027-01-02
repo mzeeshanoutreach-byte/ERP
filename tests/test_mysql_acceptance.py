@@ -298,7 +298,7 @@ def test_admin_master_data_create_update_read_delete_round_trip(mysql_case):
         "invoice_no": invoice_no, "client_name": "Acceptance Client",
         "project_code": mysql_case["projects"]["pm_a"]["code"],
         "issue_date": date.today().isoformat(), "due_date": date.today().isoformat(),
-        "amount": 1250.50, "status": "Pending", "notes": "Acceptance test",
+        "amount": 1250.50, "status": "Draft", "notes": "Acceptance test",
     }
     response = client.post("/admin/api/invoices-billing", json=invoice_payload, headers=headers)
     assert response.status_code == 200, response.get_data(as_text=True)
