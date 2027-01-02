@@ -888,6 +888,7 @@ def test_admin_routes_resolve_least_privilege_module_and_action_permissions():
     ) is None
     assert resolve_admin_permission("admin.invoices_billing", "GET") == "accounts.view"
     assert resolve_admin_permission("admin.projects_contracts", "GET") is None
+    assert resolve_admin_permission("admin.store_management", "GET") is None
     assert resolve_admin_permission("admin.procurement_management", "GET") == "procurement.view"
     assert resolve_admin_permission(
         "admin.procurement_management", "GET", role="Project Manager"
