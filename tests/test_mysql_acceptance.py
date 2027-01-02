@@ -303,11 +303,36 @@ def test_admin_master_data_create_update_read_delete_round_trip(mysql_case):
     response = client.post("/admin/api/invoices-billing", json=invoice_payload, headers=headers)
     assert response.status_code == 200, response.get_data(as_text=True)
     invoice_id = response.get_json()["id"]
-    invoice_payload.update({"id": invoice_id, "amount": 1350.75, "status": "Paid"})
-    assert client.post("/admin/api/invoices-billing", json=invoice_payload, headers=headers).status_code == 200
-    assert _db_row("SELECT amount, status FROM invoices_billing WHERE id=%s", (invoice_id,))["status"] == "Paid"
+    invoice_payload.update({"id": invoice_id, "amount": 1350.75, "status": "Draft"})
+    edited = client.post("/admin/api/invoices-billing", json=invoice_payload, headers=headers)
+    assert edited.status_code == 200, edited.get_data(as_text=True)
+    saved = _db_row("SELECT amount, status FROM invoices_billing WHERE id=%s", (invoice_id,))
+    assert float(saved["amount"]) == 1350.75 and saved["status"] == "Draft"
+
+    direct_paid = client.post(
+        "/admin/api/invoices-billing",
+        json={**invoice_payload, "status": "Paid"},
+        headers=headers,
+    )
+    assert direct_paid.status_code == 400
+
+    issued = client.post(
+        f"/admin/api/invoices-billing/{invoice_id}/transition",
+        json={"status": "Pending"},
+        headers=headers,
+    )
+    assert issued.status_code == 200, issued.get_data(as_text=True)
+
+    paid = client.post(
+        f"/admin/api/invoices-billing/{invoice_id}/transition",
+        json={"status": "Paid"},
+        headers=headers,
+    )
+    assert paid.status_code == 200, paid.get_data(as_text=True)
+    assert _db_row("SELECT status FROM invoices_billing WHERE id=%s", (invoice_id,))["status"] == "Paid"
     assert client.get("/admin/invoices-billing").status_code == 200
-    assert client.delete(f"/admin/api/invoices-billing/{invoice_id}", headers=headers).status_code == 200
+    retained = client.delete(f"/admin/api/invoices-billing/{invoice_id}", headers=headers)
+    assert retained.status_code == 409, retained.get_data(as_text=True)
 
     # Procurement register.
     request_no = f"IT-{suffix}"
